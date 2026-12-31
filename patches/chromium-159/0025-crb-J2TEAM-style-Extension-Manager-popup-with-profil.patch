@@ -1,0 +1,2059 @@
+From 9b0b3e79052b77b36d84c8f0f5e54f3560002c94 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 21:42:35 +0700
+Subject: [PATCH] crb: J2TEAM-style Extension Manager popup with profiles,
+ privacy Shield toggles, GPC/DNT, JSON prettifier & unlock copy
+
+---
+ chrome/browser/crb_containers/BUILD.gn        |   4 +
+ .../browser/crb_containers/ext_manager_ui.cc  | 727 ++++++++++++++++++
+ .../browser/crb_containers/ext_manager_ui.h   |  52 ++
+ chrome/browser/crb_containers/m5_shield_ui.cc | 208 ++++-
+ chrome/browser/crb_containers/m5_store.cc     | 304 +++++++-
+ chrome/browser/crb_containers/m5_store.h      |  41 +-
+ .../crb_containers/privacy_tab_helper.cc      | 218 ++++++
+ .../crb_containers/privacy_tab_helper.h       |  36 +
+ .../shield_url_loader_factory.cc              |   9 +
+ chrome/browser/ui/tabs/BUILD.gn               |   1 +
+ chrome/browser/ui/tabs/tab_features.cc        |   2 +
+ chrome/browser/ui/views/extensions/BUILD.gn   |   1 +
+ .../extensions/extensions_toolbar_button.cc   |  28 +-
+ .../browser/ui/webui/chrome_web_ui_configs.cc |   2 +
+ 14 files changed, 1561 insertions(+), 72 deletions(-)
+ create mode 100644 chrome/browser/crb_containers/ext_manager_ui.cc
+ create mode 100644 chrome/browser/crb_containers/ext_manager_ui.h
+ create mode 100644 chrome/browser/crb_containers/privacy_tab_helper.cc
+ create mode 100644 chrome/browser/crb_containers/privacy_tab_helper.h
+
+diff --git a/chrome/browser/crb_containers/BUILD.gn b/chrome/browser/crb_containers/BUILD.gn
+index ee09340d9f..be88769cc0 100644
+--- a/chrome/browser/crb_containers/BUILD.gn
++++ b/chrome/browser/crb_containers/BUILD.gn
+@@ -55,6 +55,8 @@ source_set("crb_containers_ui") {
+     "container_toolbar_button.h",
+     "downloads_ui.cc",
+     "downloads_ui.h",
++    "ext_manager_ui.cc",
++    "ext_manager_ui.h",
+     "github_gist_sync.cc",
+     "github_gist_sync.h",
+     "google_drive_sync.cc",
+@@ -74,6 +76,8 @@ source_set("crb_containers_ui") {
+     "mcp_webui_assets.h",
+     "multi_downloader.cc",
+     "multi_downloader.h",
++    "privacy_tab_helper.cc",
++    "privacy_tab_helper.h",
+     "proxy_toolbar_button.cc",
+     "proxy_toolbar_button.h",
+     "proxy_ui.cc",
+diff --git a/chrome/browser/crb_containers/ext_manager_ui.cc b/chrome/browser/crb_containers/ext_manager_ui.cc
+new file mode 100644
+index 0000000000..3cf422e243
+--- /dev/null
++++ b/chrome/browser/crb_containers/ext_manager_ui.cc
+@@ -0,0 +1,727 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/ext_manager_ui.h"
++
++#include <algorithm>
++#include <memory>
++#include <set>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/memory/ref_counted_memory.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_util.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/values.h"
++#include "ui/base/window_open_disposition.h"
++#include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/container_opener.h"
++#include "chrome/browser/crb_containers/m5_store.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
++#include "chrome/browser/ui/webui/extensions/extension_icon_source.h"
++#include "content/public/browser/url_data_source.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/browser/web_ui_message_handler.h"
++#include "extensions/browser/disable_reason.h"
++#include "extensions/browser/extension_registrar.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/browser/ui_util.h"
++#include "extensions/browser/uninstall_reason.h"
++#include "extensions/common/extension.h"
++#include "extensions/common/extension_set.h"
++#include "extensions/common/manifest.h"
++#include "extensions/common/manifest_handlers/manifest_url_handlers.h"
++#include "services/network/public/mojom/content_security_policy.mojom.h"
++#include "ui/base/window_open_disposition.h"
++#include "ui/gfx/geometry/insets.h"
++#include "ui/gfx/geometry/size.h"
++#include "ui/views/bubble/bubble_dialog_delegate_view.h"
++#include "ui/views/controls/webview/webview.h"
++#include "ui/views/widget/widget.h"
++#include "url/gurl.h"
++
++namespace crb_containers {
++
++namespace {
++
++inline constexpr char kExtMgrHtml[] = R"HTML(<!doctype html>
++<html lang="vi">
++<head>
++  <meta charset="utf-8">
++  <title>Tiện ích mở rộng</title>
++  <link rel="stylesheet" href="styles.css">
++</head>
++<body>
++  <div class="app">
++    <header class="head">
++      <div class="brand">
++        <div class="logo">
++          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19.4 13.4c.4.2.6.6.6 1v3a2 2 0 0 1-2 2h-3c-.4 0-.8-.2-1-.6a2 2 0 1 0-3.8 0c-.2.4-.6.6-1 .6H6a2 2 0 0 1-2-2v-3c0-.4.2-.8.6-1a2 2 0 1 0 0-3.8c-.4-.2-.6-.6-.6-1V6a2 2 0 0 1 2-2h3.2c.4 0 .8-.2 1-.6a2 2 0 1 1 3.8 0c.2.4.6.6 1 .6H18a2 2 0 0 1 2 2v3.2c0 .4-.2.8-.6 1a2 2 0 1 0 0 3.2Z"/></svg>
++        </div>
++        <div>
++          <strong>Tiện ích mở rộng</strong>
++          <small id="hdr-sub">Đang tải...</small>
++        </div>
++      </div>
++      <div class="head-btns">
++        <button type="button" class="ib" id="btn-open-all" title="Mở trang quản lý tiện ích">
++          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
++        </button>
++      </div>
++    </header>
++
++    <nav class="seg">
++      <button type="button" class="seg-btn active" data-tab="exts">Tiện ích <span id="tab-count">0/0</span></button>
++      <button type="button" class="seg-btn" data-tab="profiles">Hồ sơ</button>
++    </nav>
++
++    <section class="pane active" id="pane-exts">
++      <div class="search-wrap">
++        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
++        <input type="text" id="search" placeholder="Tìm tiện ích..." autocomplete="off">
++      </div>
++
++      <div class="chips" id="profile-chips"></div>
++
++      <div class="summary">
++        <span id="sum-text">Đang bật 0/0</span>
++        <label class="master-lbl">
++          <span>Bật/tắt tất cả</span>
++          <span class="switch"><input type="checkbox" id="chk-all"><span class="slider"></span></span>
++        </label>
++      </div>
++
++      <div class="list" id="ext-list"></div>
++    </section>
++
++    <section class="pane" id="pane-profiles">
++      <div class="prof-form">
++        <input type="text" id="pf-name" placeholder="Tên hồ sơ (vd: Làm việc, Xem phim)" autocomplete="off">
++        <input type="text" id="pf-domains" placeholder="Tự áp dụng cho tên miền (vd: facebook.com, github.com)" autocomplete="off">
++        <div class="pf-sub">Chọn tiện ích bật trong hồ sơ này:</div>
++        <div class="pf-checks" id="pf-checks"></div>
++        <button type="button" class="btn-primary" id="pf-save">Lưu hồ sơ</button>
++      </div>
++      <div class="pf-list" id="pf-list"></div>
++    </section>
++
++    <footer class="foot">
++      <button type="button" class="foot-link" id="foot-manage">Mở quản lý tiện ích đầy đủ</button>
++    </footer>
++  </div>
++  <div class="menu" id="ctx-menu"></div>
++  <script src="app.js"></script>
++</body>
++</html>
++)HTML";
++
++inline constexpr char kExtMgrCss[] = R"CSS(
++* { box-sizing: border-box; }
++html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); }
++.app { display: flex; flex-direction: column; width: 100%; height: 100vh; }
++.head { display: flex; align-items: center; justify-content: space-between; padding: 11px 14px; background: var(--surface); border-bottom: 1px solid var(--border); flex-shrink: 0; }
++.brand { display: flex; align-items: center; gap: 10px; }
++.logo { width: 32px; height: 32px; border-radius: 9px; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
++.brand strong { display: block; font-size: 14px; line-height: 1.2; }
++.brand small { display: block; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 1px; }
++.ib { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
++.ib:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft, rgba(37,99,235,0.1)); }
++.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px 12px 6px; background: var(--surface); border-bottom: 1px solid var(--border); flex-shrink: 0; }
++.seg-btn { height: 32px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--muted); font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
++.seg-btn span { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--surface-subtle); font-variant-numeric: tabular-nums; }
++.seg-btn.active { background: var(--surface-subtle); border-color: var(--border); color: var(--accent); }
++.seg-btn.active span { background: rgba(37,99,235,0.14); color: var(--accent); }
++.pane { display: none; flex-direction: column; flex: 1; min-height: 0; padding: 10px 12px 6px; gap: 8px; overflow: hidden; }
++.pane.active { display: flex; }
++.search-wrap { position: relative; flex-shrink: 0; }
++.search-wrap svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
++.search-wrap input { width: 100%; height: 34px; border: 1px solid var(--border-input); border-radius: 9px; padding: 0 11px 0 32px; background: var(--surface-solid); color: var(--text); font-family: inherit; font-size: 12.5px; outline: none; }
++.search-wrap input:focus { border-color: var(--accent); }
++.chips { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; flex-shrink: 0; scrollbar-width: none; }
++.chips::-webkit-scrollbar { display: none; }
++.chip { height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-family: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
++.chip.active { background: var(--text); border-color: var(--text); color: var(--surface); }
++.chip.add { border-style: dashed; color: var(--muted); }
++.chip.add:hover { color: var(--accent); border-color: var(--accent); }
++.summary { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--muted); padding: 2px 2px 4px; flex-shrink: 0; }
++.master-lbl { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: var(--text); font-weight: 600; }
++.list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; scrollbar-width: thin; }
++.row { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); transition: border-color 0.14s ease; }
++.row:hover { border-color: var(--accent); }
++.row.disabled { opacity: 0.62; }
++.ico-box { width: 30px; height: 30px; border-radius: 7px; overflow: hidden; background: var(--surface-subtle); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
++.ico-box img { width: 24px; height: 24px; object-fit: contain; display: block; }
++.info { flex: 1; min-width: 0; }
++.name { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.meta { display: flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 10.5px; color: var(--muted); }
++.tag { padding: 1px 6px; border-radius: 5px; font-weight: 600; font-size: 10px; }
++.tag-builtin { background: rgba(37,99,235,0.14); color: var(--accent); }
++.tag-dev { background: rgba(217,119,6,0.16); color: #b45309; }
++.pin-btn, .more-btn { width: 26px; height: 26px; border-radius: 7px; border: none; background: transparent; color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
++.pin-btn:hover, .more-btn:hover { background: var(--surface-subtle); color: var(--text); }
++.pin-btn.pinned { color: var(--accent); }
++.switch { position: relative; width: 34px; height: 19px; flex-shrink: 0; display: inline-block; }
++.switch input { opacity: 0; width: 0; height: 0; }
++.slider { position: absolute; inset: 0; border-radius: 999px; background: #cbd5e1; transition: 150ms; cursor: pointer; }
++.slider::before { content: ""; position: absolute; width: 15px; height: 15px; left: 2px; top: 2px; border-radius: 50%; background: #fff; transition: 150ms; box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
++.switch input:checked + .slider { background: var(--accent); }
++.switch input:checked + .slider::before { transform: translateX(15px); }
++.switch input:disabled + .slider { opacity: 0.45; cursor: not-allowed; }
++.prof-form { display: flex; flex-direction: column; gap: 7px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; flex-shrink: 0; }
++.prof-form input[type="text"] { height: 32px; border: 1px solid var(--border-input); border-radius: 7px; padding: 0 9px; background: var(--surface-solid); color: var(--text); font-family: inherit; font-size: 12px; outline: none; }
++.pf-sub { font-size: 11px; font-weight: 600; color: var(--muted); }
++.pf-checks { max-height: 110px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
++.pf-chk { display: flex; align-items: center; gap: 7px; font-size: 12px; cursor: pointer; }
++.btn-primary { height: 32px; border: none; border-radius: 8px; background: var(--accent); color: #fff; font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
++.btn-primary:hover { background: var(--accent-hover); }
++.pf-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; }
++.pf-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
++.pf-card strong { font-size: 12.5px; display: block; }
++.pf-card small { font-size: 11px; color: var(--muted); display: block; margin-top: 2px; }
++.pf-acts { display: flex; gap: 5px; }
++.pf-acts button { height: 26px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--text); font-family: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
++.pf-acts button.apply { background: var(--accent); border-color: var(--accent); color: #fff; }
++.pf-acts button.del { color: #dc2626; border-color: rgba(220,38,38,0.3); }
++.foot { padding: 8px 12px; background: var(--surface); border-top: 1px solid var(--border); flex-shrink: 0; text-align: center; }
++.foot-link { border: none; background: transparent; color: var(--accent); font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; padding: 3px 8px; border-radius: 6px; }
++.foot-link:hover { background: rgba(37,99,235,0.1); }
++.menu { position: fixed; display: none; flex-direction: column; min-width: 158px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 4px; box-shadow: 0 10px 26px rgba(0,0,0,0.22); z-index: 99; }
++.menu.open { display: flex; }
++.menu button { border: none; background: transparent; color: var(--text); font-family: inherit; font-size: 12px; font-weight: 500; text-align: left; padding: 7px 10px; border-radius: 7px; cursor: pointer; }
++.menu button:hover { background: var(--surface-subtle); }
++.menu button.danger { color: #dc2626; }
++.menu button.danger:hover { background: rgba(220,38,38,0.1); }
++.empty { text-align: center; color: var(--muted); font-size: 12px; padding: 24px 12px; }
++)CSS";
++
++inline constexpr char kExtMgrJs[] = R"JS(
++const ICON_PIN = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
++const ICON_MORE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
++let state = { extensions: [], profiles: [] };
++let activeProfileId = '';
++let searchQ = '';
++const menu = document.getElementById('ctx-menu');
++
++function send(a, p = {}) { chrome.send('crbExtMgrAction', [a, JSON.stringify(p)]); }
++function applyTheme(t) {
++  if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
++  else document.documentElement.removeAttribute('data-theme');
++}
++function closeMenu() { menu.classList.remove('open'); }
++document.addEventListener('click', closeMenu);
++
++function switchTab(name) {
++  for (const b of document.querySelectorAll('.seg-btn')) b.classList.toggle('active', b.dataset.tab === name);
++  document.getElementById('pane-exts').classList.toggle('active', name === 'exts');
++  document.getElementById('pane-profiles').classList.toggle('active', name === 'profiles');
++  if (name === 'profiles') renderProfiles();
++}
++for (const b of document.querySelectorAll('.seg-btn')) b.onclick = () => switchTab(b.dataset.tab);
++
++function openRowMenu(btn, ext) {
++  const r = btn.getBoundingClientRect();
++  menu.innerHTML = '';
++  const mk = (label, cls, fn) => {
++    const b = document.createElement('button');
++    b.type = 'button'; b.textContent = label;
++    if (cls) b.className = cls;
++    b.onclick = (e) => { e.stopPropagation(); closeMenu(); fn(); };
++    menu.appendChild(b);
++  };
++  mk(ext.pinned ? 'Bỏ ghim thanh công cụ' : 'Ghim lên đầu', '', () => send('pin', { id: ext.id, pinned: !ext.pinned }));
++  if (ext.homepage) mk('Trang chủ', '', () => send('open_url', { url: ext.homepage }));
++  mk('Quyền & Chi tiết', '', () => send('open_url', { url: 'chrome://extensions/?id=' + ext.id }));
++  if (!ext.builtin) {
++    let confirmed = false;
++    const delBtn = document.createElement('button');
++    delBtn.type = 'button'; delBtn.className = 'danger'; delBtn.textContent = 'Gỡ cài đặt';
++    delBtn.onclick = (e) => {
++      e.stopPropagation();
++      if (!confirmed) { confirmed = true; delBtn.textContent = 'Nhấn lần nữa để gỡ'; return; }
++      closeMenu();
++      send('uninstall', { id: ext.id });
++    };
++    menu.appendChild(delBtn);
++  }
++  menu.classList.add('open');
++  const mw = 162, mh = 150;
++  menu.style.left = Math.max(8, Math.min(window.innerWidth - mw - 8, r.right - mw)) + 'px';
++  menu.style.top = (r.bottom + mh > window.innerHeight ? Math.max(8, r.top - mh) : r.bottom + 4) + 'px';
++}
++
++function renderExtensions() {
++  const exts = state.extensions || [];
++  const enabledCount = exts.filter(e => e.enabled).length;
++  const userExts = exts.filter(e => !e.builtin);
++  const allUserOn = userExts.length > 0 && userExts.every(e => e.enabled);
++  document.getElementById('tab-count').textContent = `${enabledCount}/${exts.length}`;
++  document.getElementById('hdr-sub').textContent = `${enabledCount} đang bật trên ${exts.length} tiện ích`;
++  document.getElementById('sum-text').textContent = `Đang bật ${enabledCount}/${exts.length}`;
++  const chkAll = document.getElementById('chk-all');
++  chkAll.checked = allUserOn;
++  chkAll.disabled = userExts.length === 0;
++
++  const chips = document.getElementById('profile-chips');
++  chips.innerHTML = '';
++  const mkChip = (label, active, cls, fn) => {
++    const c = document.createElement('button');
++    c.type = 'button'; c.className = 'chip' + (active ? ' active' : '') + (cls ? ' ' + cls : '');
++    c.textContent = label; c.onclick = fn; chips.appendChild(c);
++  };
++  mkChip('Tất cả', activeProfileId === '', '', () => { activeProfileId = ''; renderExtensions(); });
++  for (const p of (state.profiles || [])) {
++    mkChip(p.name, activeProfileId === p.id, '', () => {
++      activeProfileId = p.id;
++      send('apply_profile', { id: p.id });
++    });
++  }
++  mkChip('+ Hồ sơ mới', false, 'add', () => switchTab('profiles'));
++
++  const q = searchQ.toLowerCase();
++  const filtered = exts.filter(e => !q || e.name.toLowerCase().includes(q));
++  const list = document.getElementById('ext-list');
++  list.innerHTML = '';
++  if (!filtered.length) {
++    list.innerHTML = '<div class="empty">Không tìm thấy tiện ích phù hợp.</div>';
++    return;
++  }
++  for (const ext of filtered) {
++    const row = document.createElement('div');
++    row.className = 'row' + (ext.enabled ? '' : ' disabled');
++    const ico = document.createElement('div');
++    ico.className = 'ico-box';
++    const img = document.createElement('img');
++    img.src = `chrome://extension-icon/${ext.id}/32/0`;
++    img.alt = '';
++    img.onerror = () => { img.style.display = 'none'; };
++    ico.appendChild(img);
++
++    const info = document.createElement('div'); info.className = 'info';
++    const nm = document.createElement('div'); nm.className = 'name'; nm.textContent = ext.name; nm.title = ext.name;
++    const mt = document.createElement('div'); mt.className = 'meta';
++    const v = document.createElement('span'); v.textContent = 'v' + ext.version; mt.appendChild(v);
++    if (ext.builtin) {
++      const t = document.createElement('span'); t.className = 'tag tag-builtin'; t.textContent = 'luôn bật'; mt.appendChild(t);
++    } else if (ext.source === 'dev') {
++      const t = document.createElement('span'); t.className = 'tag tag-dev'; t.textContent = 'nhà phát triển'; mt.appendChild(t);
++    }
++    info.appendChild(nm); info.appendChild(mt);
++
++    const pin = document.createElement('button');
++    pin.type = 'button'; pin.className = 'pin-btn' + (ext.pinned ? ' pinned' : '');
++    pin.title = ext.pinned ? 'Bỏ ghim' : 'Ghim';
++    pin.innerHTML = ICON_PIN;
++    pin.onclick = () => send('pin', { id: ext.id, pinned: !ext.pinned });
++
++    const sw = document.createElement('label'); sw.className = 'switch';
++    const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = ext.enabled; inp.disabled = ext.builtin;
++    inp.onchange = () => send('toggle', { id: ext.id, enabled: inp.checked });
++    const sl = document.createElement('span'); sl.className = 'slider';
++    sw.appendChild(inp); sw.appendChild(sl);
++
++    const more = document.createElement('button');
++    more.type = 'button'; more.className = 'more-btn'; more.title = 'Tùy chọn'; more.innerHTML = ICON_MORE;
++    more.onclick = (e) => { e.stopPropagation(); openRowMenu(more, ext); };
++
++    row.appendChild(ico); row.appendChild(info); row.appendChild(pin); row.appendChild(sw); row.appendChild(more);
++    list.appendChild(row);
++  }
++}
++
++function renderProfiles() {
++  const checks = document.getElementById('pf-checks');
++  checks.innerHTML = '';
++  for (const ext of (state.extensions || []).filter(e => !e.builtin)) {
++    const l = document.createElement('label'); l.className = 'pf-chk';
++    const c = document.createElement('input'); c.type = 'checkbox'; c.value = ext.id; c.checked = ext.enabled;
++    l.appendChild(c); l.appendChild(document.createTextNode(ext.name));
++    checks.appendChild(l);
++  }
++  const pfList = document.getElementById('pf-list');
++  pfList.innerHTML = '';
++  const profs = state.profiles || [];
++  if (!profs.length) {
++    pfList.innerHTML = '<div class="empty">Chưa có hồ sơ nào. Tạo hồ sơ để bật nhanh nhóm tiện ích theo công việc hoặc tên miền.</div>';
++    return;
++  }
++  for (const p of profs) {
++    const card = document.createElement('div'); card.className = 'pf-card';
++    const left = document.createElement('div');
++    const st = document.createElement('strong'); st.textContent = p.name;
++    const sm = document.createElement('small');
++    sm.textContent = `${(p.extension_ids || []).length} tiện ích` + ((p.domains || []).length ? ` • ${p.domains.join(', ')}` : '');
++    left.appendChild(st); left.appendChild(sm);
++    const acts = document.createElement('div'); acts.className = 'pf-acts';
++    const bAp = document.createElement('button'); bAp.type = 'button'; bAp.className = 'apply'; bAp.textContent = 'Áp dụng';
++    bAp.onclick = () => { activeProfileId = p.id; send('apply_profile', { id: p.id }); switchTab('exts'); };
++    const bDl = document.createElement('button'); bDl.type = 'button'; bDl.className = 'del'; bDl.textContent = 'Xóa';
++    bDl.onclick = () => send('delete_profile', { id: p.id });
++    acts.appendChild(bAp); acts.appendChild(bDl);
++    card.appendChild(left); card.appendChild(acts);
++    pfList.appendChild(card);
++  }
++}
++
++window.crbReceiveExtState = (s) => {
++  if (!s) return;
++  state = s;
++  applyTheme(s.theme || 'auto');
++  renderExtensions();
++  if (document.getElementById('pane-profiles').classList.contains('active')) renderProfiles();
++};
++
++document.getElementById('search').oninput = (e) => { searchQ = (e.target.value || '').trim(); renderExtensions(); };
++document.getElementById('chk-all').onchange = (e) => send('toggle_all', { enabled: e.target.checked });
++document.getElementById('btn-open-all').onclick = () => send('open_url', { url: 'chrome://extensions/' });
++document.getElementById('foot-manage').onclick = () => send('open_url', { url: 'chrome://extensions/' });
++document.getElementById('pf-save').onclick = () => {
++  const name = (document.getElementById('pf-name').value || '').trim();
++  if (!name) return;
++  const doms = (document.getElementById('pf-domains').value || '').split(',').map(x => x.trim()).filter(Boolean);
++  const ids = [...document.querySelectorAll('#pf-checks input:checked')].map(i => i.value);
++  send('save_profile', { name, domains: doms, extension_ids: ids });
++  document.getElementById('pf-name').value = '';
++  document.getElementById('pf-domains').value = '';
++};
++send('get_state');
++)JS";
++
++std::string_view StripQuery(std::string_view path) {
++  const size_t q = path.find('?');
++  return (q == std::string_view::npos) ? path : path.substr(0, q);
++}
++
++void HandleExtMgrResource(const std::string& path,
++                          content::WebUIDataSource::GotDataCallback callback) {
++  const std::string_view clean = StripQuery(path);
++  if (clean == "styles.css") {
++    const std::string css = std::string(kSharedThemeCss) + kExtMgrCss;
++    std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(css));
++    return;
++  }
++  if (clean == "app.js") {
++    std::move(callback).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
++        base::as_byte_span(std::string_view(kExtMgrJs))));
++    return;
++  }
++  std::move(callback).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
++      base::as_byte_span(std::string_view(kExtMgrHtml))));
++}
++
++bool ShouldHandleExtMgr(const std::string& path) {
++  const std::string_view clean = StripQuery(path);
++  return clean.empty() || clean == "index.html" || clean == "styles.css" ||
++         clean == "app.js";
++}
++
++void OpenUrlFromExtManager(const GURL& url);
++
++class ExtManagerMessageHandler : public content::WebUIMessageHandler {
++ public:
++  void RegisterMessages() override {
++    theme_sub_ = RegisterThemeChangedCallback(base::BindRepeating(
++        &ExtManagerMessageHandler::PushState, base::Unretained(this)));
++    web_ui()->RegisterMessageCallback(
++        "crbExtMgrAction",
++        base::BindRepeating(&ExtManagerMessageHandler::OnAction,
++                            base::Unretained(this)));
++  }
++
++ private:
++  base::CallbackListSubscription theme_sub_;
++
++  void PushState() {
++    if (!IsJavascriptAllowed()) return;
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) return;
++    auto* registry = extensions::ExtensionRegistry::Get(profile);
++    auto* toolbar_model = ToolbarActionsModel::Get(profile);
++    const M5Config cfg = GetM5Config(profile->GetPath());
++
++    base::ListValue ext_list;
++    if (registry) {
++      const extensions::ExtensionSet all =
++          registry->GenerateInstalledExtensionsSet();
++      std::vector<const extensions::Extension*> sorted;
++      for (const auto& ext : all) {
++        if (!ext) continue;
++        const bool is_crb_dl = ext->id() == "kfcgagcfelbicgdbdgjbgfdoahajccbb";
++        if (!is_crb_dl &&
++            !extensions::ui_util::ShouldDisplayInExtensionSettings(*ext)) {
++          continue;
++        }
++        sorted.push_back(ext.get());
++      }
++      std::sort(sorted.begin(), sorted.end(), [](const auto* a, const auto* b) {
++        return base::ToLowerASCII(a->name()) < base::ToLowerASCII(b->name());
++      });
++      for (const auto* ext : sorted) {
++        const bool is_builtin =
++            extensions::Manifest::IsComponentLocation(ext->location());
++        const bool is_dev =
++            ext->location() == extensions::mojom::ManifestLocation::kUnpacked;
++        const bool is_enabled =
++            registry->enabled_extensions().Contains(ext->id());
++        const bool is_pinned =
++            toolbar_model && toolbar_model->IsActionPinned(ext->id());
++        const GURL hp = extensions::ManifestURL::GetHomepageURL(ext);
++        base::DictValue d;
++        d.Set("id", ext->id());
++        d.Set("name", ext->name());
++        d.Set("version", ext->version().GetString());
++        d.Set("enabled", is_enabled);
++        d.Set("builtin", is_builtin);
++        d.Set("source", is_builtin ? "builtin" : (is_dev ? "dev" : "store"));
++        d.Set("pinned", is_pinned);
++        d.Set("homepage", hp.is_valid() ? hp.spec() : "");
++        ext_list.Append(std::move(d));
++      }
++    }
++
++    base::ListValue prof_list;
++    for (const auto& p : GetExtProfiles(profile->GetPath())) {
++      base::DictValue pd;
++      pd.Set("id", p.id);
++      pd.Set("name", p.name);
++      base::ListValue ids;
++      for (const auto& id : p.extension_ids) ids.Append(id);
++      pd.Set("extension_ids", std::move(ids));
++      base::ListValue doms;
++      for (const auto& dm : p.domains) doms.Append(dm);
++      pd.Set("domains", std::move(doms));
++      prof_list.Append(std::move(pd));
++    }
++
++    base::DictValue out;
++    out.Set("theme", cfg.theme);
++    out.Set("extensions", std::move(ext_list));
++    out.Set("profiles", std::move(prof_list));
++    CallJavascriptFunction("window.crbReceiveExtState",
++                           base::Value(std::move(out)));
++  }
++
++  void OnAction(const base::ListValue& args) {
++    if (args.size() < 2 || !args[0].is_string() || !args[1].is_string()) return;
++    AllowJavascript();
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) return;
++    auto* registry = extensions::ExtensionRegistry::Get(profile);
++    auto* registrar = extensions::ExtensionRegistrar::Get(profile);
++    auto* toolbar_model = ToolbarActionsModel::Get(profile);
++    const std::string& action = args[0].GetString();
++    auto parsed = base::JSONReader::Read(args[1].GetString(),
++                                         base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++    base::DictValue p;
++    if (parsed && parsed->is_dict()) p = std::move(*parsed).TakeDict();
++
++    if (action == "toggle" && registrar && registry) {
++      const auto* id = p.FindString("id");
++      const bool en = p.FindBool("enabled").value_or(true);
++      if (id) {
++        if (en) {
++          registrar->EnableExtension(*id);
++        } else {
++          registrar->DisableExtension(
++              *id, {extensions::disable_reason::DISABLE_USER_ACTION});
++        }
++      }
++    } else if (action == "toggle_all" && registrar && registry) {
++      const bool en = p.FindBool("enabled").value_or(true);
++      const extensions::ExtensionSet all =
++          registry->GenerateInstalledExtensionsSet();
++      for (const auto& ext : all) {
++        if (!ext || extensions::Manifest::IsComponentLocation(ext->location())) {
++          continue;
++        }
++        if (en) {
++          registrar->EnableExtension(ext->id());
++        } else {
++          registrar->DisableExtension(
++              ext->id(), {extensions::disable_reason::DISABLE_USER_ACTION});
++        }
++      }
++    } else if (action == "pin" && toolbar_model) {
++      if (const auto* id = p.FindString("id")) {
++        toolbar_model->SetActionVisibility(*id,
++                                           p.FindBool("pinned").value_or(true));
++      }
++    } else if (action == "uninstall" && registrar) {
++      if (const auto* id = p.FindString("id")) {
++        registrar->UninstallExtension(
++            *id, extensions::UNINSTALL_REASON_USER_INITIATED, nullptr);
++      }
++    } else if (action == "save_profile") {
++      ExtProfile ep;
++      if (const auto* nm = p.FindString("name")) ep.name = *nm;
++      if (const auto* ids = p.FindList("extension_ids")) {
++        for (const auto& v : *ids) {
++          if (v.is_string()) ep.extension_ids.push_back(v.GetString());
++        }
++      }
++      if (const auto* doms = p.FindList("domains")) {
++        for (const auto& v : *doms) {
++          if (v.is_string()) ep.domains.push_back(v.GetString());
++        }
++      }
++      if (!ep.name.empty()) SaveExtProfile(profile->GetPath(), ep);
++    } else if (action == "delete_profile") {
++      if (const auto* id = p.FindString("id")) {
++        DeleteExtProfile(profile->GetPath(), *id);
++      }
++    } else if (action == "apply_profile" && registrar && registry) {
++      const auto* id = p.FindString("id");
++      if (id) {
++        for (const auto& prof : GetExtProfiles(profile->GetPath())) {
++          if (prof.id != *id) continue;
++          std::set<std::string> keep(prof.extension_ids.begin(),
++                                     prof.extension_ids.end());
++          const extensions::ExtensionSet all =
++              registry->GenerateInstalledExtensionsSet();
++          for (const auto& ext : all) {
++            if (!ext ||
++                extensions::Manifest::IsComponentLocation(ext->location())) {
++              continue;
++            }
++            if (keep.contains(ext->id())) {
++              registrar->EnableExtension(ext->id());
++            } else {
++              registrar->DisableExtension(
++                  ext->id(), {extensions::disable_reason::DISABLE_USER_ACTION});
++            }
++          }
++          break;
++        }
++      }
++    } else if (action == "open_url") {
++      if (const auto* u = p.FindString("url")) {
++        const GURL target(*u);
++        if (target.is_valid()) {
++          OpenUrlFromExtManager(target);
++        }
++        HideExtManagerBubble();
++        return;
++      }
++    }
++    PushState();
++  }
++};
++
++class ExtManagerBubbleHolder {
++ public:
++  views::Widget* Toggle(views::View* anchor, BrowserWindowInterface* browser) {
++    if (widget_ && !widget_->IsClosed()) {
++      Hide();
++      return nullptr;
++    }
++    if (!anchor || !browser || !browser->GetProfile()) return nullptr;
++    widget_.reset();
++    delegate_.reset();
++    browser_ = browser;
++
++    delegate_ = std::make_unique<views::BubbleDialogDelegate>(
++        anchor, views::BubbleBorder::TOP_RIGHT);
++    delegate_->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
++    delegate_->set_margins(gfx::Insets(0));
++    delegate_->set_corner_radius(14);
++    delegate_->set_close_on_deactivate(true);
++
++    auto web_view = std::make_unique<views::WebView>(browser->GetProfile());
++    web_view->SetPreferredSize(gfx::Size(CrbExtManagerUI::kBubbleWidth,
++                                         CrbExtManagerUI::kBubbleHeight));
++    web_view->LoadInitialURL(GURL(kExtManagerUrl));
++    delegate_->SetContentsView(std::move(web_view));
++
++    widget_ = views::BubbleDialogDelegate::CreateBubble(
++        delegate_.get(),
++        base::BindOnce(&ExtManagerBubbleHolder::OnClosed,
++                       base::Unretained(this)));
++    widget_->Show();
++    return widget_.get();
++  }
++
++  void OpenUrl(const GURL& url) {
++    if (browser_ && url.is_valid()) {
++      browser_->OpenGURL(url, ui::mojom::WindowOpenDisposition::kNewForegroundTab);
++    }
++  }
++
++  bool IsShowing() const { return widget_ && !widget_->IsClosed(); }
++
++  void Hide() {
++    if (widget_ && !widget_->IsClosed()) {
++      widget_->CloseWithReason(views::Widget::ClosedReason::kUnspecified);
++    }
++  }
++
++ private:
++  void OnClosed(views::Widget::ClosedReason /*reason*/) {
++    browser_ = nullptr;
++    if (widget_) widget_->Hide();
++    auto runner = base::SingleThreadTaskRunner::GetCurrentDefault();
++    if (widget_) runner->DeleteSoon(FROM_HERE, std::move(widget_));
++    if (delegate_) runner->DeleteSoon(FROM_HERE, std::move(delegate_));
++  }
++
++  raw_ptr<BrowserWindowInterface> browser_ = nullptr;
++  std::unique_ptr<views::BubbleDialogDelegate> delegate_;
++  std::unique_ptr<views::Widget> widget_;
++};
++
++ExtManagerBubbleHolder& GetHolder() {
++  static base::NoDestructor<ExtManagerBubbleHolder> h;
++  return *h;
++}
++
++void OpenUrlFromExtManager(const GURL& url) {
++  GetHolder().OpenUrl(url);
++}
++
++}  // namespace
++
++CrbExtManagerUI::CrbExtManagerUI(content::WebUI* web_ui)
++    : content::WebUIController(web_ui) {
++  Profile* profile = Profile::FromWebUI(web_ui);
++  content::URLDataSource::Add(
++      profile, std::make_unique<extensions::ExtensionIconSource>(profile));
++  content::WebUIDataSource* source =
++      content::WebUIDataSource::CreateAndAdd(profile, kExtManagerHost);
++  source->SetRequestFilter(base::BindRepeating(&ShouldHandleExtMgr),
++                           base::BindRepeating(&HandleExtMgrResource));
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::ScriptSrc,
++      "script-src 'self' 'unsafe-inline';");
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::StyleSrc,
++      "style-src 'self' 'unsafe-inline';");
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::ImgSrc,
++      "img-src 'self' chrome://extension-icon data:;");
++  source->DisableTrustedTypesCSP();
++  web_ui->AddMessageHandler(std::make_unique<ExtManagerMessageHandler>());
++}
++
++CrbExtManagerUI::~CrbExtManagerUI() = default;
++
++views::Widget* ToggleExtManagerBubble(views::View* anchor,
++                                      BrowserWindowInterface* browser) {
++  return GetHolder().Toggle(anchor, browser);
++}
++
++bool IsExtManagerBubbleShowing() {
++  return GetHolder().IsShowing();
++}
++
++void HideExtManagerBubble() {
++  GetHolder().Hide();
++}
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/ext_manager_ui.h b/chrome/browser/crb_containers/ext_manager_ui.h
+new file mode 100644
+index 0000000000..424d32db51
+--- /dev/null
++++ b/chrome/browser/crb_containers/ext_manager_ui.h
+@@ -0,0 +1,52 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_EXT_MANAGER_UI_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_EXT_MANAGER_UI_H_
++
++#include "content/public/browser/web_ui_controller.h"
++#include "content/public/browser/webui_config.h"
++#include "content/public/common/url_constants.h"
++
++class BrowserWindowInterface;
++
++namespace views {
++class View;
++class Widget;
++}  // namespace views
++
++namespace crb_containers {
++
++inline constexpr char kExtManagerHost[] = "crb-ext-manager";
++inline constexpr char kExtManagerUrl[] = "chrome://crb-ext-manager/";
++
++class CrbExtManagerUI;
++
++class CrbExtManagerUIConfig : public content::DefaultWebUIConfig<CrbExtManagerUI> {
++ public:
++  CrbExtManagerUIConfig()
++      : DefaultWebUIConfig(content::kChromeUIScheme, kExtManagerHost) {}
++};
++
++class CrbExtManagerUI : public content::WebUIController {
++ public:
++  static constexpr int kBubbleWidth = 404;
++  static constexpr int kBubbleHeight = 548;
++
++  explicit CrbExtManagerUI(content::WebUI* web_ui);
++  CrbExtManagerUI(const CrbExtManagerUI&) = delete;
++  CrbExtManagerUI& operator=(const CrbExtManagerUI&) = delete;
++  ~CrbExtManagerUI() override;
++};
++
++// Opens or closes the J2TEAM-style Extension Manager bubble anchored to the
++// toolbar Extensions button. Returns the created/active Widget, or nullptr on close.
++views::Widget* ToggleExtManagerBubble(views::View* anchor,
++                                      BrowserWindowInterface* browser);
++bool IsExtManagerBubbleShowing();
++void HideExtManagerBubble();
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_EXT_MANAGER_UI_H_
+diff --git a/chrome/browser/crb_containers/m5_shield_ui.cc b/chrome/browser/crb_containers/m5_shield_ui.cc
+index 36516ac22f..81be04a292 100644
+--- a/chrome/browser/crb_containers/m5_shield_ui.cc
++++ b/chrome/browser/crb_containers/m5_shield_ui.cc
+@@ -30,7 +30,7 @@ inline constexpr char kShieldHtml[] = R"HTML(<!doctype html>
+ <html lang="vi">
+ <head>
+   <meta charset="utf-8">
+-  <title>Chặn quảng cáo</title>
++  <title>Lá chắn &amp; Quyền riêng tư</title>
+   <link rel="stylesheet" href="styles.css">
+ </head>
+ <body>
+@@ -41,23 +41,86 @@ inline constexpr char kShieldHtml[] = R"HTML(<!doctype html>
+           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="var(--green)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+         </div>
+         <div>
+-          <strong>Chặn quảng cáo &amp; theo dõi</strong>
+-          <p class="head-sub">Bảo vệ khi duyệt web, giữ ổn định đăng nhập và thanh toán</p>
++          <strong>Lá chắn &amp; Quyền riêng tư</strong>
++          <p class="head-sub">Bảo vệ khi duyệt web, quyền riêng tư mạng xã hội và tiện ích hàng ngày</p>
+         </div>
+       </div>
++      <div class="stat-pill"><strong id="blocked-count">0</strong><span>đã chặn</span></div>
+     </header>
+-    <div class="card">
++
++    <div class="card card-green">
++      <div class="sec-title">Chặn quảng cáo &amp; Theo dõi</div>
+       <label class="row">
+-        <div><strong>Bật chặn quảng cáo</strong><small>Giữ hoạt động đăng nhập và thanh toán</small></div>
++        <div><strong>Bật chặn quảng cáo</strong><small>Giữ ổn định đăng nhập và thanh toán</small></div>
+         <span class="switch"><input type="checkbox" id="chk-shield"><span class="slider"></span></span>
+       </label>
+-      <div class="stat-box"><strong id="blocked-count">0</strong><span>yêu cầu đã chặn</span></div>
++      <label class="row">
++        <div><strong>Chặn Facebook Pixel</strong><small>Ngăn mã theo dõi hành vi từ Facebook trên web ngoài</small></div>
++        <span class="switch"><input type="checkbox" data-flag="block_fb_pixel"><span class="slider"></span></span>
++      </label>
++      <label class="row">
++        <div><strong>Gửi tín hiệu riêng tư (GPC / DNT)</strong><small>Yêu cầu trang web không bán hoặc chia sẻ dữ liệu duyệt web</small></div>
++        <span class="switch"><input type="checkbox" data-flag="send_gpc_dnt"><span class="slider"></span></span>
++      </label>
++      <label class="row">
++        <div><strong>Chặn Clickjacking</strong><small>Vô hiệu hóa khung ẩn cố chiếm cú nhấp chuột</small></div>
++        <span class="switch"><input type="checkbox" data-flag="anti_clickjacking"><span class="slider"></span></span>
++      </label>
+     </div>
+-    <div class="card">
+-      <strong>Danh sách ngoại lệ (không chặn)</strong>
++
++    <div class="card card-blue">
++      <div class="sec-title">Quyền riêng tư mạng xã hội</div>
++      <label class="row">
++        <div><strong>Chặn "đã xem" Messenger &amp; Facebook</strong><small>Ẩn trạng thái đã đọc tin nhắn</small></div>
++        <span class="switch"><input type="checkbox" data-flag="fb_hide_seen"><span class="slider"></span></span>
++      </label>
++      <label class="row">
++        <div><strong>Chặn "đang nhập..." trong chat</strong><small>Ẩn dấu hiệu khi đang gõ tin nhắn</small></div>
++        <span class="switch"><input type="checkbox" data-flag="fb_hide_typing"><span class="slider"></span></span>
++      </label>
++      <label class="row">
++        <div><strong>Ẩn bài "Đề xuất cho bạn" trên Facebook</strong><small>Giữ bảng tin gọn gàng hơn</small></div>
++        <span class="switch"><input type="checkbox" data-flag="fb_hide_suggested"><span class="slider"></span></span>
++      </label>
++      <label class="row">
++        <div><strong>Chặn "đã xem" Story Instagram</strong><small>Xem Story kín đáo hơn</small></div>
++        <span class="switch"><input type="checkbox" data-flag="ig_hide_story_seen"><span class="slider"></span></span>
++      </label>
++    </div>
++
++    <div class="card card-purple">
++      <div class="sec-title">Tiện ích duyệt web</div>
++      <label class="row">
++        <div><strong>Mở khóa chuột phải &amp; sao chép</strong><small>Cho phép bôi đen, copy trên các trang khóa thao tác</small></div>
++        <span class="switch"><input type="checkbox" data-flag="unlock_right_click"><span class="slider"></span></span>
++      </label>
++      <label class="row">
++        <div><strong>Định dạng JSON tự động</strong><small>Tô màu và căn lề dễ đọc khi mở tệp hoặc API JSON</small></div>
++        <span class="switch"><input type="checkbox" data-flag="json_prettifier"><span class="slider"></span></span>
++      </label>
++      <div class="row">
++        <div><strong>Lấy màu màn hình</strong><small>Chọn bất kỳ điểm màu nào trên màn hình để sao chép mã HEX</small></div>
++        <button type="button" id="btn-eyedrop" class="tool-btn">
++          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
++          <span id="picked-color">Chọn màu</span>
++        </button>
++      </div>
++    </div>
++
++    <div class="card card-red">
++      <div class="sec-title">Danh sách chặn tên miền</div>
++      <form id="bl-form" class="add-row">
++        <input id="bl-host" type="text" placeholder="vd: ads.example.com" autocomplete="off">
++        <button type="submit" class="danger-btn">Chặn</button>
++      </form>
++      <div id="bl-chips" class="chips"></div>
++    </div>
++
++    <div class="card card-amber">
++      <div class="sec-title">Danh sách ngoại lệ (không chặn quảng cáo)</div>
+       <form id="wl-form" class="add-row">
+         <input id="wl-host" type="text" placeholder="vd: example.com" autocomplete="off">
+-        <button type="submit" class="primary"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Thêm</button>
++        <button type="submit" class="primary">Thêm</button>
+       </form>
+       <div id="wl-chips" class="chips"></div>
+     </div>
+@@ -69,33 +132,48 @@ inline constexpr char kShieldHtml[] = R"HTML(<!doctype html>
+ 
+ inline constexpr char kShieldCss[] = R"CSS(
+ * { box-sizing: border-box; }
+-body { margin: 0; min-height: 100vh; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); display: flex; justify-content: center; padding: 20px 14px; }
+-.shell { width: 480px; max-width: 100%; display: flex; flex-direction: column; gap: 12px; }
+-.topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--green); border-radius: 12px; padding: 12px 15px; box-shadow: var(--shadow); }
++body { margin: 0; min-height: 100vh; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); display: flex; justify-content: center; padding: 20px 14px 36px; }
++.shell { width: 580px; max-width: 100%; display: flex; flex-direction: column; gap: 12px; }
++.topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--green); border-radius: 12px; padding: 13px 16px; box-shadow: var(--shadow); }
+ .head-id { display: flex; align-items: center; gap: 11px; }
+-.head-ico { width: 36px; height: 36px; border-radius: 10px; background: var(--green-soft); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
++.head-ico { width: 38px; height: 38px; border-radius: 10px; background: var(--green-soft); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+ .topbar strong { font-size: 15.5px; display: block; line-height: 1.25; }
+ .head-sub { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); }
+-.card { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--green); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 12px; box-shadow: var(--shadow); }
+-.card + .card { border-top-color: var(--amber); }
+-.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
++.stat-pill { display: inline-flex; align-items: baseline; gap: 6px; padding: 6px 12px; border-radius: 10px; background: var(--green-soft); border: 1px solid rgba(5,150,105,0.24); flex-shrink: 0; }
++.stat-pill strong { font-size: 17px; color: var(--green); font-variant-numeric: tabular-nums; }
++.stat-pill span { font-size: 11.5px; color: var(--muted); }
++.card { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--border); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 11px; box-shadow: var(--shadow); }
++.card-green { border-top-color: var(--green); }
++.card-blue { border-top-color: var(--accent); }
++.card-purple { border-top-color: #7c3aed; }
++.card-red { border-top-color: #dc2626; }
++.card-amber { border-top-color: var(--amber); }
++.sec-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
++.row { display: flex; align-items: center; justify-content: space-between; gap: 14px; cursor: pointer; padding: 4px 0; border-bottom: 1px solid var(--border-subtle, rgba(148,163,184,0.16)); }
++.row:last-child { border-bottom: none; padding-bottom: 0; }
++.row strong { font-size: 13px; display: block; }
+ .row small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+ .switch { position: relative; width: 38px; height: 22px; flex-shrink: 0; }
+ .switch input { opacity: 0; width: 0; height: 0; }
+ .slider { position: absolute; inset: 0; border-radius: 999px; background: #cbd5e1; transition: 160ms; }
+-.slider::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; border-radius: 50%; background: #fff; transition: 160ms; }
++.slider::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; border-radius: 50%; background: #fff; transition: 160ms; box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
+ .switch input:checked + .slider { background: var(--green); }
+ .switch input:checked + .slider::before { transform: translateX(16px); }
+-.stat-box { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--green-soft); border: 1px solid rgba(5, 150, 105, 0.24); }
+-.stat-box strong { font-size: 22px; font-variant-numeric: tabular-nums; color: var(--green); }
+-.stat-box span { color: var(--muted); font-size: 12px; }
+ .add-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+-input[type="text"] { height: 36px; border: 1px solid var(--border-input); border-radius: 10px; padding: 0 11px; background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); outline: none; }
+-.primary { display: inline-flex; align-items: center; gap: 6px; border: none; background: var(--accent); color: #fff; border-radius: 8px; padding: 0 14px; font-family: var(--font-ui); font-weight: 600; cursor: pointer; }
++input[type="text"] { height: 34px; border: 1px solid var(--border-input); border-radius: 8px; padding: 0 11px; background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; outline: none; }
++input[type="text"]:focus { border-color: var(--accent); }
++.primary, .danger-btn, .tool-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border: none; border-radius: 8px; font-family: var(--font-ui); font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
++.primary { background: var(--accent); color: #fff; }
+ .primary:hover { background: var(--accent-hover); }
++.danger-btn { background: #dc2626; color: #fff; }
++.danger-btn:hover { background: #b91c1c; }
++.tool-btn { background: rgba(124,58,237,0.12); color: #7c3aed; border: 1px solid rgba(124,58,237,0.3); }
++.tool-btn:hover { background: rgba(124,58,237,0.2); }
+ .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+ .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--surface-subtle); border: 1px solid var(--border); font-size: 12px; }
+-.chip button { border: none; background: transparent; color: var(--muted); cursor: pointer; padding: 0; }
++.chip.blocked { background: rgba(220,38,38,0.1); border-color: rgba(220,38,38,0.3); color: #dc2626; }
++.chip button { border: none; background: transparent; color: currentColor; opacity: 0.7; cursor: pointer; padding: 0; font-size: 12px; }
++.chip button:hover { opacity: 1; }
+ )CSS";
+ 
+ inline constexpr char kShieldJs[] = R"JS(
+@@ -104,28 +182,58 @@ function applyTheme(t) {
+   if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+   else document.documentElement.removeAttribute("data-theme");
+ }
++function renderChips(elId, list, cls, action, key) {
++  const w = document.getElementById(elId);
++  w.innerHTML = "";
++  if (!list.length) { w.innerHTML = '<span style="color:var(--muted);font-size:12px">Chưa có tên miền nào.</span>'; return; }
++  for (const h of list) {
++    const c = document.createElement("span"); c.className = "chip" + (cls ? " " + cls : ""); c.textContent = h + " ";
++    const b = document.createElement("button"); b.type = "button"; b.textContent = "✕";
++    b.onclick = () => send(action, { host: h, [key]: false });
++    c.appendChild(b); w.appendChild(c);
++  }
++}
+ window.crbReceiveShieldState = (s) => {
+   if (!s) return;
+   applyTheme(s.theme || "auto");
+   document.getElementById("chk-shield").checked = Boolean(s.enabled);
+   document.getElementById("blocked-count").textContent = String(s.blocked_total || 0);
+-  const w = document.getElementById("wl-chips"); w.innerHTML = "";
+-  const list = s.whitelist || [];
+-  if (!list.length) { w.innerHTML = '<span style="color:var(--muted);font-size:12px">Chưa có trang nào.</span>'; return; }
+-  for (const h of list) {
+-    const c = document.createElement("span"); c.className = "chip"; c.textContent = h + " ";
+-    const b = document.createElement("button"); b.type = "button"; b.textContent = "✕";
+-    b.onclick = () => send("whitelist", { host: h, allow: false });
+-    c.appendChild(b); w.appendChild(c);
++  const flags = s.flags || {};
++  for (const chk of document.querySelectorAll("[data-flag]")) {
++    const k = chk.getAttribute("data-flag");
++    chk.checked = Boolean(flags[k]);
+   }
++  renderChips("wl-chips", s.whitelist || [], "", "whitelist", "allow");
++  renderChips("bl-chips", s.custom_blocked || [], "blocked", "block_domain", "block");
+ };
+ document.getElementById("chk-shield").onchange = (e) => send("toggle", { enabled: e.target.checked });
++for (const chk of document.querySelectorAll("[data-flag]")) {
++  chk.onchange = (e) => send("set_flag", { key: chk.getAttribute("data-flag"), enabled: e.target.checked });
++}
+ document.getElementById("wl-form").onsubmit = (e) => {
+   e.preventDefault();
+   const h = (document.getElementById("wl-host").value || "").trim();
+   if (h) send("whitelist", { host: h, allow: true });
+   document.getElementById("wl-host").value = "";
+ };
++document.getElementById("bl-form").onsubmit = (e) => {
++  e.preventDefault();
++  const h = (document.getElementById("bl-host").value || "").trim();
++  if (h) send("block_domain", { host: h, block: true });
++  document.getElementById("bl-host").value = "";
++};
++document.getElementById("btn-eyedrop").onclick = async () => {
++  const lbl = document.getElementById("picked-color");
++  if (!("EyeDropper" in window)) { lbl.textContent = "Không hỗ trợ"; return; }
++  try {
++    const r = await new EyeDropper().open();
++    if (r && r.sRGBHex) {
++      await navigator.clipboard?.writeText(r.sRGBHex);
++      lbl.textContent = r.sRGBHex + " ✓";
++      setTimeout(() => { lbl.textContent = "Chọn màu"; }, 3000);
++    }
++  } catch {}
++};
+ send("get_state");
+ )JS";
+ 
+@@ -139,19 +247,16 @@ void HandleShieldResource(const std::string& path,
+   const std::string_view clean = StripQuery(path);
+   if (clean == "styles.css") {
+     const std::string css = std::string(kSharedThemeCss) + kShieldCss;
+-    std::move(callback).Run(
+-        base::MakeRefCounted<base::RefCountedString>(css));
++    std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(css));
+     return;
+   }
+   if (clean == "app.js") {
+-    std::move(callback).Run(
+-        base::MakeRefCounted<base::RefCountedStaticMemory>(
+-            base::as_byte_span(std::string_view(kShieldJs))));
++    std::move(callback).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
++        base::as_byte_span(std::string_view(kShieldJs))));
+     return;
+   }
+-  std::move(callback).Run(
+-      base::MakeRefCounted<base::RefCountedStaticMemory>(
+-          base::as_byte_span(std::string_view(kShieldHtml))));
++  std::move(callback).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
++      base::as_byte_span(std::string_view(kShieldHtml))));
+ }
+ 
+ bool ShouldHandleShield(const std::string& path) {
+@@ -173,6 +278,7 @@ class ShieldMessageHandler : public content::WebUIMessageHandler {
+ 
+  private:
+   base::CallbackListSubscription theme_sub_;
++
+   void PushState() {
+     if (!IsJavascriptAllowed()) return;
+     Profile* profile = Profile::FromWebUI(web_ui());
+@@ -182,9 +288,23 @@ class ShieldMessageHandler : public content::WebUIMessageHandler {
+     out.Set("theme", cfg.theme);
+     out.Set("enabled", cfg.shield_enabled);
+     out.Set("blocked_total", static_cast<double>(cfg.shield_blocked_total));
++    base::DictValue flags;
++    flags.Set("block_fb_pixel", cfg.block_fb_pixel);
++    flags.Set("send_gpc_dnt", cfg.send_gpc_dnt);
++    flags.Set("anti_clickjacking", cfg.anti_clickjacking);
++    flags.Set("unlock_right_click", cfg.unlock_right_click);
++    flags.Set("json_prettifier", cfg.json_prettifier);
++    flags.Set("fb_hide_seen", cfg.fb_hide_seen);
++    flags.Set("fb_hide_typing", cfg.fb_hide_typing);
++    flags.Set("fb_hide_suggested", cfg.fb_hide_suggested);
++    flags.Set("ig_hide_story_seen", cfg.ig_hide_story_seen);
++    out.Set("flags", std::move(flags));
+     base::ListValue wl;
+     for (const auto& h : cfg.shield_whitelist) wl.Append(h);
+     out.Set("whitelist", std::move(wl));
++    base::ListValue bl;
++    for (const auto& h : cfg.custom_blocked_domains) bl.Append(h);
++    out.Set("custom_blocked", std::move(bl));
+     CallJavascriptFunction("window.crbReceiveShieldState",
+                            base::Value(std::move(out)));
+   }
+@@ -208,11 +328,21 @@ class ShieldMessageHandler : public content::WebUIMessageHandler {
+     } else if (action == "toggle") {
+       SetShieldEnabled(profile->GetPath(),
+                        p.FindBool("enabled").value_or(true));
++    } else if (action == "set_flag") {
++      if (const auto* k = p.FindString("key")) {
++        SetM5PrivacyFlag(profile->GetPath(), *k,
++                         p.FindBool("enabled").value_or(false));
++      }
+     } else if (action == "whitelist") {
+       if (const auto* h = p.FindString("host")) {
+         ToggleShieldWhitelist(profile->GetPath(), *h,
+                               p.FindBool("allow").value_or(true));
+       }
++    } else if (action == "block_domain") {
++      if (const auto* h = p.FindString("host")) {
++        ToggleCustomBlockedDomain(profile->GetPath(), *h,
++                                  p.FindBool("block").value_or(true));
++      }
+     }
+     PushState();
+   }
+diff --git a/chrome/browser/crb_containers/m5_store.cc b/chrome/browser/crb_containers/m5_store.cc
+index 3edd90eb0b..d7a9880001 100644
+--- a/chrome/browser/crb_containers/m5_store.cc
++++ b/chrome/browser/crb_containers/m5_store.cc
+@@ -27,9 +27,8 @@ namespace crb_containers {
+ namespace {
+ 
+ constexpr char kM5FileName[] = "crb_m5.json";
++constexpr char kExtProfilesFileName[] = "crb_ext_profiles.json";
+ 
+-// Curated global + Vietnam ad/tracker domains.
+-// Explicitly excludes OAuth, login, payment gateways, and main app CDNs.
+ constexpr std::array<const char*, 42> kBlockedDomains = {
+     "doubleclick.net",
+     "googlesyndication.com",
+@@ -76,13 +75,17 @@ constexpr std::array<const char*, 42> kBlockedDomains = {
+ };
+ 
+ std::string CleanHost(std::string_view input) {
+-  std::string h = base::ToLowerASCII(base::TrimWhitespaceASCII(input, base::TRIM_ALL));
++  std::string h =
++      base::ToLowerASCII(base::TrimWhitespaceASCII(input, base::TRIM_ALL));
+   if (const size_t sep = h.find("://"); sep != std::string::npos) {
+     h = h.substr(sep + 3);
+   }
+   if (const size_t slash = h.find('/'); slash != std::string::npos) {
+     h = h.substr(0, slash);
+   }
++  if (const size_t colon = h.find(':'); colon != std::string::npos) {
++    h = h.substr(0, colon);
++  }
+   if (base::StartsWith(h, "www.")) {
+     h = h.substr(4);
+   }
+@@ -111,6 +114,7 @@ struct M5Cache {
+   base::Lock lock;
+   std::map<base::FilePath, M5Config> configs;
+   std::map<base::FilePath, uint64_t> blocked_counters;
++  std::map<base::FilePath, std::vector<ExtProfile>> ext_profiles;
+ };
+ 
+ M5Cache& GetCache() {
+@@ -138,6 +142,15 @@ M5Config LoadFromDisk(const base::FilePath& profile_path) {
+     }
+   }
+   cfg.shield_enabled = d.FindBool("shield_enabled").value_or(true);
++  cfg.block_fb_pixel = d.FindBool("block_fb_pixel").value_or(true);
++  cfg.send_gpc_dnt = d.FindBool("send_gpc_dnt").value_or(true);
++  cfg.anti_clickjacking = d.FindBool("anti_clickjacking").value_or(true);
++  cfg.unlock_right_click = d.FindBool("unlock_right_click").value_or(true);
++  cfg.json_prettifier = d.FindBool("json_prettifier").value_or(true);
++  cfg.fb_hide_seen = d.FindBool("fb_hide_seen").value_or(false);
++  cfg.fb_hide_typing = d.FindBool("fb_hide_typing").value_or(false);
++  cfg.fb_hide_suggested = d.FindBool("fb_hide_suggested").value_or(false);
++  cfg.ig_hide_story_seen = d.FindBool("ig_hide_story_seen").value_or(false);
+   cfg.shield_blocked_total =
+       static_cast<uint64_t>(d.FindDouble("shield_blocked_total").value_or(0));
+   if (const auto* wl = d.FindList("shield_whitelist")) {
+@@ -147,6 +160,13 @@ M5Config LoadFromDisk(const base::FilePath& profile_path) {
+       }
+     }
+   }
++  if (const auto* bl = d.FindList("custom_blocked_domains")) {
++    for (const auto& item : *bl) {
++      if (item.is_string() && !item.GetString().empty()) {
++        cfg.custom_blocked_domains.push_back(CleanHost(item.GetString()));
++      }
++    }
++  }
+   if (const auto* sc = d.FindList("shortcuts")) {
+     std::vector<HomeShortcut> loaded;
+     for (const auto& entry : *sc) {
+@@ -173,12 +193,27 @@ void SaveToDisk(const base::FilePath& profile_path, const M5Config& cfg) {
+   base::DictValue root;
+   root.Set("theme", cfg.theme);
+   root.Set("shield_enabled", cfg.shield_enabled);
+-  root.Set("shield_blocked_total", static_cast<double>(cfg.shield_blocked_total));
++  root.Set("block_fb_pixel", cfg.block_fb_pixel);
++  root.Set("send_gpc_dnt", cfg.send_gpc_dnt);
++  root.Set("anti_clickjacking", cfg.anti_clickjacking);
++  root.Set("unlock_right_click", cfg.unlock_right_click);
++  root.Set("json_prettifier", cfg.json_prettifier);
++  root.Set("fb_hide_seen", cfg.fb_hide_seen);
++  root.Set("fb_hide_typing", cfg.fb_hide_typing);
++  root.Set("fb_hide_suggested", cfg.fb_hide_suggested);
++  root.Set("ig_hide_story_seen", cfg.ig_hide_story_seen);
++  root.Set("shield_blocked_total",
++           static_cast<double>(cfg.shield_blocked_total));
+   base::ListValue wl;
+   for (const auto& h : cfg.shield_whitelist) {
+     wl.Append(h);
+   }
+   root.Set("shield_whitelist", std::move(wl));
++  base::ListValue bl;
++  for (const auto& h : cfg.custom_blocked_domains) {
++    bl.Append(h);
++  }
++  root.Set("custom_blocked_domains", std::move(bl));
+   base::ListValue sc;
+   for (const auto& s : cfg.shortcuts) {
+     base::DictValue d;
+@@ -207,6 +242,82 @@ M5Config& EnsureLoadedLocked(const base::FilePath& profile_path) {
+   return it->second;
+ }
+ 
++std::vector<ExtProfile> LoadExtProfilesFromDisk(
++    const base::FilePath& profile_path) {
++  std::vector<ExtProfile> out;
++  if (profile_path.empty()) return out;
++  std::string raw;
++  if (!base::ReadFileToString(profile_path.AppendASCII(kExtProfilesFileName),
++                              &raw)) {
++    return out;
++  }
++  auto parsed =
++      base::JSONReader::Read(raw, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++  if (!parsed || !parsed->is_list()) {
++    return out;
++  }
++  for (const auto& entry : parsed->GetList()) {
++    if (!entry.is_dict()) continue;
++    const auto& d = entry.GetDict();
++    ExtProfile p;
++    if (const auto* v = d.FindString("id")) p.id = *v;
++    if (const auto* v = d.FindString("name")) p.name = *v;
++    if (const auto* ids = d.FindList("extension_ids")) {
++      for (const auto& id : *ids) {
++        if (id.is_string() && !id.GetString().empty()) {
++          p.extension_ids.push_back(id.GetString());
++        }
++      }
++    }
++    if (const auto* doms = d.FindList("domains")) {
++      for (const auto& dm : *doms) {
++        if (dm.is_string() && !dm.GetString().empty()) {
++          p.domains.push_back(CleanHost(dm.GetString()));
++        }
++      }
++    }
++    if (!p.id.empty() && !p.name.empty()) {
++      out.push_back(std::move(p));
++    }
++  }
++  return out;
++}
++
++void SaveExtProfilesToDisk(const base::FilePath& profile_path,
++                           const std::vector<ExtProfile>& profiles) {
++  if (profile_path.empty()) return;
++  base::ListValue arr;
++  for (const auto& p : profiles) {
++    base::DictValue d;
++    d.Set("id", p.id);
++    d.Set("name", p.name);
++    base::ListValue ids;
++    for (const auto& id : p.extension_ids) ids.Append(id);
++    d.Set("extension_ids", std::move(ids));
++    base::ListValue doms;
++    for (const auto& dm : p.domains) doms.Append(dm);
++    d.Set("domains", std::move(doms));
++    arr.Append(std::move(d));
++  }
++  std::string json;
++  if (base::JSONWriter::WriteWithOptions(
++          arr, base::JSONWriter::OPTIONS_PRETTY_PRINT, &json)) {
++    base::WriteFile(profile_path.AppendASCII(kExtProfilesFileName), json);
++  }
++}
++
++std::vector<ExtProfile>& EnsureExtProfilesLoadedLocked(
++    const base::FilePath& profile_path) {
++  auto& cache = GetCache();
++  auto it = cache.ext_profiles.find(profile_path);
++  if (it == cache.ext_profiles.end()) {
++    it = cache.ext_profiles
++             .emplace(profile_path, LoadExtProfilesFromDisk(profile_path))
++             .first;
++  }
++  return it->second;
++}
++
+ }  // namespace
+ 
+ M5Config GetM5Config(const base::FilePath& profile_path) {
+@@ -290,6 +401,37 @@ void SetShieldEnabled(const base::FilePath& profile_path, bool enabled) {
+   SaveToDisk(profile_path, cfg);
+ }
+ 
++void SetM5PrivacyFlag(const base::FilePath& profile_path,
++                      const std::string& key,
++                      bool enabled) {
++  auto& cache = GetCache();
++  base::AutoLock g(cache.lock);
++  auto& cfg = EnsureLoadedLocked(profile_path);
++  if (key == "block_fb_pixel") {
++    cfg.block_fb_pixel = enabled;
++  } else if (key == "send_gpc_dnt") {
++    cfg.send_gpc_dnt = enabled;
++  } else if (key == "anti_clickjacking") {
++    cfg.anti_clickjacking = enabled;
++  } else if (key == "unlock_right_click") {
++    cfg.unlock_right_click = enabled;
++  } else if (key == "json_prettifier") {
++    cfg.json_prettifier = enabled;
++  } else if (key == "fb_hide_seen") {
++    cfg.fb_hide_seen = enabled;
++  } else if (key == "fb_hide_typing") {
++    cfg.fb_hide_typing = enabled;
++  } else if (key == "fb_hide_suggested") {
++    cfg.fb_hide_suggested = enabled;
++  } else if (key == "ig_hide_story_seen") {
++    cfg.ig_hide_story_seen = enabled;
++  } else {
++    return;
++  }
++  cfg.shield_blocked_total = cache.blocked_counters[profile_path];
++  SaveToDisk(profile_path, cfg);
++}
++
+ void ToggleShieldWhitelist(const base::FilePath& profile_path,
+                            const std::string& host,
+                            bool allow_ads) {
+@@ -306,6 +448,22 @@ void ToggleShieldWhitelist(const base::FilePath& profile_path,
+   SaveToDisk(profile_path, cfg);
+ }
+ 
++void ToggleCustomBlockedDomain(const base::FilePath& profile_path,
++                               const std::string& host,
++                               bool block) {
++  const std::string clean = CleanHost(host);
++  if (clean.empty()) return;
++  auto& cache = GetCache();
++  base::AutoLock g(cache.lock);
++  auto& cfg = EnsureLoadedLocked(profile_path);
++  std::erase(cfg.custom_blocked_domains, clean);
++  if (block) {
++    cfg.custom_blocked_domains.push_back(clean);
++  }
++  cfg.shield_blocked_total = cache.blocked_counters[profile_path];
++  SaveToDisk(profile_path, cfg);
++}
++
+ bool IsHostWhitelisted(const base::FilePath& profile_path,
+                        const std::string& host) {
+   const std::string clean = CleanHost(host);
+@@ -329,6 +487,64 @@ bool ShouldBlockAdRequest(const base::FilePath& profile_path,
+   if (req_host.empty() || req_host == "localhost" || req_host == "127.0.0.1") {
+     return false;
+   }
++  const std::string path = base::ToLowerASCII(request_url.path());
++  const std::string clean_page = CleanHost(page_host);
++
++  auto& cache = GetCache();
++  base::AutoLock g(cache.lock);
++  const auto& cfg = EnsureLoadedLocked(profile_path);
++
++  // Custom blocked domains (applies whenever set, even if page is not whitelisted).
++  for (const auto& dom : cfg.custom_blocked_domains) {
++    if (HostMatchesSuffix(req_host, dom)) {
++      cache.blocked_counters[profile_path]++;
++      return true;
++    }
++  }
++
++  // Social privacy beacons (independent of ad whitelist).
++  if (cfg.fb_hide_seen &&
++      (HostMatchesSuffix(req_host, "facebook.com") ||
++       HostMatchesSuffix(req_host, "messenger.com")) &&
++      (path.find("/ajax/mercury/change_read_status") != std::string::npos ||
++       path.find("/messaging/send_seen") != std::string::npos)) {
++    cache.blocked_counters[profile_path]++;
++    return true;
++  }
++  if (cfg.fb_hide_typing &&
++      (HostMatchesSuffix(req_host, "facebook.com") ||
++       HostMatchesSuffix(req_host, "messenger.com")) &&
++      path.find("/ajax/messaging/typ.php") != std::string::npos) {
++    cache.blocked_counters[profile_path]++;
++    return true;
++  }
++  if (cfg.ig_hide_story_seen &&
++      HostMatchesSuffix(req_host, "instagram.com") &&
++      (path.find("/api/v1/stories/reel/seen") != std::string::npos ||
++       path.find("/stories/reel/seen") != std::string::npos)) {
++    cache.blocked_counters[profile_path]++;
++    return true;
++  }
++
++  // Facebook Pixel blocking.
++  if (cfg.block_fb_pixel &&
++      (HostMatchesSuffix(req_host, "connect.facebook.net") ||
++       HostMatchesSuffix(req_host, "pixel.facebook.com") ||
++       HostMatchesSuffix(req_host, "an.facebook.com") ||
++       (HostMatchesSuffix(req_host, "facebook.com") &&
++        (path == "/tr" || path.find("/tr/") == 0)))) {
++    // Allow connect.facebook.net SDK on facebook.com itself to avoid breaking login/UI.
++    if (!(HostMatchesSuffix(req_host, "connect.facebook.net") &&
++          HostMatchesSuffix(clean_page, "facebook.com"))) {
++      cache.blocked_counters[profile_path]++;
++      return true;
++    }
++  }
++
++  // Standard ad/tracker list.
++  if (!cfg.shield_enabled) {
++    return false;
++  }
+   bool matched = false;
+   for (const char* dom : kBlockedDomains) {
+     if (HostMatchesSuffix(req_host, dom)) {
+@@ -339,13 +555,6 @@ bool ShouldBlockAdRequest(const base::FilePath& profile_path,
+   if (!matched) {
+     return false;
+   }
+-  const std::string clean_page = CleanHost(page_host);
+-  auto& cache = GetCache();
+-  base::AutoLock g(cache.lock);
+-  const auto& cfg = EnsureLoadedLocked(profile_path);
+-  if (!cfg.shield_enabled) {
+-    return false;
+-  }
+   if (!clean_page.empty()) {
+     for (const auto& w : cfg.shield_whitelist) {
+       if (HostMatchesSuffix(clean_page, w)) {
+@@ -357,6 +566,12 @@ bool ShouldBlockAdRequest(const base::FilePath& profile_path,
+   return true;
+ }
+ 
++bool ShouldSendGpcDnt(const base::FilePath& profile_path) {
++  auto& cache = GetCache();
++  base::AutoLock g(cache.lock);
++  return EnsureLoadedLocked(profile_path).send_gpc_dnt;
++}
++
+ uint64_t GetShieldBlockedTotal(const base::FilePath& profile_path) {
+   auto& cache = GetCache();
+   base::AutoLock g(cache.lock);
+@@ -364,11 +579,78 @@ uint64_t GetShieldBlockedTotal(const base::FilePath& profile_path) {
+   return cache.blocked_counters[profile_path];
+ }
+ 
++std::vector<ExtProfile> GetExtProfiles(const base::FilePath& profile_path) {
++  auto& cache = GetCache();
++  base::AutoLock g(cache.lock);
++  return EnsureExtProfilesLoadedLocked(profile_path);
++}
++
++ExtProfile SaveExtProfile(const base::FilePath& profile_path,
++                          const ExtProfile& profile) {
++  ExtProfile saved = profile;
++  if (saved.id.empty()) {
++    saved.id = "ep" + base::NumberToString(
++                        base::Time::Now().InMillisecondsSinceUnixEpoch());
++  }
++  std::vector<std::string> clean_doms;
++  for (const auto& dm : saved.domains) {
++    const std::string c = CleanHost(dm);
++    if (!c.empty()) clean_doms.push_back(c);
++  }
++  saved.domains = std::move(clean_doms);
++
++  auto& cache = GetCache();
++  base::AutoLock g(cache.lock);
++  auto& list = EnsureExtProfilesLoadedLocked(profile_path);
++  bool replaced = false;
++  for (auto& existing : list) {
++    if (existing.id == saved.id) {
++      existing = saved;
++      replaced = true;
++      break;
++    }
++  }
++  if (!replaced) {
++    list.push_back(saved);
++  }
++  SaveExtProfilesToDisk(profile_path, list);
++  return saved;
++}
++
++void DeleteExtProfile(const base::FilePath& profile_path,
++                      const std::string& id) {
++  auto& cache = GetCache();
++  base::AutoLock g(cache.lock);
++  auto& list = EnsureExtProfilesLoadedLocked(profile_path);
++  std::erase_if(list, [&id](const ExtProfile& p) { return p.id == id; });
++  SaveExtProfilesToDisk(profile_path, list);
++}
++
++bool MatchExtProfileForHost(const base::FilePath& profile_path,
++                            const std::string& host,
++                            ExtProfile* out_profile) {
++  const std::string clean = CleanHost(host);
++  if (clean.empty()) return false;
++  auto& cache = GetCache();
++  base::AutoLock g(cache.lock);
++  const auto& list = EnsureExtProfilesLoadedLocked(profile_path);
++  for (const auto& p : list) {
++    for (const auto& dom : p.domains) {
++      if (HostMatchesSuffix(clean, dom)) {
++        if (out_profile) *out_profile = p;
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
+ void ReloadM5ConfigFromDisk(const base::FilePath& profile_path) {
+   auto& cache = GetCache();
+   base::AutoLock g(cache.lock);
+   cache.configs.erase(profile_path);
+   cache.blocked_counters.erase(profile_path);
++  cache.ext_profiles.erase(profile_path);
+ }
+ 
+ }  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/m5_store.h b/chrome/browser/crb_containers/m5_store.h
+index 5847a7b7f7..d18bb168e8 100644
+--- a/chrome/browser/crb_containers/m5_store.h
++++ b/chrome/browser/crb_containers/m5_store.h
+@@ -18,7 +18,14 @@ struct HomeShortcut {
+   std::string id;
+   std::string title;
+   std::string url;
+-  std::string icon;  // Single emoji or short symbol
++  std::string icon;
++};
++
++struct ExtProfile {
++  std::string id;
++  std::string name;
++  std::vector<std::string> extension_ids;
++  std::vector<std::string> domains;
+ };
+ 
+ struct M5Config {
+@@ -26,7 +33,19 @@ struct M5Config {
+   std::vector<HomeShortcut> shortcuts;
+   bool shield_enabled = true;
+   std::vector<std::string> shield_whitelist;
++  std::vector<std::string> custom_blocked_domains;
+   uint64_t shield_blocked_total = 0;
++
++  // Privacy & browser utility flags
++  bool block_fb_pixel = true;
++  bool send_gpc_dnt = true;
++  bool anti_clickjacking = true;
++  bool unlock_right_click = true;
++  bool json_prettifier = true;
++  bool fb_hide_seen = false;
++  bool fb_hide_typing = false;
++  bool fb_hide_suggested = false;
++  bool ig_hide_story_seen = false;
+ };
+ 
+ M5Config GetM5Config(const base::FilePath& profile_path);
+@@ -42,20 +61,36 @@ void DeleteHomeShortcut(const base::FilePath& profile_path,
+                         const std::string& id);
+ 
+ void SetShieldEnabled(const base::FilePath& profile_path, bool enabled);
++void SetM5PrivacyFlag(const base::FilePath& profile_path,
++                      const std::string& key,
++                      bool enabled);
+ void ToggleShieldWhitelist(const base::FilePath& profile_path,
+                            const std::string& host,
+                            bool allow_ads);
++void ToggleCustomBlockedDomain(const base::FilePath& profile_path,
++                               const std::string& host,
++                               bool block);
+ bool IsHostWhitelisted(const base::FilePath& profile_path,
+                        const std::string& host);
+ 
+-// Fast lock-safe ad/tracker check used by ShieldProxyingURLLoaderFactory.
+-// Never blocks localhost, chrome://, login/OAuth, or payment CDNs.
++// Fast lock-safe ad/tracker/privacy check used by ShieldProxyingURLLoaderFactory.
+ bool ShouldBlockAdRequest(const base::FilePath& profile_path,
+                           const std::string& page_host,
+                           const GURL& request_url);
++bool ShouldSendGpcDnt(const base::FilePath& profile_path);
+ 
+ uint64_t GetShieldBlockedTotal(const base::FilePath& profile_path);
+ 
++// Extension profile storage (shared by Extension Manager popup & domain auto-switch).
++std::vector<ExtProfile> GetExtProfiles(const base::FilePath& profile_path);
++ExtProfile SaveExtProfile(const base::FilePath& profile_path,
++                          const ExtProfile& profile);
++void DeleteExtProfile(const base::FilePath& profile_path,
++                      const std::string& id);
++bool MatchExtProfileForHost(const base::FilePath& profile_path,
++                            const std::string& host,
++                            ExtProfile* out_profile);
++
+ // Invalidates the in-memory M5 cache after external disk updates (e.g. Sync).
+ void ReloadM5ConfigFromDisk(const base::FilePath& profile_path);
+ 
+diff --git a/chrome/browser/crb_containers/privacy_tab_helper.cc b/chrome/browser/crb_containers/privacy_tab_helper.cc
+new file mode 100644
+index 0000000000..c9a4ba5f5f
+--- /dev/null
++++ b/chrome/browser/crb_containers/privacy_tab_helper.cc
+@@ -0,0 +1,218 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/privacy_tab_helper.h"
++
++#include <set>
++#include <string>
++
++#include "base/functional/callback_helpers.h"
++#include "base/strings/string_util.h"
++#include "chrome/browser/crb_containers/m5_store.h"
++#include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/common/isolated_world_ids.h"
++#include "extensions/browser/disable_reason.h"
++#include "extensions/browser/extension_registrar.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/common/manifest.h"
++#include "url/gurl.h"
++
++namespace crb_containers {
++
++namespace {
++
++constexpr int32_t kPrivacyWorldId = content::ISOLATED_WORLD_ID_CONTENT_END + 6;
++
++// Unlocks right-click, selection, and copy on sites that restrict them.
++// Safely skips major web apps/editors/banks/OAuth pages.
++constexpr char16_t kUnlockRightClickJs[] = uR"JS((() => {
++  if (window.__crbUnlockApplied) return;
++  const h = location.hostname.toLowerCase();
++  const skip = ['google.com','youtube.com','github.com','github.dev','facebook.com','messenger.com','instagram.com','threads.net','x.com','twitter.com','tiktok.com','linkedin.com','notion.so','figma.com','canva.com','microsoft.com','office.com','live.com','apple.com','icloud.com','openai.com','chatgpt.com','claude.ai','anthropic.com','discord.com','reddit.com'];
++  if (skip.some(d => h === d || h.endsWith('.' + d))) return;
++  window.__crbUnlockApplied = true;
++  const stop = (e) => { e.stopPropagation(); };
++  for (const ev of ['contextmenu','copy','cut','selectstart','dragstart']) {
++    document.addEventListener(ev, stop, true);
++  }
++  const st = document.createElement('style');
++  st.textContent = 'html, body, body * { -webkit-user-select: text !important; user-select: text !important; }';
++  (document.head || document.documentElement).appendChild(st);
++})())JS";
++
++// Formats raw application/json responses into a clean syntax-highlighted viewer.
++constexpr char16_t kJsonPrettifierJs[] = uR"JS((() => {
++  if (window.__crbJsonDone) return;
++  if ((document.contentType || '').toLowerCase().indexOf('application/json') === -1) return;
++  const pre = document.body && document.body.querySelector('pre');
++  if (!pre) return;
++  let parsed;
++  try { parsed = JSON.parse(pre.textContent || ''); } catch { return; }
++  window.__crbJsonDone = true;
++  const rawText = pre.textContent || '';
++  const pretty = JSON.stringify(parsed, null, 2);
++  const esc = (s) => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
++  const hl = esc(pretty).replace(
++    /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
++    (m) => {
++      let c = 'n';
++      if (/^"/.test(m)) c = /:$/.test(m) ? 'k' : 's';
++      else if (/true|false/.test(m)) c = 'b';
++      else if (/null/.test(m)) c = 'z';
++      return '<span class="j-' + c + '">' + m + '</span>';
++    }
++  );
++  const style = document.createElement('style');
++  style.textContent = `
++    :root{color-scheme:light dark;--bg:#f6f8fa;--bar:#fff;--bd:#e2e8f0;--tx:#0f172a;--k:#1d4ed8;--s:#15803d;--n:#c2410c;--b:#7c3aed;--z:#64748b;}
++    @media(prefers-color-scheme:dark){:root{--bg:#0f1117;--bar:#181b23;--bd:#2c3242;--tx:#e2e8f0;--k:#60a5fa;--s:#4ade80;--n:#fb923c;--b:#c084fc;--z:#94a3b8;}}
++    body{margin:0;background:var(--bg);color:var(--tx);font-family:"Cascadia Mono","JetBrains Mono",Consolas,monospace;font-size:13px;}
++    .crb-jbar{position:sticky;top:0;display:flex;align-items:center;gap:8px;padding:8px 14px;background:var(--bar);border-bottom:1px solid var(--bd);font-family:"Segoe UI",system-ui,sans-serif;font-size:12px;}
++    .crb-jbar b{margin-right:auto;}
++    .crb-jbar button{height:28px;padding:0 11px;border-radius:7px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);font-weight:600;cursor:pointer;}
++    .crb-jbar button:hover{border-color:#2563eb;color:#2563eb;}
++    pre.crb-jp{margin:0;padding:16px;white-space:pre-wrap;word-break:break-word;line-height:1.55;}
++    .j-k{color:var(--k);}.j-s{color:var(--s);}.j-n{color:var(--n);}.j-b{color:var(--b);font-weight:600;}.j-z{color:var(--z);font-style:italic;}
++  `;
++  document.head.appendChild(style);
++  const bar = document.createElement('div');
++  bar.className = 'crb-jbar';
++  bar.innerHTML = '<b>JSON</b><button id="crb-j-copy" type="button">Sao chép</button><button id="crb-j-raw" type="button">Dạng gốc</button>';
++  const out = document.createElement('pre');
++  out.className = 'crb-jp';
++  out.innerHTML = hl;
++  let isRaw = false;
++  document.body.innerHTML = '';
++  document.body.appendChild(bar);
++  document.body.appendChild(out);
++  document.getElementById('crb-j-copy').onclick = () => {
++    navigator.clipboard?.writeText(isRaw ? rawText : pretty);
++  };
++  document.getElementById('crb-j-raw').onclick = (e) => {
++    isRaw = !isRaw;
++    out.innerHTML = isRaw ? esc(rawText) : hl;
++    e.target.textContent = isRaw ? 'Định dạng đẹp' : 'Dạng gốc';
++  };
++})())JS";
++
++// Guards against invisible full-viewport clickjacking overlay iframes.
++constexpr char16_t kAntiClickjackingJs[] = uR"JS((() => {
++  if (window.__crbCjApplied) return;
++  window.__crbCjApplied = true;
++  const scan = () => {
++    for (const f of document.querySelectorAll('iframe')) {
++      const st = getComputedStyle(f);
++      const op = parseFloat(st.opacity);
++      if ((st.position === 'fixed' || st.position === 'absolute') && op <= 0.05 && st.pointerEvents !== 'none') {
++        const r = f.getBoundingClientRect();
++        if (r.width >= 240 && r.height >= 160 && parseInt(st.zIndex, 10) >= 999) {
++          f.style.pointerEvents = 'none';
++          f.setAttribute('data-crb-cj-blocked', '1');
++        }
++      }
++    }
++  };
++  scan();
++  setTimeout(scan, 1500);
++})())JS";
++
++// Hides "Suggested for you" / "Đề xuất cho bạn" feed cards on Facebook.
++constexpr char16_t kFbHideSuggestedJs[] = uR"JS((() => {
++  if (window.__crbFbSugApplied) return;
++  const h = location.hostname.toLowerCase();
++  if (!(h === 'facebook.com' || h.endsWith('.facebook.com'))) return;
++  window.__crbFbSugApplied = true;
++  const markers = ['đề xuất cho bạn','suggested for you','được đề xuất cho bạn','rekomendasi untuk anda'];
++  const hide = () => {
++    for (const art of document.querySelectorAll('[role="feed"] > div, [role="article"]')) {
++      if (art.dataset.crbSugHidden) continue;
++      const head = (art.textContent || '').slice(0, 180).toLowerCase();
++      if (markers.some(m => head.includes(m))) {
++        art.style.display = 'none';
++        art.dataset.crbSugHidden = '1';
++      }
++    }
++  };
++  hide();
++  new MutationObserver(hide).observe(document.documentElement, { childList: true, subtree: true });
++})())JS";
++
++void MaybeApplyDomainExtProfile(Profile* profile, const std::string& host) {
++  if (!profile || host.empty()) return;
++  ExtProfile matched;
++  if (!MatchExtProfileForHost(profile->GetPath(), host, &matched)) return;
++  auto* registry = extensions::ExtensionRegistry::Get(profile);
++  auto* registrar = extensions::ExtensionRegistrar::Get(profile);
++  if (!registry || !registrar) return;
++
++  std::set<std::string> keep(matched.extension_ids.begin(),
++                             matched.extension_ids.end());
++  const extensions::ExtensionSet all =
++      registry->GenerateInstalledExtensionsSet();
++  for (const auto& ext : all) {
++    if (!ext || extensions::Manifest::IsComponentLocation(ext->location())) {
++      continue;
++    }
++    const bool want = keep.contains(ext->id());
++    const bool is_enabled = registry->enabled_extensions().Contains(ext->id());
++    if (want && !is_enabled) {
++      registrar->EnableExtension(ext->id());
++    } else if (!want && is_enabled) {
++      registrar->DisableExtension(
++          ext->id(), {extensions::disable_reason::DISABLE_USER_ACTION});
++    }
++  }
++}
++
++}  // namespace
++
++PrivacyTabHelper::PrivacyTabHelper(content::WebContents* web_contents)
++    : content::WebContentsObserver(web_contents),
++      content::WebContentsUserData<PrivacyTabHelper>(*web_contents) {}
++
++PrivacyTabHelper::~PrivacyTabHelper() = default;
++
++void PrivacyTabHelper::PrimaryPageChanged(content::Page& /*page*/) {
++  Profile* profile =
++      Profile::FromBrowserContext(web_contents()->GetBrowserContext());
++  if (!profile || profile->IsOffTheRecord()) return;
++  const GURL url = web_contents()->GetLastCommittedURL();
++  if (!url.SchemeIsHTTPOrHTTPS()) return;
++  MaybeApplyDomainExtProfile(profile, std::string(url.host()));
++}
++
++void PrivacyTabHelper::DocumentOnLoadCompletedInPrimaryMainFrame() {
++  Profile* profile =
++      Profile::FromBrowserContext(web_contents()->GetBrowserContext());
++  if (!profile || profile->IsOffTheRecord()) return;
++  const GURL url = web_contents()->GetLastCommittedURL();
++  if (!url.SchemeIsHTTPOrHTTPS()) return;
++  content::RenderFrameHost* rfh = web_contents()->GetPrimaryMainFrame();
++  if (!rfh) return;
++
++  const M5Config cfg = GetM5Config(profile->GetPath());
++  if (cfg.unlock_right_click) {
++    rfh->ExecuteJavaScriptInIsolatedWorld(
++        kUnlockRightClickJs, base::DoNothing(), kPrivacyWorldId);
++  }
++  if (cfg.json_prettifier) {
++    rfh->ExecuteJavaScriptInIsolatedWorld(
++        kJsonPrettifierJs, base::DoNothing(), kPrivacyWorldId);
++  }
++  if (cfg.anti_clickjacking) {
++    rfh->ExecuteJavaScriptInIsolatedWorld(
++        kAntiClickjackingJs, base::DoNothing(), kPrivacyWorldId);
++  }
++  if (cfg.fb_hide_suggested &&
++      (url.DomainIs("facebook.com") || url.host() == "facebook.com")) {
++    rfh->ExecuteJavaScriptInIsolatedWorld(
++        kFbHideSuggestedJs, base::DoNothing(), kPrivacyWorldId);
++  }
++}
++
++WEB_CONTENTS_USER_DATA_KEY_IMPL(PrivacyTabHelper);
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/privacy_tab_helper.h b/chrome/browser/crb_containers/privacy_tab_helper.h
+new file mode 100644
+index 0000000000..16adb04b6e
+--- /dev/null
++++ b/chrome/browser/crb_containers/privacy_tab_helper.h
+@@ -0,0 +1,36 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_PRIVACY_TAB_HELPER_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_PRIVACY_TAB_HELPER_H_
++
++#include "content/public/browser/web_contents_observer.h"
++#include "content/public/browser/web_contents_user_data.h"
++
++namespace crb_containers {
++
++// Lightweight per-tab helper that enforces J2TEAM-inspired browser utilities
++// (right-click/copy unlock, JSON prettifier, clickjacking guard, FB suggested
++// post hiding) and domain-based extension profile auto-switching.
++class PrivacyTabHelper : public content::WebContentsObserver,
++                         public content::WebContentsUserData<PrivacyTabHelper> {
++ public:
++  ~PrivacyTabHelper() override;
++  PrivacyTabHelper(const PrivacyTabHelper&) = delete;
++  PrivacyTabHelper& operator=(const PrivacyTabHelper&) = delete;
++
++ private:
++  friend class content::WebContentsUserData<PrivacyTabHelper>;
++  explicit PrivacyTabHelper(content::WebContents* web_contents);
++
++  // content::WebContentsObserver:
++  void DocumentOnLoadCompletedInPrimaryMainFrame() override;
++  void PrimaryPageChanged(content::Page& page) override;
++
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_PRIVACY_TAB_HELPER_H_
+diff --git a/chrome/browser/crb_containers/shield_url_loader_factory.cc b/chrome/browser/crb_containers/shield_url_loader_factory.cc
+index 7c0608c192..7a22023735 100644
+--- a/chrome/browser/crb_containers/shield_url_loader_factory.cc
++++ b/chrome/browser/crb_containers/shield_url_loader_factory.cc
+@@ -65,6 +65,15 @@ void ShieldProxyingURLLoaderFactory::CreateLoaderAndStart(
+         network::URLLoaderCompletionStatus(net::ERR_BLOCKED_BY_CLIENT));
+     return;
+   }
++  if (request.url.SchemeIsHTTPOrHTTPS() && ShouldSendGpcDnt(profile_path_)) {
++    network::ResourceRequest modified = request;
++    modified.headers.SetHeaderIfMissing("Sec-GPC", "1");
++    modified.headers.SetHeaderIfMissing("DNT", "1");
++    target_factory_->CreateLoaderAndStart(
++        std::move(loader), request_id, options, modified, std::move(client),
++        traffic_annotation);
++    return;
++  }
+   target_factory_->CreateLoaderAndStart(
+       std::move(loader), request_id, options, request, std::move(client),
+       traffic_annotation);
+diff --git a/chrome/browser/ui/tabs/BUILD.gn b/chrome/browser/ui/tabs/BUILD.gn
+index ef685bab09..dcf3f6ab6f 100644
+--- a/chrome/browser/ui/tabs/BUILD.gn
++++ b/chrome/browser/ui/tabs/BUILD.gn
+@@ -561,6 +561,7 @@ if (!is_android) {
+       "//chrome/browser/contextual_search:contextual_cueing",
+       "//chrome/browser/contextual_tasks",
+       "//chrome/browser/contextual_tasks:search_journey_cue",
++      "//chrome/browser/crb_containers:crb_containers_ui",
+       "//chrome/browser/dictation:features",
+       "//chrome/browser/enterprise",
+       "//chrome/browser/external_protocol",
+diff --git a/chrome/browser/ui/tabs/tab_features.cc b/chrome/browser/ui/tabs/tab_features.cc
+index aaef65951a..e4768e98c2 100644
+--- a/chrome/browser/ui/tabs/tab_features.cc
++++ b/chrome/browser/ui/tabs/tab_features.cc
+@@ -38,6 +38,7 @@
+ #include "chrome/browser/contextual_search/contextual_search_cue_tab_state.h"
+ #include "chrome/browser/contextual_search/contextual_search_cue_target.h"
+ #include "chrome/browser/contextual_tasks/aba_search_journey_cue_target.h"
++#include "chrome/browser/crb_containers/privacy_tab_helper.h"
+ #include "chrome/browser/dictation/features.h"
+ #include "chrome/browser/enterprise/data_protection/data_protection_navigation_controller.h"
+ #include "chrome/browser/enterprise/net/enterprise_proxy_error_service_factory.h"
+@@ -435,6 +436,7 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
+   tab_subscriptions_.push_back(webui::InitEmbeddingContext(&tab));
+ 
+   CreateSessionServiceTabHelper(tab.GetContents());
++  crb_containers::PrivacyTabHelper::CreateForWebContents(tab.GetContents());
+ 
+   zoom::ZoomController::CreateForWebContents(tab.GetContents());
+ 
+diff --git a/chrome/browser/ui/views/extensions/BUILD.gn b/chrome/browser/ui/views/extensions/BUILD.gn
+index bd7c40c029..d350f1b59d 100644
+--- a/chrome/browser/ui/views/extensions/BUILD.gn
++++ b/chrome/browser/ui/views/extensions/BUILD.gn
+@@ -829,6 +829,7 @@ source_set("extensions_toolbar_button_impl") {
+     ":extensions_toolbar_desktop",
+     "//base",
+     "//chrome/app:generated_resources",
++    "//chrome/browser/crb_containers:crb_containers_ui",
+     "//chrome/browser/ui:browser_element_identifiers",
+     "//chrome/browser/ui:layout_constants",
+     "//chrome/browser/ui:view_ids",
+diff --git a/chrome/browser/ui/views/extensions/extensions_toolbar_button.cc b/chrome/browser/ui/views/extensions/extensions_toolbar_button.cc
+index 6c94225d97..c3c337ced4 100644
+--- a/chrome/browser/ui/views/extensions/extensions_toolbar_button.cc
++++ b/chrome/browser/ui/views/extensions/extensions_toolbar_button.cc
+@@ -7,6 +7,7 @@
+ #include "base/feature_list.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/metrics/user_metrics_action.h"
++#include "chrome/browser/crb_containers/ext_manager_ui.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/layout_constants.h"
+@@ -144,6 +145,10 @@ void ExtensionsToolbarButton::OnWidgetDestroying(views::Widget* widget) {
+ }
+ 
+ void ExtensionsToolbarButton::ToggleExtensionsMenu() {
++  if (crb_containers::IsExtManagerBubbleShowing()) {
++    crb_containers::HideExtManagerBubble();
++    return;
++  }
+   if (extensions_menu_coordinator_ &&
+       extensions_menu_coordinator_->IsShowing()) {
+     extensions_menu_coordinator_->Hide();
+@@ -160,26 +165,11 @@ void ExtensionsToolbarButton::ToggleExtensionsMenu() {
+   pressed_lock_ = menu_button_controller_->TakeLock();
+   extensions_toolbar_->OnMenuOpening();
+   base::RecordAction(base::UserMetricsAction("Extensions.Toolbar.MenuOpened"));
+-  views::Widget* menu;
+-  if (base::FeatureList::IsEnabled(
+-          extensions_features::kExtensionsMenuAccessControl)) {
+-    if (extensions_toolbar_->GetRequestAccessButton()->GetVisible()) {
+-      base::RecordAction(base::UserMetricsAction(
+-          "Extensions.Toolbar.MenuOpenedWhenExtensionsAreRequestingAccess"));
+-    }
+-    extensions_menu_coordinator_->Show(views::BubbleAnchor(this),
+-                                       extensions_toolbar_);
+-    menu = extensions_menu_coordinator_->GetExtensionsMenuWidget();
+-  } else {
+-    // Desktop Android will use the
+-    // extensions_features::kExtensionsMenuAccessControl menu, therefore we can
+-    // use Browser for the other menu until the feature is rolled out.
+-    menu = ExtensionsMenuView::ShowBubble(
+-        views::BubbleAnchor(this), browser_,
+-        extensions_toolbar_->GetToolbarViewModel(), extensions_toolbar_);
++  views::Widget* menu = crb_containers::ToggleExtManagerBubble(this, browser_);
++  if (menu) {
++    extensions_menu_widget_ = menu->GetWeakPtr();
++    extension_menu_observation_.Observe(menu);
+   }
+-  extensions_menu_widget_ = menu->GetWeakPtr();
+-  extension_menu_observation_.Observe(menu);
+ }
+ 
+ bool ExtensionsToolbarButton::GetExtensionsMenuShowing() const {
+diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+index 668ce2e150..04266d7bae 100644
+--- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+@@ -10,6 +10,7 @@
+ #include "chrome/browser/browser_actuator/internals/browser_actuator_internals_ui.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_ui.h"
+ #include "chrome/browser/crb_containers/downloads_ui.h"
++#include "chrome/browser/crb_containers/ext_manager_ui.h"
+ #include "chrome/browser/crb_containers/m5_cookies_ui.h"
+ #include "chrome/browser/crb_containers/m5_home_ui.h"
+ #include "chrome/browser/crb_containers/m5_shield_ui.h"
+@@ -344,6 +345,7 @@ void RegisterChromeWebUIConfigs() {
+   map.AddWebUIConfig(std::make_unique<user_actions_ui::UserActionsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<VersionUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbDownloadsUIConfig>());
++  map.AddWebUIConfig(std::make_unique<crb_containers::CrbExtManagerUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbCookiesUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbHomeUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbShieldUIConfig>());
+-- 
+2.55.0.windows.3
+
