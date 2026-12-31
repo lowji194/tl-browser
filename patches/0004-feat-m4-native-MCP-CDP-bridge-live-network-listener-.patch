@@ -1,0 +1,2369 @@
+From 27eb8d01443626da6c73c3b70c63ec1ebe1a6ad7 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 15:40:32 +0700
+Subject: [PATCH] feat(m4): native MCP/CDP bridge, live network listener,
+ full_control toggle & clean UI
+
+---
+ chrome/browser/crb_containers/BUILD.gn        |    9 +
+ .../crb_containers/container_registry.cc      |   51 +
+ .../crb_containers/container_registry.h       |   13 +
+ chrome/browser/crb_containers/mcp_bridge.cc   | 1572 +++++++++++++++++
+ chrome/browser/crb_containers/mcp_bridge.h    |   52 +
+ chrome/browser/crb_containers/mcp_ui.cc       |  204 +++
+ chrome/browser/crb_containers/mcp_ui.h        |   35 +
+ .../browser/crb_containers/mcp_webui_assets.h |  214 +++
+ chrome/browser/crb_containers/sessions_ui.cc  |   14 +
+ .../crb_containers/sessions_webui_assets.h    |    8 +
+ .../startup/startup_browser_creator_impl.cc   |    3 +
+ .../browser/ui/webui/chrome_web_ui_configs.cc |    2 +
+ 12 files changed, 2177 insertions(+)
+ create mode 100644 chrome/browser/crb_containers/mcp_bridge.cc
+ create mode 100644 chrome/browser/crb_containers/mcp_bridge.h
+ create mode 100644 chrome/browser/crb_containers/mcp_ui.cc
+ create mode 100644 chrome/browser/crb_containers/mcp_ui.h
+ create mode 100644 chrome/browser/crb_containers/mcp_webui_assets.h
+
+diff --git a/chrome/browser/crb_containers/BUILD.gn b/chrome/browser/crb_containers/BUILD.gn
+index f1e7ef130b..e326c3291b 100644
+--- a/chrome/browser/crb_containers/BUILD.gn
++++ b/chrome/browser/crb_containers/BUILD.gn
+@@ -43,6 +43,11 @@ source_set("crb_containers_ui") {
+     "container_opener.h",
+     "container_toolbar_button.cc",
+     "container_toolbar_button.h",
++    "mcp_bridge.cc",
++    "mcp_bridge.h",
++    "mcp_ui.cc",
++    "mcp_ui.h",
++    "mcp_webui_assets.h",
+     "proxy_toolbar_button.cc",
+     "proxy_toolbar_button.h",
+     "proxy_ui.cc",
+@@ -65,6 +70,10 @@ source_set("crb_containers_ui") {
+     "//ui/views",
+   ]
+ 
++  if (is_win) {
++    libs = [ "ws2_32.lib" ]
++  }
++
+   deps = [
+     "//chrome/browser:browser_process",
+     "//chrome/browser/profiles:profile",
+diff --git a/chrome/browser/crb_containers/container_registry.cc b/chrome/browser/crb_containers/container_registry.cc
+index 9479b7fbd3..88cd3de334 100644
+--- a/chrome/browser/crb_containers/container_registry.cc
++++ b/chrome/browser/crb_containers/container_registry.cc
+@@ -46,6 +46,7 @@ struct ProfileStore {
+   std::vector<WorkflowSpec> workflows;
+   ProxyPolicy proxy_policy;
+   ContainerSettings settings;
++  McpConfig mcp_config;
+ };
+ 
+ std::vector<ContainerSpec> DefaultContainers() {
+@@ -342,6 +343,13 @@ ProfileStore LoadFromDiskLocked(const base::FilePath& profile_path) {
+     store.settings.restore_tabs = s->FindBool("restore_tabs").value_or(true);
+     store.settings.remember_tabs = s->FindBool("remember_tabs").value_or(true);
+   }
++  if (const base::DictValue* m = root.FindDict("mcp_config")) {
++    store.mcp_config.enabled = m->FindBool("enabled").value_or(false);
++    store.mcp_config.full_control =
++        m->FindBool("full_control").value_or(false);
++    store.mcp_config.mask_sensitive =
++        m->FindBool("mask_sensitive").value_or(true);
++  }
+   return store;
+ }
+ 
+@@ -455,6 +463,12 @@ void SaveToDiskLocked(const base::FilePath& profile_path,
+   sd.Set("remember_tabs", store.settings.remember_tabs);
+   root.Set("settings", std::move(sd));
+ 
++  base::DictValue md;
++  md.Set("enabled", store.mcp_config.enabled);
++  md.Set("full_control", store.mcp_config.full_control);
++  md.Set("mask_sensitive", store.mcp_config.mask_sensitive);
++  root.Set("mcp_config", std::move(md));
++
+   std::string json;
+   if (base::JSONWriter::WriteWithOptions(
+           root, base::JSONWriter::OPTIONS_PRETTY_PRINT, &json)) {
+@@ -970,6 +984,43 @@ void SaveSettings(const base::FilePath& profile_path,
+   NotifyObservers(profile_path);
+ }
+ 
++McpConfig GetMcpConfig(const base::FilePath& profile_path) {
++  base::AutoLock auto_lock(GetRegistryLock());
++  return EnsureLoadedLocked(profile_path).mcp_config;
++}
++
++void SaveMcpConfig(const base::FilePath& profile_path, const McpConfig& cfg) {
++  {
++    base::AutoLock auto_lock(GetRegistryLock());
++    auto& store = EnsureLoadedLocked(profile_path);
++    store.mcp_config = cfg;
++    SaveToDiskLocked(profile_path, store);
++  }
++  NotifyObservers(profile_path);
++}
++
++bool SetContainerAiAllowed(const base::FilePath& profile_path,
++                           const std::string& container_id,
++                           bool ai_allowed) {
++  bool ok = false;
++  {
++    base::AutoLock auto_lock(GetRegistryLock());
++    auto& store = EnsureLoadedLocked(profile_path);
++    for (auto& s : store.containers) {
++      if (s.id == container_id) {
++        s.ai_allowed = ai_allowed;
++        SaveToDiskLocked(profile_path, store);
++        ok = true;
++        break;
++      }
++    }
++  }
++  if (ok) {
++    NotifyObservers(profile_path);
++  }
++  return ok;
++}
++
+ void AddRegistryObserver(ContainerRegistryObserver* observer) {
+   if (!observer) {
+     return;
+diff --git a/chrome/browser/crb_containers/container_registry.h b/chrome/browser/crb_containers/container_registry.h
+index 8a964addd7..e887b7dc08 100644
+--- a/chrome/browser/crb_containers/container_registry.h
++++ b/chrome/browser/crb_containers/container_registry.h
+@@ -90,6 +90,12 @@ struct ContainerSettings {
+   bool remember_tabs = true;
+ };
+ 
++struct McpConfig {
++  bool enabled = false;        // Default OFF
++  bool full_control = false;   // Allow full control across all tabs & sessions
++  bool mask_sensitive = true;  // Redact sensitive headers/values in logs
++};
++
+ std::string ColorToHex(SkColor color);
+ SkColor HexToColor(const std::string& hex, SkColor fallback);
+ std::string NormalizeContainerEmoji(const std::string& raw_icon,
+@@ -173,6 +179,13 @@ ContainerSettings GetSettings(const base::FilePath& profile_path);
+ void SaveSettings(const base::FilePath& profile_path,
+                   const ContainerSettings& settings);
+ 
++// MCP / automation control config (default OFF).
++McpConfig GetMcpConfig(const base::FilePath& profile_path);
++void SaveMcpConfig(const base::FilePath& profile_path, const McpConfig& cfg);
++bool SetContainerAiAllowed(const base::FilePath& profile_path,
++                           const std::string& container_id,
++                           bool ai_allowed);
++
+ // Observer notified when a profile's containers or settings change.
+ class ContainerRegistryObserver {
+  public:
+diff --git a/chrome/browser/crb_containers/mcp_bridge.cc b/chrome/browser/crb_containers/mcp_bridge.cc
+new file mode 100644
+index 0000000000..ca349797f6
+--- /dev/null
++++ b/chrome/browser/crb_containers/mcp_bridge.cc
+@@ -0,0 +1,1572 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/mcp_bridge.h"
++
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <winsock2.h>
++#include <ws2tcpip.h>
++
++#include <algorithm>
++#include <atomic>
++#include <cstdint>
++#include <deque>
++#include <map>
++#include <memory>
++#include <optional>
++#include <string>
++#include <thread>
++#include <utility>
++#include <vector>
++
++#include "base/command_line.h"
++#include "base/compiler_specific.h"
++#include "base/containers/span.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/no_destructor.h"
++#include "base/path_service.h"
++#include "base/rand_util.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/strings/stringprintf.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/synchronization/lock.h"
++#include "base/synchronization/waitable_event.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/browser/crb_containers/container_opener.h"
++#include "chrome/browser/crb_containers/container_registry.h"
++#include "chrome/browser/crb_containers/container_tab_data.h"
++#include "chrome/browser/crb_containers/workflow_runner.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/common/chrome_isolated_world_ids.h"
++#include "chrome/common/chrome_paths.h"
++#include "chrome/common/chrome_switches.h"
++#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/devtools_agent_host.h"
++#include "content/public/browser/devtools_agent_host_client.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "content/public/browser/web_contents_user_data.h"
++#include "ui/base/page_transition_types.h"
++#include "url/gurl.h"
++
++namespace crb_containers {
++
++namespace {
++
++constexpr size_t kMaxHttpRequestBytes = 4 * 1024 * 1024;
++constexpr size_t kMaxNetworkEntries = 500;
++constexpr size_t kMaxCdpEvents = 500;
++constexpr size_t kMaxConsoleEntries = 200;
++constexpr size_t kMaxAuditEntries = 200;
++constexpr int kDispatchTimeoutSeconds = 18;
++
++void EnsureWinsock() {
++  static const bool kInit = []() {
++    WSADATA wsa = {};
++    return WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
++  }();
++  (void)kInit;
++}
++
++bool ConstantTimeEq(const std::string& a, const std::string& b) {
++  if (a.size() != b.size()) {
++    return false;
++  }
++  uint8_t diff = 0;
++  for (size_t i = 0; i < a.size(); ++i) {
++    diff |= static_cast<uint8_t>(a[i] ^ b[i]);
++  }
++  return diff == 0;
++}
++
++std::string GenerateTokenHex() {
++  std::vector<uint8_t> raw(32);
++  base::RandBytes(raw);
++  return base::ToLowerASCII(base::HexEncode(raw));
++}
++
++bool SendAll(SOCKET sock, const uint8_t* data, size_t len) {
++  size_t sent = 0;
++  while (sent < len) {
++    const int n =
++        send(sock, reinterpret_cast<const char*>(UNSAFE_TODO(data + sent)),
++             static_cast<int>(len - sent), 0);
++    if (n <= 0) {
++      return false;
++    }
++    sent += static_cast<size_t>(n);
++  }
++  return true;
++}
++
++std::string ToJson(const base::Value& val) {
++  std::string out;
++  base::JSONWriter::Write(val, &out);
++  return out.empty() ? "{}" : out;
++}
++
++std::string MakeError(const std::string& code, const std::string& message) {
++  base::DictValue root;
++  root.Set("ok", false);
++  base::DictValue err;
++  err.Set("code", code);
++  err.Set("message", message);
++  root.Set("error", std::move(err));
++  return ToJson(base::Value(std::move(root)));
++}
++
++std::string MakeOk(base::Value result) {
++  base::DictValue root;
++  root.Set("ok", true);
++  root.Set("result", std::move(result));
++  return ToJson(base::Value(std::move(root)));
++}
++
++base::DictValue RedactHeaders(const base::DictValue& src, bool mask) {
++  base::DictValue out;
++  for (const auto [k, v] : src) {
++    const std::string lk = base::ToLowerASCII(k);
++    if (mask && (lk == "authorization" || lk == "proxy-authorization" ||
++                 lk == "cookie" || lk == "set-cookie" ||
++                 lk == "x-auth-token")) {
++      out.Set(k, "***");
++    } else if (v.is_string()) {
++      out.Set(k, v.GetString());
++    }
++  }
++  return out;
++}
++
++// Per-tab persistent ID assigned once (never reuses freed pointers).
++class McpTabIdData : public content::WebContentsUserData<McpTabIdData> {
++ public:
++  ~McpTabIdData() override = default;
++  const std::string& tab_id() const { return tab_id_; }
++
++ private:
++  friend class content::WebContentsUserData<McpTabIdData>;
++  explicit McpTabIdData(content::WebContents* wc)
++      : content::WebContentsUserData<McpTabIdData>(*wc) {
++    static std::atomic<uint64_t> kSeq{1};
++    tab_id_ = "t" + base::NumberToString(kSeq.fetch_add(1));
++  }
++  std::string tab_id_;
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++WEB_CONTENTS_USER_DATA_KEY_IMPL(McpTabIdData);
++
++std::string GetOrAssignTabId(content::WebContents* wc) {
++  if (!wc) return std::string();
++  McpTabIdData::CreateForWebContents(wc);
++  return McpTabIdData::FromWebContents(wc)->tab_id();
++}
++
++BrowserWindowInterface* FindActiveBrowser(const base::FilePath& profile_path) {
++  BrowserWindowInterface* active =
++      GetLastActiveBrowserWindowInterfaceWithAnyProfile();
++  if (active && active->GetProfile() &&
++      active->GetProfile()->GetPath() == profile_path) {
++    return active;
++  }
++  return active;
++}
++
++content::WebContents* FindWebContentsByTabId(
++    BrowserWindowInterface* browser,
++    const std::string& tab_id,
++    int* out_index = nullptr) {
++  if (!browser || !browser->GetTabStripModel()) {
++    return nullptr;
++  }
++  TabStripModel* model = browser->GetTabStripModel();
++  if (tab_id.empty() || tab_id == "active") {
++    const int idx = model->active_index();
++    if (idx < 0) return nullptr;
++    if (out_index) *out_index = idx;
++    return model->GetWebContentsAt(idx);
++  }
++  for (int i = 0; i < model->count(); ++i) {
++    content::WebContents* wc = model->GetWebContentsAt(i);
++    if (wc && GetOrAssignTabId(wc) == tab_id) {
++      if (out_index) *out_index = i;
++      return wc;
++    }
++  }
++  return nullptr;
++}
++
++std::string GetContainerIdOfTab(content::WebContents* wc) {
++  if (!wc) return std::string();
++  if (auto* d = ContainerTabData::FromWebContents(wc)) {
++    return d->container_id();
++  }
++  return std::string();
++}
++
++// Thread-safe reply handoff between UI thread and HTTP worker thread.
++struct PendingReply {
++  base::WaitableEvent done{base::WaitableEvent::ResetPolicy::MANUAL,
++                           base::WaitableEvent::InitialState::NOT_SIGNALED};
++  base::Lock lock;
++  std::string json;
++
++  void Complete(std::string result_json) {
++    base::AutoLock g(lock);
++    if (done.IsSignaled()) return;
++    json = std::move(result_json);
++    done.Signal();
++  }
++
++  std::string Wait(int timeout_sec) {
++    if (!done.TimedWait(base::Seconds(timeout_sec))) {
++      return MakeError("TIMEOUT", "Thao tác quá thời gian chờ.");
++    }
++    base::AutoLock g(lock);
++    return json;
++  }
++};
++
++// Native CDP client attached lazily per tab for live network listening,
++// console log capture, raw CDP pass-through, cookies, and screenshots.
++class CdpTabClient : public content::DevToolsAgentHostClient,
++                     public content::WebContentsObserver {
++ public:
++  explicit CdpTabClient(content::WebContents* wc, bool mask_sensitive)
++      : content::WebContentsObserver(wc),
++        tab_id_(GetOrAssignTabId(wc)),
++        mask_sensitive_(mask_sensitive) {}
++
++  ~CdpTabClient() override { Detach(); }
++
++  bool EnsureAttached(content::WebContents* wc) {
++    if (attached_ && host_) {
++      return true;
++    }
++    if (!wc) return false;
++    host_ = content::DevToolsAgentHost::GetOrCreateFor(wc);
++    if (!host_) return false;
++    attached_ = host_->AttachClient(this);
++    if (attached_) {
++      SendFireAndForget("Network.enable", base::DictValue());
++      SendFireAndForget("Runtime.enable", base::DictValue());
++      SendFireAndForget("Page.enable", base::DictValue());
++    }
++    return attached_;
++  }
++
++  void Detach() {
++    if (attached_ && host_) {
++      host_->DetachClient(this);
++    }
++    attached_ = false;
++    host_.reset();
++    // Complete any pending CDP replies.
++    std::map<int, std::shared_ptr<PendingReply>> copy;
++    {
++      base::AutoLock g(lock_);
++      copy.swap(pending_);
++    }
++    for (auto& [id, rep] : copy) {
++      rep->Complete(MakeError("STALE_TAB", "Tab đã đóng hoặc mất kết nối CDP."));
++    }
++  }
++
++  void SendCommand(const std::string& method,
++                   base::DictValue params,
++                   std::shared_ptr<PendingReply> reply) {
++    if (!attached_ || !host_) {
++      reply->Complete(MakeError("CDP_ERROR", "Chưa gắn CDP vào tab này."));
++      return;
++    }
++    const int cmd_id = next_id_++;
++    {
++      base::AutoLock g(lock_);
++      pending_[cmd_id] = reply;
++    }
++    base::DictValue msg;
++    msg.Set("id", cmd_id);
++    msg.Set("method", method);
++    msg.Set("params", std::move(params));
++    const std::string json = ToJson(base::Value(std::move(msg)));
++    host_->DispatchProtocolMessage(this, base::as_byte_span(json));
++  }
++
++  void SendFireAndForget(const std::string& method, base::DictValue params) {
++    if (!attached_ || !host_) return;
++    const int cmd_id = next_id_++;
++    base::DictValue msg;
++    msg.Set("id", cmd_id);
++    msg.Set("method", method);
++    msg.Set("params", std::move(params));
++    const std::string json = ToJson(base::Value(std::move(msg)));
++    host_->DispatchProtocolMessage(this, base::as_byte_span(json));
++  }
++
++  base::ListValue GetNetworkRequests(const std::string& url_filter,
++                                     const std::string& method_filter,
++                                     int status_filter,
++                                     int64_t since_seq) {
++    base::AutoLock g(lock_);
++    base::ListValue out;
++    const std::string ulow = base::ToLowerASCII(url_filter);
++    const std::string mlow = base::ToLowerASCII(method_filter);
++    for (const auto& entry : network_) {
++      if (entry.seq <= since_seq) continue;
++      if (!ulow.empty() &&
++          base::ToLowerASCII(entry.url).find(ulow) == std::string::npos) {
++        continue;
++      }
++      if (!mlow.empty() && base::ToLowerASCII(entry.method) != mlow) {
++        continue;
++      }
++      if (status_filter > 0 && entry.status != status_filter) {
++        continue;
++      }
++      base::DictValue d;
++      d.Set("seq", static_cast<double>(entry.seq));
++      d.Set("request_id", entry.request_id);
++      d.Set("url", entry.url);
++      d.Set("method", entry.method);
++      d.Set("resource_type", entry.resource_type);
++      d.Set("status", entry.status);
++      d.Set("mime_type", entry.mime_type);
++      d.Set("failed", entry.failed);
++      if (!entry.error_text.empty()) d.Set("error_text", entry.error_text);
++      d.Set("encoded_data_length", static_cast<double>(entry.bytes));
++      d.Set("request_headers", entry.req_headers.Clone());
++      d.Set("response_headers", entry.res_headers.Clone());
++      out.Append(std::move(d));
++    }
++    return out;
++  }
++
++  void ClearNetwork() {
++    base::AutoLock g(lock_);
++    network_.clear();
++    net_index_.clear();
++  }
++
++  base::ListValue GetConsoleLogs() {
++    base::AutoLock g(lock_);
++    base::ListValue out;
++    for (const auto& c : console_) {
++      out.Append(c.Clone());
++    }
++    return out;
++  }
++
++  base::ListValue GetCdpEvents(const std::string& method_filter,
++                               int64_t since_seq) {
++    base::AutoLock g(lock_);
++    base::ListValue out;
++    for (const auto& ev : events_) {
++      if (ev.seq <= since_seq) continue;
++      if (!method_filter.empty() && ev.method != method_filter) continue;
++      base::DictValue d;
++      d.Set("seq", static_cast<double>(ev.seq));
++      d.Set("method", ev.method);
++      d.Set("params", ev.params.Clone());
++      out.Append(std::move(d));
++    }
++    return out;
++  }
++
++  void set_mask_sensitive(bool v) { mask_sensitive_ = v; }
++
++  // content::DevToolsAgentHostClient:
++  void DispatchProtocolMessage(content::DevToolsAgentHost* /*agent_host*/,
++                               base::span<const uint8_t> message) override {
++    std::string_view sv(reinterpret_cast<const char*>(message.data()),
++                        message.size());
++    auto parsed =
++        base::JSONReader::Read(sv, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++    if (!parsed || !parsed->is_dict()) {
++      return;
++    }
++    const base::DictValue& dict = parsed->GetDict();
++
++    // Command response
++    if (std::optional<int> id = dict.FindInt("id")) {
++      std::shared_ptr<PendingReply> rep;
++      {
++        base::AutoLock g(lock_);
++        auto it = pending_.find(*id);
++        if (it != pending_.end()) {
++          rep = std::move(it->second);
++          pending_.erase(it);
++        }
++      }
++      if (rep) {
++        if (const base::DictValue* err = dict.FindDict("error")) {
++          const std::string msg =
++              err->FindString("message") ? *err->FindString("message")
++                                         : "CDP command failed";
++          rep->Complete(MakeError("CDP_ERROR", msg));
++        } else if (const base::Value* res = dict.Find("result")) {
++          rep->Complete(MakeOk(res->Clone()));
++        } else {
++          rep->Complete(MakeOk(base::Value(base::DictValue())));
++        }
++      }
++      return;
++    }
++
++    // Event notification
++    const std::string* method = dict.FindString("method");
++    if (!method) return;
++    const base::DictValue* params = dict.FindDict("params");
++
++    base::AutoLock g(lock_);
++    const int64_t ev_seq = ++seq_;
++    if (params) {
++      if (events_.size() >= kMaxCdpEvents) {
++        events_.pop_front();
++      }
++      events_.push_back({ev_seq, *method, params->Clone()});
++    }
++
++    if (*method == "Network.requestWillBeSent" && params) {
++      const std::string* rid = params->FindString("requestId");
++      const base::DictValue* req = params->FindDict("request");
++      if (rid && req) {
++        NetEntry e;
++        e.seq = ev_seq;
++        e.request_id = *rid;
++        if (const auto* u = req->FindString("url")) e.url = *u;
++        if (const auto* m = req->FindString("method")) e.method = *m;
++        if (const auto* t = params->FindString("type")) e.resource_type = *t;
++        if (const auto* h = req->FindDict("headers")) {
++          e.req_headers = RedactHeaders(*h, mask_sensitive_);
++        }
++        if (network_.size() >= kMaxNetworkEntries) {
++          net_index_.erase(network_.front().request_id);
++          network_.pop_front();
++        }
++        network_.push_back(std::move(e));
++        net_index_[*rid] = network_.size() - 1;
++      }
++    } else if (*method == "Network.responseReceived" && params) {
++      const std::string* rid = params->FindString("requestId");
++      const base::DictValue* resp = params->FindDict("response");
++      if (rid && resp) {
++        auto it = net_index_.find(*rid);
++        if (it != net_index_.end() && it->second < network_.size()) {
++          auto& e = network_[it->second];
++          if (std::optional<int> st = resp->FindInt("status")) e.status = *st;
++          if (const auto* mt = resp->FindString("mimeType")) e.mime_type = *mt;
++          if (const auto* h = resp->FindDict("headers")) {
++            e.res_headers = RedactHeaders(*h, mask_sensitive_);
++          }
++        }
++      }
++    } else if (*method == "Network.loadingFinished" && params) {
++      const std::string* rid = params->FindString("requestId");
++      if (rid) {
++        auto it = net_index_.find(*rid);
++        if (it != net_index_.end() && it->second < network_.size()) {
++          network_[it->second].bytes = static_cast<int64_t>(
++              params->FindDouble("encodedDataLength").value_or(0));
++        }
++      }
++    } else if (*method == "Network.loadingFailed" && params) {
++      const std::string* rid = params->FindString("requestId");
++      if (rid) {
++        auto it = net_index_.find(*rid);
++        if (it != net_index_.end() && it->second < network_.size()) {
++          network_[it->second].failed = true;
++          if (const auto* et = params->FindString("errorText")) {
++            network_[it->second].error_text = *et;
++          }
++        }
++      }
++    } else if (*method == "Runtime.consoleAPICalled" && params) {
++      base::DictValue c;
++      if (const auto* t = params->FindString("type")) c.Set("level", *t);
++      std::string text;
++      if (const auto* args = params->FindList("args")) {
++        for (const auto& a : *args) {
++          if (!a.is_dict()) continue;
++          if (!text.empty()) text += " ";
++          if (const auto* v = a.GetDict().Find("value")) {
++            text += v->is_string() ? v->GetString() : ToJson(*v);
++          } else if (const auto* desc = a.GetDict().FindString("description")) {
++            text += *desc;
++          }
++        }
++      }
++      c.Set("text", text);
++      if (console_.size() >= kMaxConsoleEntries) {
++        console_.pop_front();
++      }
++      console_.push_back(std::move(c));
++    }
++  }
++
++  void AgentHostClosed(content::DevToolsAgentHost* /*agent_host*/) override {
++    attached_ = false;
++    host_.reset();
++  }
++  bool MayAttachToURL(const GURL& /*url*/, bool /*is_webui*/) override {
++    return true;
++  }
++  bool IsTrusted() override { return true; }
++  bool UsesBinaryProtocol() override { return false; }
++  std::string GetTypeForMetrics() override { return "Other"; }
++
++  // content::WebContentsObserver:
++  void WebContentsDestroyed() override { Detach(); }
++
++ private:
++  struct NetEntry {
++    int64_t seq = 0;
++    std::string request_id;
++    std::string url;
++    std::string method;
++    std::string resource_type;
++    int status = 0;
++    std::string mime_type;
++    bool failed = false;
++    std::string error_text;
++    int64_t bytes = 0;
++    base::DictValue req_headers;
++    base::DictValue res_headers;
++  };
++  struct EventEntry {
++    int64_t seq = 0;
++    std::string method;
++    base::DictValue params;
++  };
++
++  std::string tab_id_;
++  bool mask_sensitive_ = true;
++  bool attached_ = false;
++  int next_id_ = 1;
++  int64_t seq_ = 0;
++  scoped_refptr<content::DevToolsAgentHost> host_;
++
++  base::Lock lock_;
++  std::map<int, std::shared_ptr<PendingReply>> pending_;
++  std::deque<NetEntry> network_;
++  std::map<std::string, size_t> net_index_;
++  std::deque<EventEntry> events_;
++  std::deque<base::DictValue> console_;
++};
++
++// Global state for the MCP bridge.
++struct BridgeState {
++  base::Lock lock;
++  std::atomic<bool> running{false};
++  std::atomic<uint64_t> served{0};
++  std::atomic<uint64_t> blocked{0};
++  SOCKET listen_sock = INVALID_SOCKET;
++  int port = 0;
++  std::string token;
++  base::FilePath user_data_dir;
++  base::FilePath profile_path;
++  std::thread accept_thread;
++  std::deque<base::DictValue> audit;
++  std::map<std::string, std::unique_ptr<CdpTabClient>> cdp_clients;
++};
++
++BridgeState& GetState() {
++  static base::NoDestructor<BridgeState> s;
++  return *s;
++}
++
++void RecordAudit(const std::string& tool,
++                 const std::string& target,
++                 bool ok,
++                 const std::string& code) {
++  auto& st = GetState();
++  base::AutoLock g(st.lock);
++  base::DictValue e;
++  e.Set("ts", static_cast<double>(
++                  base::Time::Now().InMillisecondsSinceUnixEpoch()));
++  e.Set("tool", tool);
++  e.Set("target", target);
++  e.Set("ok", ok);
++  if (!code.empty()) e.Set("code", code);
++  if (st.audit.size() >= kMaxAuditEntries) {
++    st.audit.pop_front();
++  }
++  st.audit.push_back(std::move(e));
++}
++
++bool IsContainerAllowed(const base::FilePath& profile_path,
++                        const std::string& container_id) {
++  const McpConfig cfg = GetMcpConfig(profile_path);
++  if (cfg.full_control) {
++    return true;
++  }
++  if (container_id.empty()) {
++    return false;  // Default tabs require full_control.
++  }
++  const auto spec = FindContainer(profile_path, container_id);
++  return spec.has_value() && spec->ai_allowed;
++}
++
++CdpTabClient* GetOrAttachCdp(content::WebContents* wc) {
++  if (!wc) return nullptr;
++  const std::string tid = GetOrAssignTabId(wc);
++  auto& st = GetState();
++  const McpConfig cfg = GetMcpConfig(st.profile_path);
++  auto& map = st.cdp_clients;
++  auto it = map.find(tid);
++  if (it == map.end()) {
++    auto c = std::make_unique<CdpTabClient>(wc, cfg.mask_sensitive);
++    it = map.emplace(tid, std::move(c)).first;
++  } else {
++    it->second->set_mask_sensitive(cfg.mask_sensitive);
++  }
++  if (!it->second->EnsureAttached(wc)) {
++    return nullptr;
++  }
++  return it->second.get();
++}
++
++void RunJsAndReply(content::WebContents* wc,
++                   const std::string& js,
++                   std::shared_ptr<PendingReply> reply) {
++  content::RenderFrameHost* rfh = wc ? wc->GetPrimaryMainFrame() : nullptr;
++  if (!rfh) {
++    reply->Complete(MakeError("STALE_TAB", "Không truy cập được khung trang."));
++    return;
++  }
++  rfh->ExecuteJavaScriptInIsolatedWorld(
++      base::UTF8ToUTF16(js),
++      base::BindOnce(
++          [](std::shared_ptr<PendingReply> rep, base::Value res) {
++            if (res.is_string()) {
++              auto parsed = base::JSONReader::Read(
++                  res.GetString(), base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++              if (parsed) {
++                rep->Complete(MakeOk(std::move(*parsed)));
++                return;
++              }
++            }
++            rep->Complete(MakeOk(std::move(res)));
++          },
++          reply),
++      ISOLATED_WORLD_ID_CHROME_INTERNAL);
++}
++
++// Dispatches one API request on the UI thread.
++void ExecuteToolOnUiThread(const std::string& tool,
++                           base::DictValue args,
++                           std::shared_ptr<PendingReply> reply) {
++  auto& st = GetState();
++  const base::FilePath pp = st.profile_path;
++  const McpConfig cfg = GetMcpConfig(pp);
++  BrowserWindowInterface* browser = FindActiveBrowser(pp);
++
++  if (tool == "status") {
++    base::DictValue r;
++    r.Set("enabled", cfg.enabled);
++    r.Set("running", st.running.load());
++    r.Set("full_control", cfg.full_control);
++    r.Set("mask_sensitive", cfg.mask_sensitive);
++    r.Set("port", st.port);
++    r.Set("requests_served", static_cast<double>(st.served.load()));
++    r.Set("blocked_requests", static_cast<double>(st.blocked.load()));
++    reply->Complete(MakeOk(base::Value(std::move(r))));
++    return;
++  }
++
++  if (tool == "audit_log") {
++    reply->Complete(MakeOk(base::Value(GetMcpAuditLog())));
++    return;
++  }
++
++  if (tool == "list_profiles") {
++    base::ListValue arr;
++    const auto counts = browser ? CountOpenTabsByContainer(browser)
++                                : std::map<std::string, int>();
++    for (const auto& c : GetContainers(pp)) {
++      const bool allowed = cfg.full_control || c.ai_allowed;
++      base::DictValue d;
++      d.Set("id", c.id);
++      d.Set("name", c.name);
++      d.Set("icon", NormalizeContainerEmoji(c.icon, c.id));
++      d.Set("color", ColorToHex(c.color));
++      d.Set("ai_allowed", c.ai_allowed);
++      d.Set("accessible", allowed);
++      d.Set("in_memory", c.in_memory);
++      d.Set("proxy_configured", !c.proxy_server.empty());
++      d.Set("proxy_badge", c.proxy_badge);
++      auto it = counts.find(c.id);
++      d.Set("tab_count", it != counts.end() ? it->second : 0);
++      arr.Append(std::move(d));
++    }
++    RecordAudit(tool, "-", true, "");
++    reply->Complete(MakeOk(base::Value(std::move(arr))));
++    return;
++  }
++
++  if (tool == "create_profile" || tool == "update_profile" ||
++      tool == "delete_profile" || tool == "set_proxy_policy" ||
++      tool == "get_proxy_policy" || tool == "rules" || tool == "workflows") {
++    if (!cfg.full_control && tool != "get_proxy_policy") {
++      st.blocked++;
++      RecordAudit(tool, "-", false, "PERMISSION_DENIED");
++      reply->Complete(MakeError(
++          "PERMISSION_DENIED",
++          "Cần bật Toàn quyền trong chrome://crb-mcp/ để thực hiện thao tác này."));
++      return;
++    }
++    if (tool == "create_profile") {
++      auto c = CreateContainer(
++          pp,
++          args.FindString("name") ? *args.FindString("name") : "Phiên mới",
++          "", args.FindString("domain") ? *args.FindString("domain") : "",
++          args.FindString("icon") ? *args.FindString("icon") : "🔵",
++          args.FindString("color") ? *args.FindString("color") : "#3b82f6",
++          args.FindString("notes") ? *args.FindString("notes") : "",
++          args.FindString("proxy") ? *args.FindString("proxy") : "",
++          args.FindBool("in_memory").value_or(false),
++          args.FindBool("ai_allowed").value_or(true));
++      base::DictValue r;
++      r.Set("id", c.id);
++      r.Set("name", c.name);
++      RecordAudit(tool, c.id, true, "");
++      reply->Complete(MakeOk(base::Value(std::move(r))));
++      return;
++    }
++    if (tool == "update_profile") {
++      const std::string id =
++          args.FindString("id") ? *args.FindString("id") : "";
++      const auto ex = FindContainer(pp, id);
++      if (!ex) {
++        reply->Complete(MakeError("NOT_FOUND", "Không tìm thấy phiên."));
++        return;
++      }
++      const bool has_proxy = args.FindString("proxy") != nullptr;
++      UpdateContainer(
++          pp, id,
++          args.FindString("name") ? *args.FindString("name") : ex->name,
++          ex->badge,
++          args.FindString("domain") ? *args.FindString("domain") : ex->domain,
++          args.FindString("icon") ? *args.FindString("icon") : ex->icon,
++          args.FindString("color") ? *args.FindString("color")
++                                   : ColorToHex(ex->color),
++          args.FindString("notes") ? *args.FindString("notes") : ex->notes,
++          has_proxy ? *args.FindString("proxy") : "", has_proxy,
++          args.FindBool("ai_allowed").value_or(ex->ai_allowed),
++          args.FindBool("locked").value_or(ex->locked));
++      RecordAudit(tool, id, true, "");
++      reply->Complete(MakeOk(base::Value(true)));
++      return;
++    }
++    if (tool == "delete_profile") {
++      const std::string id =
++          args.FindString("id") ? *args.FindString("id") : "";
++      const bool ok = DeleteContainer(pp, id);
++      RecordAudit(tool, id, ok, ok ? "" : "NOT_FOUND");
++      reply->Complete(ok ? MakeOk(base::Value(true))
++                         : MakeError("NOT_FOUND", "Không xóa được phiên này."));
++      return;
++    }
++    if (tool == "get_proxy_policy") {
++      const auto p = GetProxyPolicy(pp);
++      base::DictValue r;
++      r.Set("mode", p.mode);
++      r.Set("proxy_configured", !p.proxy_server.empty());
++      r.Set("proxy_badge", p.proxy_badge);
++      base::ListValue dlist, plist;
++      for (const auto& d : p.direct_exceptions) dlist.Append(d);
++      for (const auto& x : p.proxy_exceptions) plist.Append(x);
++      r.Set("direct_exceptions", std::move(dlist));
++      r.Set("proxy_exceptions", std::move(plist));
++      reply->Complete(MakeOk(base::Value(std::move(r))));
++      return;
++    }
++    if (tool == "set_proxy_policy") {
++      const std::string mode =
++          args.FindString("mode") ? *args.FindString("mode") : "direct";
++      const bool has_px = args.FindString("proxy") != nullptr;
++      const std::string px = has_px ? *args.FindString("proxy") : "";
++      std::vector<std::string> dex, pex;
++      if (const auto* arr = args.FindList("direct_exceptions")) {
++        for (const auto& v : *arr) {
++          if (v.is_string()) dex.push_back(v.GetString());
++        }
++      }
++      if (const auto* arr = args.FindList("proxy_exceptions")) {
++        for (const auto& v : *arr) {
++          if (v.is_string()) pex.push_back(v.GetString());
++        }
++      }
++      SaveProxyPolicy(pp, mode, px, has_px, dex, pex);
++      if (browser && browser->GetProfile()) {
++        ApplyMainProfileProxyPolicy(browser->GetProfile());
++      }
++      RecordAudit(tool, mode, true, "");
++      reply->Complete(MakeOk(base::Value(true)));
++      return;
++    }
++    if (tool == "rules") {
++      const std::string op =
++          args.FindString("op") ? *args.FindString("op") : "list";
++      if (op == "add") {
++        auto r = AddRule(
++            pp,
++            args.FindString("pattern") ? *args.FindString("pattern") : "",
++            args.FindString("action") ? *args.FindString("action") : "open_in",
++            args.FindString("container_id") ? *args.FindString("container_id")
++                                            : "");
++        base::DictValue d;
++        d.Set("id", r.id);
++        d.Set("pattern", r.pattern);
++        reply->Complete(MakeOk(base::Value(std::move(d))));
++        return;
++      }
++      if (op == "delete") {
++        const std::string id =
++            args.FindString("id") ? *args.FindString("id") : "";
++        reply->Complete(MakeOk(base::Value(DeleteRule(pp, id))));
++        return;
++      }
++      base::ListValue arr;
++      for (const auto& r : GetRules(pp)) {
++        base::DictValue d;
++        d.Set("id", r.id);
++        d.Set("pattern", r.pattern);
++        d.Set("action", r.action);
++        d.Set("container_id", r.container_id);
++        d.Set("enabled", r.enabled);
++        arr.Append(std::move(d));
++      }
++      reply->Complete(MakeOk(base::Value(std::move(arr))));
++      return;
++    }
++    if (tool == "workflows") {
++      const std::string op =
++          args.FindString("op") ? *args.FindString("op") : "list";
++      if (op == "run" && browser) {
++        const std::string id =
++            args.FindString("id") ? *args.FindString("id") : "";
++        const auto wf = FindWorkflow(pp, id);
++        if (!wf) {
++          reply->Complete(MakeError("NOT_FOUND", "Không tìm thấy kịch bản."));
++          return;
++        }
++        reply->Complete(
++            MakeOk(base::Value(StartWorkflowRun(browser, pp, *wf))));
++        return;
++      }
++      if (op == "stop") {
++        const std::string id =
++            args.FindString("id") ? *args.FindString("id") : "";
++        StopWorkflowRun(pp, id);
++        reply->Complete(MakeOk(base::Value(true)));
++        return;
++      }
++      base::ListValue arr;
++      for (const auto& wf : GetWorkflows(pp)) {
++        base::DictValue d;
++        d.Set("id", wf.id);
++        d.Set("name", wf.name);
++        d.Set("container_id", wf.container_id);
++        d.Set("last_status", wf.last_status);
++        arr.Append(std::move(d));
++      }
++      reply->Complete(MakeOk(base::Value(std::move(arr))));
++      return;
++    }
++  }
++
++  if (!browser || !browser->GetTabStripModel()) {
++    reply->Complete(MakeError("NO_WINDOW", "Không có cửa sổ trình duyệt đang mở."));
++    return;
++  }
++
++  if (tool == "list_tabs") {
++    TabStripModel* model = browser->GetTabStripModel();
++    const std::string filter_cid =
++        args.FindString("profile_id") ? *args.FindString("profile_id") : "";
++    base::ListValue arr;
++    for (int i = 0; i < model->count(); ++i) {
++      content::WebContents* wc = model->GetWebContentsAt(i);
++      if (!wc) continue;
++      const std::string cid = GetContainerIdOfTab(wc);
++      if (!filter_cid.empty() && cid != filter_cid) continue;
++      if (!IsContainerAllowed(pp, cid)) continue;
++      base::DictValue d;
++      d.Set("tab_id", GetOrAssignTabId(wc));
++      d.Set("index", i);
++      d.Set("profile_id", cid);
++      d.Set("title", base::UTF16ToUTF8(wc->GetTitle()));
++      d.Set("url", wc->GetVisibleURL().spec());
++      d.Set("active", i == model->active_index());
++      d.Set("loading", wc->IsLoading());
++      arr.Append(std::move(d));
++    }
++    RecordAudit(tool, filter_cid.empty() ? "all" : filter_cid, true, "");
++    reply->Complete(MakeOk(base::Value(std::move(arr))));
++    return;
++  }
++
++  if (tool == "open_url") {
++    const std::string cid =
++        args.FindString("profile_id") ? *args.FindString("profile_id") : "";
++    const std::string url_str =
++        args.FindString("url") ? *args.FindString("url") : "about:blank";
++    if (!IsContainerAllowed(pp, cid)) {
++      st.blocked++;
++      RecordAudit(tool, cid, false, "PERMISSION_DENIED");
++      reply->Complete(
++          MakeError("PERMISSION_DENIED", "Phiên này chưa được cấp quyền."));
++      return;
++    }
++    content::WebContents* wc = nullptr;
++    if (cid.empty()) {
++      browser->GetTabStripModel()->ActivateTabAt(0);
++      wc = OpenTabInContainerAndReturn(
++          browser,
++          GetContainers(pp).empty() ? "" : GetContainers(pp).front().id,
++          GURL(url_str), true);
++    } else {
++      wc = OpenTabInContainerAndReturn(browser, cid, GURL(url_str), true);
++    }
++    if (!wc) {
++      reply->Complete(MakeError("OPEN_FAILED", "Không mở được tab mới."));
++      return;
++    }
++    base::DictValue r;
++    r.Set("tab_id", GetOrAssignTabId(wc));
++    r.Set("profile_id", GetContainerIdOfTab(wc));
++    r.Set("url", url_str);
++    RecordAudit(tool, cid, true, "");
++    reply->Complete(MakeOk(base::Value(std::move(r))));
++    return;
++  }
++
++  if (tool == "translate_text") {
++    const std::string text =
++        args.FindString("text") ? *args.FindString("text") : "";
++    const std::string target =
++        args.FindString("target_lang") ? *args.FindString("target_lang") : "vi";
++    base::DictValue r;
++    r.Set("target_lang", target);
++    r.Set("translated", false);
++    r.Set("original", text);
++    r.Set("note", "Dịch trực tuyến chưa bật (giữ dữ liệu cục bộ).");
++    reply->Complete(MakeOk(base::Value(std::move(r))));
++    return;
++  }
++
++  if (tool == "hibernate_tabs") {
++    TabStripModel* model = browser->GetTabStripModel();
++    int hibernated = 0;
++    int skipped = 0;
++    for (int i = 0; i < model->count(); ++i) {
++      content::WebContents* wc = model->GetWebContentsAt(i);
++      if (!wc) continue;
++      const std::string cid = GetContainerIdOfTab(wc);
++      if (!IsContainerAllowed(pp, cid)) continue;
++      if (i == model->active_index() || wc->IsCurrentlyAudible() ||
++          wc->IsLoading()) {
++        skipped++;
++        continue;
++      }
++      if (auto* ctrl = &wc->GetController()) {
++        if (ctrl->GetVisibleEntry()) {
++          wc->WasHidden();
++          hibernated++;
++        }
++      }
++    }
++    base::DictValue r;
++    r.Set("hibernated", hibernated);
++    r.Set("protected_skipped", skipped);
++    RecordAudit(tool, "tabs", true, "");
++    reply->Complete(MakeOk(base::Value(std::move(r))));
++    return;
++  }
++
++  // All remaining tools operate on a specific tab.
++  const std::string tab_id =
++      args.FindString("tab_id") ? *args.FindString("tab_id") : "active";
++  int tab_index = -1;
++  content::WebContents* wc = FindWebContentsByTabId(browser, tab_id, &tab_index);
++  if (!wc) {
++    RecordAudit(tool, tab_id, false, "STALE_TAB");
++    reply->Complete(MakeError("STALE_TAB", "Không tìm thấy tab yêu cầu."));
++    return;
++  }
++  const std::string cid = GetContainerIdOfTab(wc);
++  if (!IsContainerAllowed(pp, cid)) {
++    st.blocked++;
++    RecordAudit(tool, cid.empty() ? tab_id : cid, false, "PERMISSION_DENIED");
++    reply->Complete(
++        MakeError("PERMISSION_DENIED", "Phiên của tab này chưa được cấp quyền."));
++    return;
++  }
++
++  if (tool == "tab_action") {
++    const std::string op =
++        args.FindString("action") ? *args.FindString("action") : "";
++    if (op == "activate") {
++      browser->GetTabStripModel()->ActivateTabAt(tab_index);
++    } else if (op == "close") {
++      browser->GetTabStripModel()->CloseWebContentsAt(
++          tab_index, TabCloseTypes::CLOSE_USER_GESTURE);
++    } else if (op == "reload") {
++      wc->GetController().Reload(content::ReloadType::NORMAL, true);
++    } else if (op == "back" && wc->GetController().CanGoBack()) {
++      wc->GetController().GoBack();
++    } else if (op == "forward" && wc->GetController().CanGoForward()) {
++      wc->GetController().GoForward();
++    } else if (op == "navigate") {
++      const std::string url =
++          args.FindString("url") ? *args.FindString("url") : "";
++      if (!url.empty()) {
++        content::NavigationController::LoadURLParams lp{GURL(url)};
++        lp.transition_type = ui::PAGE_TRANSITION_TYPED;
++        wc->GetController().LoadURLWithParams(lp);
++      }
++    }
++    RecordAudit(tool, tab_id, true, "");
++    reply->Complete(MakeOk(base::Value(true)));
++    return;
++  }
++
++  if (tool == "read_page") {
++    const std::string js = R"JS(JSON.stringify({
++      title: document.title,
++      url: location.href,
++      text: (document.body ? document.body.innerText : "").slice(0, 12000),
++      elements: Array.from(document.querySelectorAll('a,button,input,textarea,select,[role="button"]'))
++        .slice(0, 80)
++        .map((el, i) => ({
++          ref: i,
++          tag: el.tagName.toLowerCase(),
++          id: el.id || "",
++          name: el.getAttribute("name") || "",
++          type: el.getAttribute("type") || "",
++          text: (el.innerText || el.value || el.getAttribute("placeholder") || el.getAttribute("aria-label") || "").trim().slice(0, 80)
++        }))
++    }))JS";
++    RecordAudit(tool, tab_id, true, "");
++    RunJsAndReply(wc, js, reply);
++    return;
++  }
++
++  if (tool == "click") {
++    const std::string sel =
++        args.FindString("selector") ? *args.FindString("selector") : "";
++    std::string sel_json;
++    base::JSONWriter::Write(base::Value(sel), &sel_json);
++    const std::string js =
++        "(() => { const el = document.querySelector(" + sel_json +
++        "); if (!el) return JSON.stringify({ok:false,error:'NOT_FOUND'}); "
++        "el.scrollIntoView({block:'center'}); el.click(); "
++        "return JSON.stringify({ok:true,tag:el.tagName}); })()";
++    RecordAudit(tool, tab_id, true, "");
++    RunJsAndReply(wc, js, reply);
++    return;
++  }
++
++  if (tool == "fill") {
++    const std::string sel =
++        args.FindString("selector") ? *args.FindString("selector") : "";
++    const std::string val =
++        args.FindString("value") ? *args.FindString("value") : "";
++    std::string sel_json, val_json;
++    base::JSONWriter::Write(base::Value(sel), &sel_json);
++    base::JSONWriter::Write(base::Value(val), &val_json);
++    const std::string js =
++        "(() => { const el = document.querySelector(" + sel_json +
++        "); if (!el) return JSON.stringify({ok:false,error:'NOT_FOUND'}); "
++        "el.focus(); el.value = " + val_json +
++        "; el.dispatchEvent(new Event('input',{bubbles:true})); "
++        "el.dispatchEvent(new Event('change',{bubbles:true})); "
++        "return JSON.stringify({ok:true}); })()";
++    RecordAudit(tool, tab_id, true, "");
++    RunJsAndReply(wc, js, reply);
++    return;
++  }
++
++  if (tool == "eval_js") {
++    const std::string code =
++        args.FindString("expression") ? *args.FindString("expression") : "";
++    std::string code_json;
++    base::JSONWriter::Write(base::Value(code), &code_json);
++    const std::string js =
++        "(() => { try { const r = (0, eval)(" + code_json +
++        "); return JSON.stringify({value: r === undefined ? null : r}); } "
++        "catch(e) { return JSON.stringify({error: String(e)}); } })()";
++    RecordAudit(tool, tab_id, true, "");
++    RunJsAndReply(wc, js, reply);
++    return;
++  }
++
++  if (tool == "page_action") {
++    const std::string op =
++        args.FindString("action") ? *args.FindString("action") : "";
++    const std::string sel =
++        args.FindString("selector") ? *args.FindString("selector") : "";
++    const std::string val =
++        args.FindString("value") ? *args.FindString("value") : "";
++    std::string sel_j, val_j;
++    base::JSONWriter::Write(base::Value(sel), &sel_j);
++    base::JSONWriter::Write(base::Value(val), &val_j);
++    std::string js = "JSON.stringify({ok:false})";
++    if (op == "scroll") {
++      const int dy = args.FindInt("dy").value_or(500);
++      js = base::StringPrintf(
++          "(() => { window.scrollBy(0, %d); return JSON.stringify({ok:true,scrollY:window.scrollY}); })()",
++          dy);
++    } else if (op == "press_key") {
++      js = "(() => { const t = document.activeElement || document.body; "
++           "const k = " + val_j +
++           "; t.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true})); "
++           "t.dispatchEvent(new KeyboardEvent('keyup',{key:k,bubbles:true})); "
++           "return JSON.stringify({ok:true,key:k}); })()";
++    } else if (op == "select_option") {
++      js = "(() => { const el = document.querySelector(" + sel_j +
++           "); if (!el) return JSON.stringify({ok:false}); el.value = " + val_j +
++           "; el.dispatchEvent(new Event('change',{bubbles:true})); "
++           "return JSON.stringify({ok:true}); })()";
++    } else if (op == "hover") {
++      js = "(() => { const el = document.querySelector(" + sel_j +
++           "); if (!el) return JSON.stringify({ok:false}); "
++           "el.dispatchEvent(new MouseEvent('mouseover',{bubbles:true})); "
++           "return JSON.stringify({ok:true}); })()";
++    }
++    RecordAudit(tool, tab_id, true, "");
++    RunJsAndReply(wc, js, reply);
++    return;
++  }
++
++  // Native CDP tools (Network listener, response body, raw CDP, screenshot,
++  // cookies, console logs).
++  CdpTabClient* cdp = GetOrAttachCdp(wc);
++  if (!cdp) {
++    reply->Complete(MakeError("CDP_ERROR", "Không gắn được CDP vào tab."));
++    return;
++  }
++
++  if (tool == "network_start") {
++    cdp->SendFireAndForget("Network.enable", base::DictValue());
++    RecordAudit(tool, tab_id, true, "");
++    reply->Complete(MakeOk(base::Value(true)));
++    return;
++  }
++  if (tool == "network_requests") {
++    const std::string uf =
++        args.FindString("url_filter") ? *args.FindString("url_filter") : "";
++    const std::string mf =
++        args.FindString("method") ? *args.FindString("method") : "";
++    const int sf = args.FindInt("status").value_or(0);
++    const int64_t since =
++        static_cast<int64_t>(args.FindDouble("since_seq").value_or(0));
++    reply->Complete(
++        MakeOk(base::Value(cdp->GetNetworkRequests(uf, mf, sf, since))));
++    return;
++  }
++  if (tool == "network_clear") {
++    cdp->ClearNetwork();
++    reply->Complete(MakeOk(base::Value(true)));
++    return;
++  }
++  if (tool == "network_body") {
++    base::DictValue p;
++    if (const auto* rid = args.FindString("request_id")) {
++      p.Set("requestId", *rid);
++    }
++    cdp->SendCommand("Network.getResponseBody", std::move(p), reply);
++    return;
++  }
++  if (tool == "console_logs") {
++    reply->Complete(MakeOk(base::Value(cdp->GetConsoleLogs())));
++    return;
++  }
++  if (tool == "cdp_events") {
++    const std::string mf =
++        args.FindString("method") ? *args.FindString("method") : "";
++    const int64_t since =
++        static_cast<int64_t>(args.FindDouble("since_seq").value_or(0));
++    reply->Complete(MakeOk(base::Value(cdp->GetCdpEvents(mf, since))));
++    return;
++  }
++  if (tool == "cdp_send") {
++    const std::string method =
++        args.FindString("method") ? *args.FindString("method") : "";
++    if (method.empty()) {
++      reply->Complete(MakeError("INVALID_PARAMS", "Thiếu tên lệnh CDP."));
++      return;
++    }
++    base::DictValue p;
++    if (const auto* pd = args.FindDict("params")) {
++      p = pd->Clone();
++    }
++    RecordAudit(tool, method, true, "");
++    cdp->SendCommand(method, std::move(p), reply);
++    return;
++  }
++  if (tool == "screenshot") {
++    base::DictValue p;
++    p.Set("format", "png");
++    RecordAudit(tool, tab_id, true, "");
++    cdp->SendCommand("Page.captureScreenshot", std::move(p), reply);
++    return;
++  }
++  if (tool == "cookies") {
++    const std::string op =
++        args.FindString("op") ? *args.FindString("op") : "get";
++    if (op == "set") {
++      base::DictValue p;
++      for (const char* k : {"name", "value", "url", "domain", "path"}) {
++        if (const auto* v = args.FindString(k)) p.Set(k, *v);
++      }
++      if (auto v = args.FindBool("httpOnly")) p.Set("httpOnly", *v);
++      if (auto v = args.FindBool("secure")) p.Set("secure", *v);
++      RecordAudit(tool, "cookies:set", true, "");
++      cdp->SendCommand("Network.setCookie", std::move(p), reply);
++      return;
++    }
++    if (op == "clear") {
++      RecordAudit(tool, "cookies:clear", true, "");
++      cdp->SendCommand("Network.clearBrowserCookies", base::DictValue(), reply);
++      return;
++    }
++    base::DictValue p;
++    if (const auto* urls = args.FindList("urls")) {
++      p.Set("urls", urls->Clone());
++    }
++    cdp->SendCommand("Network.getCookies", std::move(p), reply);
++    return;
++  }
++  if (tool == "clear_storage") {
++    const std::string origin =
++        args.FindString("origin") ? *args.FindString("origin")
++                                  : wc->GetVisibleURL().DeprecatedGetOriginAsURL().spec();
++    base::DictValue p;
++    p.Set("origin", origin);
++    p.Set("storageTypes", "all");
++    RecordAudit(tool, origin, true, "");
++    cdp->SendCommand("Storage.clearDataForOrigin", std::move(p), reply);
++    return;
++  }
++
++  reply->Complete(MakeError("NOT_FOUND", "Lệnh không tồn tại: " + tool));
++}
++
++void SendHttpJson(SOCKET client, int status_code, const std::string& body) {
++  const char* reason = (status_code == 200)   ? "OK"
++                       : (status_code == 401) ? "Unauthorized"
++                       : (status_code == 403) ? "Forbidden"
++                                              : "Bad Request";
++  const std::string resp = base::StringPrintf(
++      "HTTP/1.1 %d %s\r\nContent-Type: application/json; charset=utf-8\r\n"
++      "Content-Length: %zu\r\nConnection: close\r\n\r\n%s",
++      status_code, reason, body.size(), body.c_str());
++  SendAll(client, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
++}
++
++void HandleHttpRequest(SOCKET client) {
++  DWORD tv = 15000;
++  setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv),
++             sizeof(tv));
++
++  std::string raw;
++  char buf[8192];
++  size_t header_end = std::string::npos;
++  while (raw.size() < kMaxHttpRequestBytes) {
++    const int n = recv(client, buf, sizeof(buf), 0);
++    if (n <= 0) break;
++    raw.append(buf, static_cast<size_t>(n));
++    header_end = raw.find("\r\n\r\n");
++    if (header_end != std::string::npos) break;
++  }
++  if (header_end == std::string::npos) {
++    closesocket(client);
++    return;
++  }
++
++  const std::string headers = raw.substr(0, header_end);
++  std::string body = raw.substr(header_end + 4);
++  size_t content_len = 0;
++  std::string auth_header;
++  bool has_origin = false;
++
++  size_t pos = 0;
++  while (pos < headers.size()) {
++    size_t next = headers.find("\r\n", pos);
++    const std::string line = (next == std::string::npos)
++                                 ? headers.substr(pos)
++                                 : headers.substr(pos, next - pos);
++    if (base::StartsWith(line, "content-length:",
++                         base::CompareCase::INSENSITIVE_ASCII)) {
++      int cl = 0;
++      if (base::StringToInt(
++              base::TrimWhitespaceASCII(line.substr(15), base::TRIM_ALL),
++              &cl) &&
++          cl > 0) {
++        content_len = static_cast<size_t>(cl);
++      }
++    } else if (base::StartsWith(line, "authorization:",
++                                base::CompareCase::INSENSITIVE_ASCII)) {
++      auth_header = std::string(
++          base::TrimWhitespaceASCII(line.substr(14), base::TRIM_ALL));
++    } else if (base::StartsWith(line, "origin:",
++                                base::CompareCase::INSENSITIVE_ASCII)) {
++      has_origin = true;
++    }
++    if (next == std::string::npos) break;
++    pos = next + 2;
++  }
++
++  while (body.size() < content_len && body.size() < kMaxHttpRequestBytes) {
++    const int n = recv(client, buf, sizeof(buf), 0);
++    if (n <= 0) break;
++    body.append(buf, static_cast<size_t>(n));
++  }
++
++  // Block cross-origin browser CSRF requests.
++  if (has_origin) {
++    GetState().blocked++;
++    SendHttpJson(client, 403,
++                 MakeError("FORBIDDEN", "Từ chối yêu cầu có Origin trình duyệt."));
++    closesocket(client);
++    return;
++  }
++
++  std::string expected_token;
++  {
++    base::AutoLock g(GetState().lock);
++    expected_token = GetState().token;
++  }
++  const std::string expected_hdr = "Bearer " + expected_token;
++  if (expected_token.empty() || !ConstantTimeEq(auth_header, expected_hdr)) {
++    GetState().blocked++;
++    SendHttpJson(client, 401,
++                 MakeError("UNAUTHORIZED", "Mã xác thực không hợp lệ."));
++    closesocket(client);
++    return;
++  }
++
++  auto parsed =
++      base::JSONReader::Read(body, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++  if (!parsed || !parsed->is_dict()) {
++    SendHttpJson(client, 400,
++                 MakeError("INVALID_PARAMS", "JSON yêu cầu không hợp lệ."));
++    closesocket(client);
++    return;
++  }
++  const std::string* tool = parsed->GetDict().FindString("tool");
++  if (!tool || tool->empty()) {
++    SendHttpJson(client, 400, MakeError("INVALID_PARAMS", "Thiếu tên lệnh."));
++    closesocket(client);
++    return;
++  }
++  base::DictValue args;
++  if (const auto* ad = parsed->GetDict().FindDict("args")) {
++    args = ad->Clone();
++  }
++
++  GetState().served++;
++  auto reply = std::make_shared<PendingReply>();
++  content::GetUIThreadTaskRunner({})->PostTask(
++      FROM_HERE, base::BindOnce(&ExecuteToolOnUiThread, *tool, std::move(args),
++                                reply));
++  const std::string json_resp = reply->Wait(kDispatchTimeoutSeconds);
++  SendHttpJson(client, 200, json_resp);
++  closesocket(client);
++}
++
++void WriteLockFile(const base::FilePath& user_data_dir,
++                   int port,
++                   const std::string& token) {
++  base::DictValue d;
++  d.Set("port", port);
++  d.Set("token", token);
++  d.Set("pid", static_cast<int>(GetCurrentProcessId()));
++  d.Set("version", "1.0.0");
++  std::string json;
++  base::JSONWriter::WriteWithOptions(
++      d, base::JSONWriter::OPTIONS_PRETTY_PRINT, &json);
++  base::CreateDirectory(user_data_dir);
++  base::WriteFile(user_data_dir.AppendASCII(kMcpBridgeLockFile), json);
++}
++
++void RemoveLockFile(const base::FilePath& user_data_dir) {
++  if (!user_data_dir.empty()) {
++    base::DeleteFile(user_data_dir.AppendASCII(kMcpBridgeLockFile));
++  }
++}
++
++base::FilePath ResolveUserDataDir(Profile* profile) {
++  base::FilePath user_data_dir;
++  if (base::PathService::Get(chrome::DIR_USER_DATA, &user_data_dir) &&
++      !user_data_dir.empty()) {
++    return user_data_dir;
++  }
++  return profile ? profile->GetPath().DirName() : base::FilePath();
++}
++
++void StartBridge(Profile* profile) {
++  auto& st = GetState();
++  if (st.running.load()) {
++    return;
++  }
++  EnsureWinsock();
++  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
++  if (s == INVALID_SOCKET) return;
++
++  struct sockaddr_in addr = {};
++  addr.sin_family = AF_INET;
++  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++  addr.sin_port = 0;
++  if (bind(s, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) ==
++      SOCKET_ERROR) {
++    closesocket(s);
++    return;
++  }
++  int addr_len = sizeof(addr);
++  if (getsockname(s, reinterpret_cast<struct sockaddr*>(&addr), &addr_len) ==
++          SOCKET_ERROR ||
++      listen(s, SOMAXCONN) == SOCKET_ERROR) {
++    closesocket(s);
++    return;
++  }
++
++  const int port = ntohs(addr.sin_port);
++  const std::string token = GenerateTokenHex();
++  const base::FilePath data_dir = ResolveUserDataDir(profile);
++
++  {
++    base::AutoLock g(st.lock);
++    st.listen_sock = s;
++    st.port = port;
++    st.token = token;
++    st.user_data_dir = data_dir;
++    st.profile_path = profile->GetPath();
++  }
++  st.running.store(true);
++  WriteLockFile(data_dir, port, token);
++
++  st.accept_thread = std::thread([]() {
++    auto& st_ref = GetState();
++    while (st_ref.running.load()) {
++      struct sockaddr_in peer = {};
++      int peer_len = sizeof(peer);
++      SOCKET c = accept(st_ref.listen_sock,
++                        reinterpret_cast<struct sockaddr*>(&peer), &peer_len);
++      if (c == INVALID_SOCKET) {
++        if (!st_ref.running.load()) break;
++        continue;
++      }
++      if (peer.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
++        closesocket(c);
++        continue;
++      }
++      std::thread([c]() { HandleHttpRequest(c); }).detach();
++    }
++  });
++}
++
++void StopBridge() {
++  auto& st = GetState();
++  if (!st.running.exchange(false)) {
++    return;
++  }
++  SOCKET s = INVALID_SOCKET;
++  base::FilePath data_dir;
++  {
++    base::AutoLock g(st.lock);
++    s = st.listen_sock;
++    st.listen_sock = INVALID_SOCKET;
++    st.port = 0;
++    st.token.clear();
++    data_dir = st.user_data_dir;
++    st.cdp_clients.clear();
++  }
++  if (s != INVALID_SOCKET) {
++    closesocket(s);
++  }
++  if (st.accept_thread.joinable()) {
++    st.accept_thread.join();
++  }
++  RemoveLockFile(data_dir);
++}
++
++}  // namespace
++
++void ApplyMcpBridgeState(Profile* profile) {
++  if (!profile) return;
++  const McpConfig cfg = GetMcpConfig(profile->GetPath());
++  {
++    base::AutoLock g(GetState().lock);
++    GetState().profile_path = profile->GetPath();
++    GetState().user_data_dir = ResolveUserDataDir(profile);
++  }
++  if (cfg.enabled) {
++    StartBridge(profile);
++  } else {
++    StopBridge();
++  }
++}
++
++void MaybeStartMcpBridgeOnStartup(Profile* profile,
++                                  const base::CommandLine& command_line) {
++  if (!profile) return;
++  McpConfig cfg = GetMcpConfig(profile->GetPath());
++  bool changed = false;
++  if (command_line.HasSwitch("crb-mcp-enable")) {
++    cfg.enabled = true;
++    changed = true;
++  }
++  if (command_line.HasSwitch("crb-mcp-full-control")) {
++    cfg.enabled = true;
++    cfg.full_control = true;
++    changed = true;
++  }
++  if (changed) {
++    SaveMcpConfig(profile->GetPath(), cfg);
++  }
++  ApplyMcpBridgeState(profile);
++}
++
++McpStatus GetMcpBridgeStatus(Profile* profile) {
++  McpStatus out;
++  if (profile) {
++    const McpConfig cfg = GetMcpConfig(profile->GetPath());
++    out.enabled = cfg.enabled;
++    out.full_control = cfg.full_control;
++    out.mask_sensitive = cfg.mask_sensitive;
++    out.data_dir = ResolveUserDataDir(profile).AsUTF8Unsafe();
++  }
++  auto& st = GetState();
++  out.running = st.running.load();
++  out.port = st.port;
++  out.requests_served = st.served.load();
++  out.blocked_requests = st.blocked.load();
++  return out;
++}
++
++base::ListValue GetMcpAuditLog() {
++  auto& st = GetState();
++  base::AutoLock g(st.lock);
++  base::ListValue out;
++  for (const auto& e : st.audit) {
++    out.Append(e.Clone());
++  }
++  return out;
++}
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/mcp_bridge.h b/chrome/browser/crb_containers/mcp_bridge.h
+new file mode 100644
+index 0000000000..026f1ac3a1
+--- /dev/null
++++ b/chrome/browser/crb_containers/mcp_bridge.h
+@@ -0,0 +1,52 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_MCP_BRIDGE_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_MCP_BRIDGE_H_
++
++#include <cstdint>
++#include <string>
++
++#include "base/values.h"
++
++class Profile;
++
++namespace base {
++class CommandLine;
++}  // namespace base
++
++namespace crb_containers {
++
++inline constexpr char kMcpBridgeLockFile[] = "mcp_bridge.json";
++
++struct McpStatus {
++  bool enabled = false;
++  bool running = false;
++  bool full_control = false;
++  bool mask_sensitive = true;
++  int port = 0;
++  uint64_t requests_served = 0;
++  uint64_t blocked_requests = 0;
++  std::string data_dir;
++};
++
++// Starts or stops the authenticated loopback MCP/CDP bridge for |profile|.
++// When stopped/disabled: zero listening ports, zero background threads.
++void ApplyMcpBridgeState(Profile* profile);
++
++// Checks CLI flags (--crb-mcp-enable / --crb-mcp-full-control) and saved
++// preferences on startup.
++void MaybeStartMcpBridgeOnStartup(Profile* profile,
++                                  const base::CommandLine& command_line);
++
++// Returns current runtime snapshot (never exposes the bearer token over WebUI
++// logs; only status metadata).
++McpStatus GetMcpBridgeStatus(Profile* profile);
++
++// Returns masked audit log entries (newest last).
++base::ListValue GetMcpAuditLog();
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_MCP_BRIDGE_H_
+diff --git a/chrome/browser/crb_containers/mcp_ui.cc b/chrome/browser/crb_containers/mcp_ui.cc
+new file mode 100644
+index 0000000000..a2e0badb9f
+--- /dev/null
++++ b/chrome/browser/crb_containers/mcp_ui.cc
+@@ -0,0 +1,204 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/mcp_ui.h"
++
++#include <memory>
++#include <string>
++#include <string_view>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/memory/ref_counted_memory.h"
++#include "base/values.h"
++#include "chrome/browser/crb_containers/container_registry.h"
++#include "chrome/browser/crb_containers/mcp_bridge.h"
++#include "chrome/browser/crb_containers/mcp_webui_assets.h"
++#include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/browser/web_ui_message_handler.h"
++#include "services/network/public/mojom/content_security_policy.mojom.h"
++
++namespace crb_containers {
++
++namespace {
++
++std::string_view StripQuery(std::string_view path) {
++  const size_t q = path.find('?');
++  return (q == std::string_view::npos) ? path : path.substr(0, q);
++}
++
++void HandleMcpResource(const std::string& path,
++                       content::WebUIDataSource::GotDataCallback callback) {
++  const std::string_view clean = StripQuery(path);
++  if (clean == "styles.css") {
++    std::move(callback).Run(
++        base::MakeRefCounted<base::RefCountedStaticMemory>(
++            base::as_byte_span(std::string_view(kMcpCss))));
++    return;
++  }
++  if (clean == "app.js") {
++    std::move(callback).Run(
++        base::MakeRefCounted<base::RefCountedStaticMemory>(
++            base::as_byte_span(std::string_view(kMcpJs))));
++    return;
++  }
++  std::move(callback).Run(
++      base::MakeRefCounted<base::RefCountedStaticMemory>(
++          base::as_byte_span(std::string_view(kMcpHtml))));
++}
++
++bool ShouldHandleMcp(const std::string& path) {
++  const std::string_view clean = StripQuery(path);
++  return clean.empty() || clean == "index.html" || clean == "styles.css" ||
++         clean == "app.js";
++}
++
++std::string BuildMcpSnippet(const std::string& data_dir) {
++  base::DictValue server;
++  server.Set("command", "node");
++  base::ListValue args;
++  args.Append("C:\\Users\\Admin\\.gemini\\antigravity\\scratch\\cr-browser\\mcp\\server.mjs");
++  args.Append("--data-dir");
++  args.Append(data_dir);
++  server.Set("args", std::move(args));
++  base::DictValue root;
++  base::DictValue servers;
++  servers.Set("crbrowser", std::move(server));
++  root.Set("mcpServers", std::move(servers));
++  std::string out;
++  base::JSONWriter::WriteWithOptions(
++      root, base::JSONWriter::OPTIONS_PRETTY_PRINT, &out);
++  return out;
++}
++
++class McpMessageHandler : public content::WebUIMessageHandler,
++                          public ContainerRegistryObserver {
++ public:
++  McpMessageHandler() = default;
++  ~McpMessageHandler() override { RemoveRegistryObserver(this); }
++
++  void RegisterMessages() override {
++    AddRegistryObserver(this);
++    web_ui()->RegisterMessageCallback(
++        "crbMcpAction",
++        base::BindRepeating(&McpMessageHandler::OnAction,
++                            base::Unretained(this)));
++  }
++
++  void OnContainersChanged(const base::FilePath& profile_path) override {
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (profile && profile->GetPath() == profile_path) {
++      PushState();
++    }
++  }
++
++ private:
++  void PushState() {
++    if (!IsJavascriptAllowed()) {
++      return;
++    }
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) {
++      return;
++    }
++    const McpStatus st = GetMcpBridgeStatus(profile);
++    base::DictValue out;
++    out.Set("enabled", st.enabled);
++    out.Set("running", st.running);
++    out.Set("full_control", st.full_control);
++    out.Set("mask_sensitive", st.mask_sensitive);
++    out.Set("port", st.port);
++    out.Set("requests_served", static_cast<double>(st.requests_served));
++    out.Set("blocked_requests", static_cast<double>(st.blocked_requests));
++    out.Set("snippet", BuildMcpSnippet(st.data_dir));
++
++    base::ListValue carr;
++    for (const auto& c : GetContainers(profile->GetPath())) {
++      base::DictValue d;
++      d.Set("id", c.id);
++      d.Set("name", c.name);
++      d.Set("icon", NormalizeContainerEmoji(c.icon, c.id));
++      d.Set("ai_allowed", c.ai_allowed);
++      carr.Append(std::move(d));
++    }
++    out.Set("containers", std::move(carr));
++    out.Set("audit", GetMcpAuditLog());
++    CallJavascriptFunction("window.crbReceiveMcpState", base::Value(std::move(out)));
++  }
++
++  void Toast(const std::string& msg) {
++    if (IsJavascriptAllowed()) {
++      CallJavascriptFunction("window.crbToast", base::Value(msg));
++    }
++  }
++
++  void OnAction(const base::ListValue& args) {
++    if (args.size() < 2 || !args[0].is_string() || !args[1].is_string()) {
++      return;
++    }
++    AllowJavascript();
++    const std::string& action = args[0].GetString();
++    auto parsed = base::JSONReader::Read(args[1].GetString(),
++                                         base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++    base::DictValue payload;
++    if (parsed && parsed->is_dict()) {
++      payload = std::move(*parsed).TakeDict();
++    }
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) {
++      return;
++    }
++
++    if (action == "get_state") {
++      PushState();
++      return;
++    }
++    if (action == "save_config") {
++      McpConfig cfg;
++      cfg.enabled = payload.FindBool("enabled").value_or(false);
++      cfg.full_control = payload.FindBool("full_control").value_or(false);
++      cfg.mask_sensitive = payload.FindBool("mask_sensitive").value_or(true);
++      SaveMcpConfig(profile->GetPath(), cfg);
++      ApplyMcpBridgeState(profile);
++      Toast(cfg.enabled ? "Đã bật điều khiển bên ngoài" : "Đã tắt điều khiển bên ngoài");
++      PushState();
++      return;
++    }
++    if (action == "set_permission") {
++      if (const auto* id = payload.FindString("id")) {
++        const bool allowed = payload.FindBool("ai_allowed").value_or(false);
++        SetContainerAiAllowed(profile->GetPath(), *id, allowed);
++        Toast(allowed ? "Đã cấp quyền phiên" : "Đã thu hồi quyền phiên");
++      }
++      PushState();
++      return;
++    }
++  }
++};
++
++}  // namespace
++
++CrbMcpUI::CrbMcpUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
++  Profile* profile = Profile::FromWebUI(web_ui);
++  content::WebUIDataSource* source =
++      content::WebUIDataSource::CreateAndAdd(profile, kMcpHost);
++  source->SetRequestFilter(base::BindRepeating(&ShouldHandleMcp),
++                           base::BindRepeating(&HandleMcpResource));
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::ScriptSrc,
++      "script-src 'self' 'unsafe-inline';");
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::StyleSrc,
++      "style-src 'self' 'unsafe-inline';");
++  source->DisableTrustedTypesCSP();
++  web_ui->AddMessageHandler(std::make_unique<McpMessageHandler>());
++}
++
++CrbMcpUI::~CrbMcpUI() = default;
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/mcp_ui.h b/chrome/browser/crb_containers/mcp_ui.h
+new file mode 100644
+index 0000000000..0d494d7374
+--- /dev/null
++++ b/chrome/browser/crb_containers/mcp_ui.h
+@@ -0,0 +1,35 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_MCP_UI_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_MCP_UI_H_
++
++#include "content/public/browser/web_ui_controller.h"
++#include "content/public/browser/webui_config.h"
++#include "content/public/common/url_constants.h"
++
++namespace crb_containers {
++
++inline constexpr char kMcpHost[] = "crb-mcp";
++inline constexpr char kMcpUrl[] = "chrome://crb-mcp/";
++
++class CrbMcpUI;
++
++class CrbMcpUIConfig : public content::DefaultWebUIConfig<CrbMcpUI> {
++ public:
++  CrbMcpUIConfig()
++      : DefaultWebUIConfig(content::kChromeUIScheme, kMcpHost) {}
++};
++
++class CrbMcpUI : public content::WebUIController {
++ public:
++  explicit CrbMcpUI(content::WebUI* web_ui);
++  CrbMcpUI(const CrbMcpUI&) = delete;
++  CrbMcpUI& operator=(const CrbMcpUI&) = delete;
++  ~CrbMcpUI() override;
++};
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_MCP_UI_H_
+diff --git a/chrome/browser/crb_containers/mcp_webui_assets.h b/chrome/browser/crb_containers/mcp_webui_assets.h
+new file mode 100644
+index 0000000000..b9509e6dd5
+--- /dev/null
++++ b/chrome/browser/crb_containers/mcp_webui_assets.h
+@@ -0,0 +1,214 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_MCP_WEBUI_ASSETS_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_MCP_WEBUI_ASSETS_H_
++
++namespace crb_containers {
++
++inline constexpr char kMcpHtml[] = R"HTML(<!doctype html>
++<html lang="vi">
++<head>
++  <meta charset="utf-8">
++  <title>Điều khiển &amp; MCP</title>
++  <link rel="stylesheet" href="styles.css">
++</head>
++<body>
++  <div class="shell">
++    <header class="topbar">
++      <div class="brand">
++        <div class="brand-icon" id="brand-icon" aria-hidden="true">
++          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
++        </div>
++        <span class="brand-name">Điều khiển &amp; MCP</span>
++      </div>
++      <span id="status-pill" class="status-pill off">Đang tắt</span>
++    </header>
++
++    <div class="card">
++      <label class="row">
++        <div><strong>Bật điều khiển bên ngoài</strong><small>Cho phép kết nối tự động từ công cụ bên ngoài</small></div>
++        <span class="switch"><input type="checkbox" id="chk-enabled"><span class="slider"></span></span>
++      </label>
++      <label class="row">
++        <div><strong>Toàn quyền mọi phiên</strong><small>Cho phép điều khiển toàn bộ tab, mạng, cookie và phiên</small></div>
++        <span class="switch"><input type="checkbox" id="chk-full"><span class="slider"></span></span>
++      </label>
++      <label class="row">
++        <div><strong>Che thông tin nhạy cảm trong nhật ký</strong></div>
++        <span class="switch"><input type="checkbox" id="chk-mask"><span class="slider"></span></span>
++      </label>
++    </div>
++
++    <div class="stats">
++      <div class="stat"><strong id="st-port">—</strong><span>Cổng</span></div>
++      <div class="stat"><strong id="st-served">0</strong><span>Đã xử lý</span></div>
++      <div class="stat"><strong id="st-blocked">0</strong><span>Đã chặn</span></div>
++    </div>
++
++    <div class="card">
++      <div class="sec-head"><strong>Quyền theo từng phiên</strong></div>
++      <div id="session-perms" class="perm-list"></div>
++    </div>
++
++    <div class="card">
++      <div class="sec-head">
++        <strong>Cấu hình kết nối</strong>
++        <button type="button" id="btn-copy-cfg" class="ghost-btn sm">Sao chép</button>
++      </div>
++      <pre id="cfg-snippet" class="code-box"></pre>
++    </div>
++
++    <div class="card">
++      <div class="sec-head">
++        <strong>Nhật ký gần đây</strong>
++        <button type="button" id="btn-refresh" class="ghost-btn sm">Làm mới</button>
++      </div>
++      <div id="audit-list" class="audit-list"></div>
++    </div>
++  </div>
++  <div id="toast" class="toast hidden"></div>
++  <script src="app.js"></script>
++</body>
++</html>
++)HTML";
++
++inline constexpr char kMcpCss[] = R"CSS(
++:root {
++  color-scheme: light dark;
++  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
++  --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
++  --bg: linear-gradient(180deg, #f4f7fc 0%, #f8fafd 100%);
++  --surface: rgba(255, 255, 255, 0.92);
++  --border: rgba(15, 23, 42, 0.09);
++  --text: #0f172a;
++  --muted: #64748b;
++  --accent: #2563eb;
++  --green: #16a34a;
++  --red: #dc2626;
++}
++@media (prefers-color-scheme: dark) {
++  :root {
++    --bg: linear-gradient(180deg, #141822 0%, #171c28 100%);
++    --surface: rgba(30, 36, 51, 0.92);
++    --border: rgba(226, 232, 240, 0.10);
++    --text: #f1f5f9;
++    --muted: #94a3b8;
++  }
++}
++* { box-sizing: border-box; }
++body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); display: flex; justify-content: center; padding: 18px 14px 28px; min-height: 100vh; }
++.shell { width: 560px; max-width: 100%; display: flex; flex-direction: column; gap: 12px; }
++.topbar { display: flex; align-items: center; justify-content: space-between; }
++.brand { display: flex; align-items: center; gap: 9px; }
++.brand-icon { width: 30px; height: 30px; border-radius: 9px; background: #64748b; color: #fff; display: flex; align-items: center; justify-content: center; }
++.brand-icon.on { background: linear-gradient(135deg, #10b981, #059669); }
++.brand-name { font-size: 16px; font-weight: 600; }
++.status-pill { font-size: 11.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); }
++.status-pill.on { background: #dcfce7; color: #15803d; border-color: #86efac; }
++.status-pill.off { background: #f1f5f9; color: #64748b; }
++.card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04); }
++.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
++.row strong { display: block; font-size: 13px; }
++.row small { display: block; font-size: 11.5px; color: var(--muted); }
++.switch { position: relative; width: 38px; height: 22px; flex-shrink: 0; }
++.switch input { opacity: 0; width: 0; height: 0; }
++.slider { position: absolute; inset: 0; border-radius: 999px; background: #cbd5e1; transition: 160ms; }
++.slider::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; border-radius: 50%; background: #fff; transition: 160ms; box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
++.switch input:checked + .slider { background: var(--accent); }
++.switch input:checked + .slider::before { transform: translateX(16px); }
++.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
++.stat { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; text-align: center; }
++.stat strong { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
++.stat span { font-size: 11px; color: var(--muted); }
++.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
++.perm-list { display: flex; flex-direction: column; gap: 7px; }
++.perm-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-radius: 9px; border: 1px solid var(--border); }
++.perm-name { display: flex; align-items: center; gap: 7px; font-weight: 500; }
++.code-box { margin: 0; padding: 10px; border-radius: 10px; background: rgba(15, 23, 42, 0.06); font-family: var(--font-mono); font-size: 11.5px; overflow-x: auto; white-space: pre; }
++.ghost-btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 500; cursor: pointer; }
++.audit-list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; font-family: var(--font-mono); font-size: 11px; }
++.audit-item { padding: 4px 8px; border-radius: 7px; background: rgba(15, 23, 42, 0.04); display: flex; justify-content: space-between; gap: 8px; }
++.audit-item.ok { color: var(--green); }
++.audit-item.err { color: var(--red); }
++.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 7px 14px; border-radius: 999px; font-size: 12px; }
++.hidden { display: none !important; }
++)CSS";
++
++inline constexpr char kMcpJs[] = R"JS(
++function send(action, payload = {}) { chrome.send("crbMcpAction", [action, JSON.stringify(payload)]); }
++function toast(msg) {
++  const el = document.getElementById("toast");
++  el.textContent = msg; el.classList.remove("hidden");
++  clearTimeout(toast._t);
++  toast._t = setTimeout(() => el.classList.add("hidden"), 1800);
++}
++window.crbToast = toast;
++window.crbReceiveMcpState = (s) => {
++  if (!s) return;
++  const on = Boolean(s.running);
++  document.getElementById("brand-icon").className = "brand-icon" + (on ? " on" : "");
++  const pill = document.getElementById("status-pill");
++  pill.className = "status-pill " + (on ? "on" : "off");
++  pill.textContent = on ? (s.full_control ? "Đang chạy · Toàn quyền" : "Đang chạy · Theo phiên") : "Đang tắt";
++  document.getElementById("chk-enabled").checked = Boolean(s.enabled);
++  document.getElementById("chk-full").checked = Boolean(s.full_control);
++  document.getElementById("chk-mask").checked = Boolean(s.mask_sensitive);
++  document.getElementById("st-port").textContent = s.port > 0 ? String(s.port) : "—";
++  document.getElementById("st-served").textContent = String(s.requests_served || 0);
++  document.getElementById("st-blocked").textContent = String(s.blocked_requests || 0);
++
++  const perms = document.getElementById("session-perms");
++  perms.innerHTML = "";
++  for (const c of s.containers || []) {
++    const row = document.createElement("div"); row.className = "perm-row";
++    const name = document.createElement("span"); name.className = "perm-name";
++    name.textContent = `${c.icon || "🔵"} ${c.name}`;
++    const sw = document.createElement("label"); sw.className = "switch";
++    const inp = document.createElement("input"); inp.type = "checkbox"; inp.checked = Boolean(c.ai_allowed);
++    inp.onchange = () => send("set_permission", { id: c.id, ai_allowed: inp.checked });
++    const sl = document.createElement("span"); sl.className = "slider";
++    sw.appendChild(inp); sw.appendChild(sl);
++    row.appendChild(name); row.appendChild(sw);
++    perms.appendChild(row);
++  }
++
++  document.getElementById("cfg-snippet").textContent = s.snippet || "";
++
++  const audit = document.getElementById("audit-list");
++  audit.innerHTML = "";
++  const logs = s.audit || [];
++  if (!logs.length) {
++    audit.innerHTML = '<div style="color:var(--muted)">Chưa có hoạt động nào.</div>';
++  } else {
++    for (const item of [...logs].reverse()) {
++      const div = document.createElement("div");
++      div.className = "audit-item " + (item.ok ? "ok" : "err");
++      div.textContent = `${item.tool} · ${item.target || "-"} · ${item.ok ? "OK" : (item.code || "ERR")}`;
++      audit.appendChild(div);
++    }
++  }
++};
++
++function pushConfig() {
++  send("save_config", {
++    enabled: document.getElementById("chk-enabled").checked,
++    full_control: document.getElementById("chk-full").checked,
++    mask_sensitive: document.getElementById("chk-mask").checked,
++  });
++}
++document.getElementById("chk-enabled").onchange = pushConfig;
++document.getElementById("chk-full").onchange = pushConfig;
++document.getElementById("chk-mask").onchange = pushConfig;
++document.getElementById("btn-refresh").onclick = () => send("get_state");
++document.getElementById("btn-copy-cfg").onclick = () => {
++  navigator.clipboard?.writeText(document.getElementById("cfg-snippet").textContent || "");
++  toast("Đã sao chép cấu hình");
++};
++send("get_state");
++)JS";
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_MCP_WEBUI_ASSETS_H_
+diff --git a/chrome/browser/crb_containers/sessions_ui.cc b/chrome/browser/crb_containers/sessions_ui.cc
+index 76849592e0..012f0431cd 100644
+--- a/chrome/browser/crb_containers/sessions_ui.cc
++++ b/chrome/browser/crb_containers/sessions_ui.cc
+@@ -320,6 +320,20 @@ class SessionsMessageHandler : public content::WebUIMessageHandler,
+       PushState();
+       return;
+     }
++    if (action == "open_mcp") {
++      if (browser && browser->GetTabStripModel()) {
++        auto wc = content::WebContents::Create(
++            content::WebContents::CreateParams(profile));
++        content::WebContents* raw = wc.get();
++        browser->GetTabStripModel()->AppendWebContents(std::move(wc),
++                                                       /*foreground=*/true);
++        content::NavigationController::LoadURLParams load_params{
++            GURL("chrome://crb-mcp/")};
++        load_params.transition_type = ui::PAGE_TRANSITION_TYPED;
++        raw->GetController().LoadURLWithParams(load_params);
++      }
++      return;
++    }
+     if (action == "open_studio") {
+       if (browser && browser->GetTabStripModel()) {
+         std::string url_str = std::string(kSessionsUrl) + "?view=studio";
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index a0fa3a83ad..0bfba34929 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -147,6 +147,13 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+             <span class="switch"><input type="checkbox" id="set-strict"><span class="slider"></span></span>
+           </label>
+         </div>
++        <div class="surface-box note-box" style="display:flex;align-items:center;justify-content:space-between;gap:10px">
++          <div>
++            <strong>Điều khiển &amp; MCP</strong>
++            <p class="muted" style="margin:2px 0 0">Phân quyền, toàn quyền phiên và kết nối ngoài.</p>
++          </div>
++          <button type="button" id="btn-open-mcp" class="ghost-btn sm">Mở ↗</button>
++        </div>
+         <div class="surface-box note-box">
+           <strong>Phím tắt nhanh</strong>
+           <p><kbd>Alt</kbd> + <kbd>T</kbd> — bật/tắt bảng Quản lý phiên.</p>
+@@ -1343,6 +1350,7 @@ for (const btn of document.querySelectorAll(".tab-btn")) {
+   };
+ }
+ document.getElementById("btn-open-studio").onclick = () => send("open_studio", {});
++document.getElementById("btn-open-mcp").onclick = () => send("open_mcp", {});
+ document.getElementById("btn-open-studio-top").onclick = () => send("open_studio", {});
+ document.getElementById("btn-new-workflow").onclick = () => {
+   renderRules();
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+index e4df2ec7a0..46f958af9d 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -100,6 +100,7 @@
+ 
+ #if BUILDFLAG(IS_WIN)
+ #include "chrome/browser/crb_containers/container_opener.h"
++#include "chrome/browser/crb_containers/mcp_bridge.h"
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+ namespace {
+@@ -295,6 +296,8 @@ void StartupBrowserCreatorImpl::Launch(
+ 
+ #if BUILDFLAG(IS_WIN)
+   crb_containers::ApplyMainProfileProxyPolicy(browser->GetProfile());
++  crb_containers::MaybeStartMcpBridgeOnStartup(browser->GetProfile(),
++                                               *command_line_);
+   if (command_line_->HasSwitch(switches::kCrbOpenContainers)) {
+     crb_containers::MaybeOpenContainersFromCommandLine(browser, *command_line_);
+   } else {
+diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+index 5af2aee458..2eb6ae3494 100644
+--- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+@@ -9,6 +9,7 @@
+ #include "build/build_config.h"
+ #include "chrome/browser/browser_actuator/internals/browser_actuator_internals_ui.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_ui.h"
++#include "chrome/browser/crb_containers/mcp_ui.h"
+ #include "chrome/browser/crb_containers/proxy_ui.h"
+ #include "chrome/browser/crb_containers/sessions_ui.h"
+ #include "chrome/browser/glic/experimental_opt_in/glic_experimental_opt_in_ui.h"
+@@ -336,6 +337,7 @@ void RegisterChromeWebUIConfigs() {
+   map.AddWebUIConfig(std::make_unique<UsbInternalsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<user_actions_ui::UserActionsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<VersionUIConfig>());
++  map.AddWebUIConfig(std::make_unique<crb_containers::CrbMcpUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbProxyUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbSessionsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<WebRtcLogsUIConfig>());
+-- 
+2.55.0.windows.3
+
