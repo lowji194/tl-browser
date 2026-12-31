@@ -19,7 +19,7 @@
 | `chrome/browser/ui/views/location_bar/location_bar_view.{h,cc}` | Gắn `SessionChipView` phẳng kiểu GPM |
 | `chrome/browser/ui/views/tabs/tab.cc` | Vạch màu 3px trên đỉnh tab phiên |
 | `chrome/browser/ui/views/toolbar/toolbar_view.cc` | Gắn 3 nút: `ThemeToolbarButton`, `ProxyToolbarButton`, `ContainerToolbarButton` |
-| `chrome/browser/ui/webui/chrome_web_ui_configs.cc` | Đăng ký `crb-sessions`, `crb-proxy`, `crb-mcp`, `crb-home`, `crb-shield`, `crb-cookies`, `crb-memory` |
+| `chrome/browser/ui/webui/chrome_web_ui_configs.cc` | Đăng ký `crb-sessions`, `crb-proxy`, `crb-mcp`, `crb-home`, `crb-shield`, `crb-cookies`, `crb-memory`, `crb-sync` |
 | `chrome/common/chrome_switches.h` | Cờ CLI kiểm thử `--crb-*` |
 
 ## 3. Danh sách Patchset (`patches/`)
@@ -31,6 +31,7 @@
 6. `0006-feat-m5-browser-wide-Light-Dark-Auto-theme-via-Theme.patch`
 7. `0007-feat-m6-conservative-tab-memory-manager-with-draft-m.patch`
 8. `0008-feat-m5-1-click-toolbar-theme-toggle-button-and-live.patch`
+9. `0009-feat-sync-E2EE-.crbsync-bundle-and-Chrome-Web-Store-.patch`
 
 ## 4. Quy trình nâng phiên bản Chromium mới
 1. **Sao lưu dữ liệu:** Chạy `scripts/snapshot-profile.ps1 -Mode backup`.

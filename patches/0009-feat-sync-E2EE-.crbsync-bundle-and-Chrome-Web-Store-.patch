@@ -1,0 +1,1780 @@
+From 7938b22d03e0815a7eff8cddc020d55d95ee558b Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 16:51:53 +0700
+Subject: [PATCH] feat(sync): E2EE .crbsync bundle and Chrome Web Store CRX3
+ auto-reinstall (phase S1)
+
+---
+ chrome/browser/crb_containers/BUILD.gn        |  12 +
+ .../crb_containers/container_registry.cc      |   8 +
+ .../crb_containers/container_registry.h       |   4 +
+ chrome/browser/crb_containers/m5_home_ui.cc   |   1 +
+ chrome/browser/crb_containers/m5_store.cc     |   7 +
+ chrome/browser/crb_containers/m5_store.h      |   3 +
+ chrome/browser/crb_containers/sync_manager.cc | 917 ++++++++++++++++++
+ chrome/browser/crb_containers/sync_manager.h  |  86 ++
+ chrome/browser/crb_containers/sync_ui.cc      | 554 +++++++++++
+ chrome/browser/crb_containers/sync_ui.h       |  33 +
+ .../browser/ui/webui/chrome_web_ui_configs.cc |   2 +
+ 11 files changed, 1627 insertions(+)
+ create mode 100644 chrome/browser/crb_containers/sync_manager.cc
+ create mode 100644 chrome/browser/crb_containers/sync_manager.h
+ create mode 100644 chrome/browser/crb_containers/sync_ui.cc
+ create mode 100644 chrome/browser/crb_containers/sync_ui.h
+
+diff --git a/chrome/browser/crb_containers/BUILD.gn b/chrome/browser/crb_containers/BUILD.gn
+index 37ffe26977..9a23371987 100644
+--- a/chrome/browser/crb_containers/BUILD.gn
++++ b/chrome/browser/crb_containers/BUILD.gn
+@@ -74,6 +74,10 @@ source_set("crb_containers_ui") {
+     "sessions_ui.cc",
+     "sessions_ui.h",
+     "sessions_webui_assets.h",
++    "sync_manager.cc",
++    "sync_manager.h",
++    "sync_ui.cc",
++    "sync_ui.h",
+     "theme_toolbar_button.cc",
+     "theme_toolbar_button.h",
+     "workflow_runner.cc",
+@@ -94,6 +98,7 @@ source_set("crb_containers_ui") {
+ 
+   deps = [
+     "//chrome/browser:browser_process",
++    "//chrome/browser/bookmarks",
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/profiles:profile_manager",
+     "//chrome/browser/profiles:profile_util",
+@@ -101,12 +106,19 @@ source_set("crb_containers_ui") {
+     "//chrome/browser/ui:browser_window_header",
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/tabs:tab_strip",
++    "//chrome/browser/ui/toolbar",
+     "//chrome/common",
++    "//components/bookmarks/browser",
+     "//components/prefs",
+     "//components/proxy_config",
++    "//components/version_info",
+     "//content/public/common",
++    "//crypto",
++    "//extensions/browser",
++    "//extensions/common",
+     "//services/network/public/cpp",
+     "//services/network/public/mojom",
++    "//third_party/boringssl",
+     "//ui/base",
+     "//ui/color",
+     "//ui/gfx",
+diff --git a/chrome/browser/crb_containers/container_registry.cc b/chrome/browser/crb_containers/container_registry.cc
+index 88cd3de334..84394a50a3 100644
+--- a/chrome/browser/crb_containers/container_registry.cc
++++ b/chrome/browser/crb_containers/container_registry.cc
+@@ -1038,6 +1038,14 @@ void RemoveRegistryObserver(ContainerRegistryObserver* observer) {
+   std::erase(GetObservers(), observer);
+ }
+ 
++void ReloadContainerStoreFromDisk(const base::FilePath& profile_path) {
++  {
++    base::AutoLock auto_lock(GetRegistryLock());
++    GetCache().erase(profile_path);
++  }
++  NotifyObservers(profile_path);
++}
++
+ ContainerSpec AddNextContainer(const base::FilePath& profile_path) {
+   return CreateContainer(profile_path, "", "", "", "circle", "", "", "", false,
+                          false);
+diff --git a/chrome/browser/crb_containers/container_registry.h b/chrome/browser/crb_containers/container_registry.h
+index e887b7dc08..4e75bf6eb2 100644
+--- a/chrome/browser/crb_containers/container_registry.h
++++ b/chrome/browser/crb_containers/container_registry.h
+@@ -213,6 +213,10 @@ std::string GetEffectiveMainProxyServer(const base::FilePath& profile_path);
+ std::optional<ContainerRule> MatchRuleForUrl(const base::FilePath& profile_path,
+                                              const GURL& url);
+ 
++// Invalidates the in-memory store cache after external disk updates (e.g. Sync
++// import) and notifies all observers.
++void ReloadContainerStoreFromDisk(const base::FilePath& profile_path);
++
+ }  // namespace crb_containers
+ 
+ #endif  // CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_REGISTRY_H_
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index d2e2f05041..94281a1c60 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -55,6 +55,7 @@ inline constexpr char kHomeHtml[] = R"HTML(<!doctype html>
+       <a href="chrome://crb-cookies/">Cookie</a>
+       <a href="chrome://crb-shield/">Chặn QC</a>
+       <a href="chrome://crb-memory/">Bộ nhớ</a>
++      <a href="chrome://crb-sync/">Đồng bộ</a>
+       <a href="chrome://crb-mcp/">MCP</a>
+     </nav>
+   </main>
+diff --git a/chrome/browser/crb_containers/m5_store.cc b/chrome/browser/crb_containers/m5_store.cc
+index cc1879451c..468f1eb942 100644
+--- a/chrome/browser/crb_containers/m5_store.cc
++++ b/chrome/browser/crb_containers/m5_store.cc
+@@ -345,4 +345,11 @@ uint64_t GetShieldBlockedTotal(const base::FilePath& profile_path) {
+   return cache.blocked_counters[profile_path];
+ }
+ 
++void ReloadM5ConfigFromDisk(const base::FilePath& profile_path) {
++  auto& cache = GetCache();
++  base::AutoLock g(cache.lock);
++  cache.configs.erase(profile_path);
++  cache.blocked_counters.erase(profile_path);
++}
++
+ }  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/m5_store.h b/chrome/browser/crb_containers/m5_store.h
+index c592247092..b96acf9cbd 100644
+--- a/chrome/browser/crb_containers/m5_store.h
++++ b/chrome/browser/crb_containers/m5_store.h
+@@ -53,6 +53,9 @@ bool ShouldBlockAdRequest(const base::FilePath& profile_path,
+ 
+ uint64_t GetShieldBlockedTotal(const base::FilePath& profile_path);
+ 
++// Invalidates the in-memory M5 cache after external disk updates (e.g. Sync).
++void ReloadM5ConfigFromDisk(const base::FilePath& profile_path);
++
+ }  // namespace crb_containers
+ 
+ #endif  // CHROME_BROWSER_CRB_CONTAINERS_M5_STORE_H_
+diff --git a/chrome/browser/crb_containers/sync_manager.cc b/chrome/browser/crb_containers/sync_manager.cc
+new file mode 100644
+index 0000000000..4dcc822ef1
+--- /dev/null
++++ b/chrome/browser/crb_containers/sync_manager.cc
+@@ -0,0 +1,917 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/sync_manager.h"
++
++#include <array>
++#include <cstdint>
++#include <memory>
++#include <optional>
++#include <set>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include "base/base64.h"
++#include "base/containers/span.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/memory/ref_counted.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/escape.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/thread_pool.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/crb_containers/container_opener.h"
++#include "chrome/browser/crb_containers/container_registry.h"
++#include "chrome/browser/crb_containers/m5_store.h"
++#include "chrome/browser/crb_containers/proxy_crypto_win.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/bookmarks/browser/bookmark_node.h"
++#include "components/prefs/pref_service.h"
++#include "components/version_info/version_info.h"
++#include "content/public/browser/storage_partition.h"
++#include "crypto/aead.h"
++#include "crypto/random.h"
++#include "extensions/browser/crx_installer.h"
++#include "extensions/browser/disable_reason.h"
++#include "extensions/browser/extension_registrar.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/browser/install/crx_install_error.h"
++#include "extensions/common/extension.h"
++#include "extensions/common/extension_set.h"
++#include "extensions/common/extension_urls.h"
++#include "extensions/common/manifest.h"
++#include "extensions/common/manifest_handlers/manifest_url_handlers.h"
++#include "extensions/common/mojom/manifest.mojom.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "third_party/boringssl/src/include/openssl/evp.h"
++#include "url/gurl.h"
++
++namespace crb_containers {
++
++namespace {
++
++constexpr char kSyncFormat[] = "crbsync-v1";
++constexpr char kSyncAad[] = "crbsync-v1|schema=4";
++constexpr uint32_t kPbkdf2Iterations = 600000;
++constexpr size_t kSaltBytes = 32;
++constexpr size_t kNonceBytes = 12;
++constexpr size_t kKeyBytes = 32;
++constexpr size_t kMaxCrxBytes = 64 * 1024 * 1024;  // 64 MB safety cap
++
++constexpr const char* kPrefAllowlist[] = {
++    "intl.accept_languages",
++    "browser.show_home_button",
++    "homepage",
++    "homepage_is_newtabpage",
++    "download.prompt_for_download",
++    "session.restore_on_startup",
++};
++
++constexpr char kContainersFileName[] = "crb_containers.json";
++constexpr char kM5FileName[] = "crb_m5.json";
++
++std::string IsoNow() {
++  base::Time::Exploded ex;
++  base::Time::Now().UTCExplode(&ex);
++  char buf[32];
++  std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02dZ", ex.year,
++                ex.month, ex.day_of_month, ex.hour, ex.minute, ex.second);
++  return std::string(buf);
++}
++
++bool DeriveKeyPbkdf2(const std::string& passphrase,
++                     base::span<const uint8_t> salt,
++                     base::span<uint8_t> out_key) {
++  if (passphrase.empty() || salt.empty() || out_key.size() != kKeyBytes) {
++    return false;
++  }
++  return PKCS5_PBKDF2_HMAC(passphrase.data(), passphrase.size(), salt.data(),
++                           salt.size(), kPbkdf2Iterations, EVP_sha256(),
++                           out_key.size(), out_key.data()) == 1;
++}
++
++bool SealAndWriteFile(const base::FilePath& out_path,
++                      const std::string& payload_json,
++                      const std::string& passphrase,
++                      std::string* out_error) {
++  if (passphrase.size() < 6) {
++    *out_error = "Mật khẩu đồng bộ cần tối thiểu 6 ký tự.";
++    return false;
++  }
++  std::array<uint8_t, kSaltBytes> salt{};
++  std::array<uint8_t, kNonceBytes> nonce{};
++  std::array<uint8_t, kKeyBytes> key{};
++  crypto::RandBytes(salt);
++  crypto::RandBytes(nonce);
++  if (!DeriveKeyPbkdf2(passphrase, salt, key)) {
++    *out_error = "Không tạo được khóa mã hóa.";
++    return false;
++  }
++  const auto aad = base::as_byte_span(std::string_view(kSyncAad));
++  const auto pt = base::as_byte_span(std::string_view(payload_json));
++  std::vector<uint8_t> ct =
++      crypto::aead::Seal(crypto::aead::AES_256_GCM, key, pt, nonce, aad);
++  if (ct.empty()) {
++    *out_error = "Không mã hóa được dữ liệu.";
++    return false;
++  }
++
++  base::DictValue env;
++  env.Set("format", kSyncFormat);
++  env.Set("schema_version", kSyncSchemaVersion);
++  env.Set("kdf", "pbkdf2-sha256");
++  env.Set("iterations", static_cast<int>(kPbkdf2Iterations));
++  env.Set("cipher", "aes-256-gcm");
++  env.Set("aad", kSyncAad);
++  env.Set("salt_b64", base::Base64Encode(salt));
++  env.Set("nonce_b64", base::Base64Encode(nonce));
++  env.Set("ciphertext_b64", base::Base64Encode(ct));
++
++  std::string out_json;
++  if (!base::JSONWriter::WriteWithOptions(
++          env, base::JSONWriter::OPTIONS_PRETTY_PRINT, &out_json)) {
++    *out_error = "Không đóng gói được tệp đồng bộ.";
++    return false;
++  }
++  if (!out_path.DirName().empty()) {
++    base::CreateDirectory(out_path.DirName());
++  }
++  if (!base::WriteFile(out_path, out_json)) {
++    *out_error = "Không ghi được tệp .crbsync vào ổ đĩa.";
++    return false;
++  }
++  return true;
++}
++
++std::optional<std::string> ReadAndOpenFile(const base::FilePath& in_path,
++                                           const std::string& passphrase,
++                                           std::string* out_error) {
++  std::string raw;
++  if (!base::ReadFileToString(in_path, &raw)) {
++    *out_error = "Không tìm thấy hoặc không đọc được tệp đồng bộ.";
++    return std::nullopt;
++  }
++  auto parsed = base::JSONReader::Read(raw, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++  if (!parsed || !parsed->is_dict()) {
++    *out_error = "Tệp đồng bộ không đúng định dạng.";
++    return std::nullopt;
++  }
++  const base::DictValue& env = parsed->GetDict();
++  const auto* fmt = env.FindString("format");
++  const auto* salt_b64 = env.FindString("salt_b64");
++  const auto* nonce_b64 = env.FindString("nonce_b64");
++  const auto* ct_b64 = env.FindString("ciphertext_b64");
++  const auto* aad = env.FindString("aad");
++  if (!fmt || *fmt != kSyncFormat || !salt_b64 || !nonce_b64 || !ct_b64 ||
++      !aad) {
++    *out_error = "Định dạng gói đồng bộ không được hỗ trợ.";
++    return std::nullopt;
++  }
++  if (auto sv = env.FindInt("schema_version"); sv && *sv > kSyncSchemaVersion) {
++    *out_error = "Gói đồng bộ được tạo từ phiên bản trình duyệt mới hơn.";
++    return std::nullopt;
++  }
++
++  std::string salt_s, nonce_s, ct_s;
++  if (!base::Base64Decode(*salt_b64, &salt_s) ||
++      !base::Base64Decode(*nonce_b64, &nonce_s) ||
++      !base::Base64Decode(*ct_b64, &ct_s)) {
++    *out_error = "Dữ liệu mã hóa trong gói bị lỗi.";
++    return std::nullopt;
++  }
++  std::array<uint8_t, kKeyBytes> key{};
++  if (!DeriveKeyPbkdf2(passphrase, base::as_byte_span(salt_s), key)) {
++    *out_error = "Mật khẩu đồng bộ không hợp lệ.";
++    return std::nullopt;
++  }
++  auto pt = crypto::aead::Open(
++      crypto::aead::AES_256_GCM, key, base::as_byte_span(ct_s),
++      base::as_byte_span(nonce_s), base::as_byte_span(*aad));
++  if (!pt) {
++    *out_error = "Sai mật khẩu hoặc gói đồng bộ đã bị thay đổi.";
++    return std::nullopt;
++  }
++  return std::string(reinterpret_cast<const char*>(pt->data()), pt->size());
++}
++
++void ExportBookmarksNode(const bookmarks::BookmarkNode* node,
++                         base::ListValue* out_children) {
++  if (!node || !out_children) return;
++  for (const auto& child : node->children()) {
++    base::DictValue d;
++    d.Set("title", base::UTF16ToUTF8(child->GetTitle()));
++    if (child->is_folder()) {
++      d.Set("type", "folder");
++      base::ListValue sub;
++      ExportBookmarksNode(child.get(), &sub);
++      d.Set("children", std::move(sub));
++    } else if (child->is_url()) {
++      d.Set("type", "url");
++      d.Set("url", child->url().spec());
++    } else {
++      continue;
++    }
++    out_children->Append(std::move(d));
++  }
++}
++
++void CollectExistingBookmarkUrls(const bookmarks::BookmarkNode* node,
++                                 std::set<std::string>* urls) {
++  if (!node || !urls) return;
++  for (const auto& child : node->children()) {
++    if (child->is_folder()) {
++      CollectExistingBookmarkUrls(child.get(), urls);
++    } else if (child->is_url()) {
++      urls->insert(child->url().spec());
++    }
++  }
++}
++
++const bookmarks::BookmarkNode* FindOrCreateFolder(
++    bookmarks::BookmarkModel* model,
++    const bookmarks::BookmarkNode* parent,
++    const std::u16string& title) {
++  for (const auto& child : parent->children()) {
++    if (child->is_folder() && child->GetTitle() == title) {
++      return child.get();
++    }
++  }
++  return model->AddFolder(parent, parent->children().size(), title);
++}
++
++int ImportBookmarksList(bookmarks::BookmarkModel* model,
++                        const bookmarks::BookmarkNode* parent,
++                        const base::ListValue& items,
++                        std::set<std::string>* existing_urls) {
++  int added = 0;
++  for (const auto& v : items) {
++    if (!v.is_dict()) continue;
++    const base::DictValue& d = v.GetDict();
++    const auto* type = d.FindString("type");
++    const std::u16string title =
++        base::UTF8ToUTF16(d.FindString("title") ? std::string_view(*d.FindString("title"))
++                                                : std::string_view(""));
++    if (type && *type == "folder") {
++      const auto* children = d.FindList("children");
++      if (!children) continue;
++      const bookmarks::BookmarkNode* folder =
++          FindOrCreateFolder(model, parent, title);
++      added += ImportBookmarksList(model, folder, *children, existing_urls);
++    } else if (type && *type == "url") {
++      const auto* url_s = d.FindString("url");
++      if (!url_s) continue;
++      GURL g(*url_s);
++      if (!g.is_valid() || existing_urls->count(g.spec())) continue;
++      model->AddURL(parent, parent->children().size(), title, g);
++      existing_urls->insert(g.spec());
++      added++;
++    }
++  }
++  return added;
++}
++
++bool IsUserWebstoreExtension(const extensions::Extension* ext) {
++  if (!ext) return false;
++  if (ext->GetType() != extensions::Manifest::Type::kExtension) return false;
++  const auto loc = ext->location();
++  if (loc == extensions::mojom::ManifestLocation::kComponent ||
++      loc == extensions::mojom::ManifestLocation::kExternalComponent ||
++      loc == extensions::mojom::ManifestLocation::kUnpacked ||
++      loc == extensions::mojom::ManifestLocation::kCommandLine ||
++      loc == extensions::mojom::ManifestLocation::kExternalPref ||
++      loc == extensions::mojom::ManifestLocation::kExternalPrefDownload ||
++      loc == extensions::mojom::ManifestLocation::kExternalRegistry ||
++      loc == extensions::mojom::ManifestLocation::kExternalPolicy ||
++      loc == extensions::mojom::ManifestLocation::kExternalPolicyDownload) {
++    return false;
++  }
++  if (!IsValidExtensionId(ext->id())) return false;
++  if (ext->from_webstore()) return true;
++  if (extensions::ManifestURL::UpdatesFromGallery(ext)) return true;
++  const GURL& u = extensions::ManifestURL::GetUpdateURL(ext);
++  return u.is_valid() && extension_urls::IsWebstoreUpdateUrl(u);
++}
++
++void SanitizeProxyEntryForExport(base::DictValue& d,
++                                 bool include_proxy_passwords) {
++  if (!include_proxy_passwords) {
++    d.Remove("proxy_username");
++    d.Remove("proxy_password_dpapi");
++    d.Remove("proxy_password");
++    return;
++  }
++  const auto* dpapi = d.FindString("proxy_password_dpapi");
++  if (dpapi && !dpapi->empty()) {
++    const std::string plain = DecryptSecretDpapi(*dpapi);
++    if (!plain.empty()) {
++      d.Set("proxy_password", plain);
++    }
++  }
++  d.Remove("proxy_password_dpapi");
++}
++
++void RewrapProxyEntryOnImport(base::DictValue& d,
++                              bool include_proxy_passwords) {
++  const auto* plain = d.FindString("proxy_password");
++  if (include_proxy_passwords && plain && !plain->empty()) {
++    const std::string dpapi = EncryptSecretDpapi(*plain);
++    if (!dpapi.empty()) {
++      d.Set("proxy_password_dpapi", dpapi);
++    }
++  }
++  d.Remove("proxy_password");
++}
++
++std::string BuildCrxDownloadUrl(const std::string& ext_id) {
++  const std::string prod_ver = std::string(version_info::GetVersionNumber());
++  return "https://clients2.google.com/service/update2/crx"
++         "?response=redirect&os=win&arch=x64&os_arch=x86_64&nacl_arch=x86-64"
++         "&prod=chromiumcrx&prodchannel=unknown&prodversion=" +
++         base::EscapeQueryParamValue(prod_ver, /*use_plus=*/false) +
++         "&acceptformat=crx2,crx3&x=id%3D" + ext_id + "%26uc";
++}
++
++bool HasCrxMagic(const std::string& data) {
++  return data.size() >= 12 && data[0] == 'C' && data[1] == 'r' &&
++         data[2] == '2' && data[3] == '4';
++}
++
++bool WriteTempCrx(const std::string& ext_id,
++                  const std::string& bytes,
++                  base::FilePath* out_path) {
++  base::FilePath dir;
++  if (!base::GetTempDir(&dir)) return false;
++  base::FilePath file = dir.AppendASCII("crb_sync_" + ext_id + ".crx");
++  if (!base::WriteFile(file, bytes)) return false;
++  *out_path = file;
++  return true;
++}
++
++class SyncExportWorker : public base::RefCountedThreadSafe<SyncExportWorker> {
++ public:
++  void Run(base::FilePath out_path,
++           std::string payload_json,
++           std::string passphrase,
++           SyncSummary summary,
++           base::OnceCallback<void(SyncSummary)> done) {
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++        base::BindOnce(&SyncExportWorker::DoSeal, out_path,
++                       std::move(payload_json), std::move(passphrase)),
++        base::BindOnce(&SyncExportWorker::OnDone, this, std::move(summary),
++                       out_path, std::move(done)));
++  }
++
++ private:
++  friend class base::RefCountedThreadSafe<SyncExportWorker>;
++  ~SyncExportWorker() = default;
++
++  static std::string DoSeal(base::FilePath out_path,
++                            std::string payload_json,
++                            std::string passphrase) {
++    std::string err;
++    SealAndWriteFile(out_path, payload_json, passphrase, &err);
++    return err;
++  }
++
++  void OnDone(SyncSummary summary,
++              base::FilePath out_path,
++              base::OnceCallback<void(SyncSummary)> done,
++              std::string error) {
++    if (error.empty()) {
++      summary.ok = true;
++      summary.file_path = out_path.AsUTF8Unsafe();
++    } else {
++      summary.ok = false;
++      summary.error = std::move(error);
++    }
++    std::move(done).Run(std::move(summary));
++  }
++};
++
++class WebstoreBatchInstaller
++    : public base::RefCounted<WebstoreBatchInstaller> {
++ public:
++  WebstoreBatchInstaller(
++      base::WeakPtr<Profile> profile,
++      std::vector<SyncExtensionItem> items,
++      SyncSummary summary,
++      base::RepeatingCallback<void(const std::string&)> progress,
++      base::OnceCallback<void(SyncSummary)> done)
++      : profile_(std::move(profile)),
++        items_(std::move(items)),
++        summary_(std::move(summary)),
++        progress_(std::move(progress)),
++        done_(std::move(done)) {}
++
++  void Start() { Next(); }
++
++ private:
++  friend class base::RefCounted<WebstoreBatchInstaller>;
++  ~WebstoreBatchInstaller() = default;
++
++  void Finish() {
++    summary_.ok = true;
++    std::move(done_).Run(std::move(summary_));
++  }
++
++  void ApplyPostInstallState(const SyncExtensionItem& item) {
++    if (!profile_) return;
++    if (auto* registrar = extensions::ExtensionRegistrar::Get(profile_.get())) {
++      if (item.enabled) {
++        registrar->EnableExtension(item.id);
++      } else {
++        registrar->DisableExtension(
++            item.id, {extensions::disable_reason::DISABLE_USER_ACTION});
++      }
++    }
++    if (item.pinned) {
++      if (auto* model = ToolbarActionsModel::Get(profile_.get())) {
++        model->SetActionVisibility(item.id, true);
++      }
++    }
++  }
++
++  void Next() {
++    if (!profile_) {
++      summary_.error = "Hồ sơ trình duyệt đã đóng trước khi hoàn tất cài extension.";
++      std::move(done_).Run(std::move(summary_));
++      return;
++    }
++    if (index_ >= items_.size()) {
++      Finish();
++      return;
++    }
++
++    const SyncExtensionItem item = items_[index_];
++    if (!IsValidExtensionId(item.id)) {
++      summary_.extensions_failed++;
++      summary_.failed_ids.push_back(item.id);
++      index_++;
++      Next();
++      return;
++    }
++
++    auto* reg = extensions::ExtensionRegistry::Get(profile_.get());
++    if (reg && reg->GetInstalledExtension(item.id)) {
++      summary_.extensions_already_present++;
++      ApplyPostInstallState(item);
++      index_++;
++      Next();
++      return;
++    }
++
++    const std::string label = item.name.empty() ? item.id : item.name;
++    if (progress_) {
++      progress_.Run("Đang tải extension " + label + " (" +
++                    base::NumberToString(index_ + 1) + "/" +
++                    base::NumberToString(items_.size()) + ")...");
++    }
++
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(BuildCrxDownloadUrl(item.id));
++    req->method = "GET";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    loader_->SetAllowHttpErrorResults(true);
++    auto* sp = profile_->GetDefaultStoragePartition();
++    if (!sp || !sp->GetURLLoaderFactoryForBrowserProcess()) {
++      summary_.extensions_failed++;
++      summary_.failed_ids.push_back(item.id);
++      index_++;
++      Next();
++      return;
++    }
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&WebstoreBatchInstaller::OnDownloaded, this, item),
++        kMaxCrxBytes);
++  }
++
++  void OnDownloaded(SyncExtensionItem item, std::optional<std::string> body) {
++    loader_.reset();
++    if (!profile_) {
++      Finish();
++      return;
++    }
++    if (!body || !HasCrxMagic(*body)) {
++      summary_.extensions_failed++;
++      summary_.failed_ids.push_back(item.id);
++      index_++;
++      Next();
++      return;
++    }
++
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++        base::BindOnce(&WebstoreBatchInstaller::WriteTemp, item.id,
++                       std::move(*body)),
++        base::BindOnce(&WebstoreBatchInstaller::OnTempWritten, this, item));
++  }
++
++  static base::FilePath WriteTemp(std::string ext_id, std::string bytes) {
++    base::FilePath p;
++    WriteTempCrx(ext_id, bytes, &p);
++    return p;
++  }
++
++  void OnTempWritten(SyncExtensionItem item, base::FilePath crx_path) {
++    if (!profile_ || crx_path.empty()) {
++      summary_.extensions_failed++;
++      summary_.failed_ids.push_back(item.id);
++      index_++;
++      Next();
++      return;
++    }
++
++    if (progress_) {
++      const std::string label = item.name.empty() ? item.id : item.name;
++      progress_.Run("Đang cài extension " + label + "...");
++    }
++
++    auto installer = extensions::CrxInstaller::CreateSilent(profile_.get());
++    installer->set_expected_id(item.id);
++    installer->set_is_gallery_install(true);
++    installer->set_allow_silent_install(true);
++    installer->set_grant_permissions(true);
++    installer->set_install_immediately(true);
++    installer->set_delete_source(true);
++    installer->set_error_on_unsupported_requirements(true);
++    installer->AddInstallerCallback(
++        base::BindOnce(&WebstoreBatchInstaller::OnInstalled, this, item));
++    installer->InstallCrx(crx_path);
++  }
++
++  void OnInstalled(SyncExtensionItem item,
++                   const std::optional<extensions::CrxInstallError>& error) {
++    if (error.has_value()) {
++      summary_.extensions_failed++;
++      summary_.failed_ids.push_back(item.id);
++    } else {
++      summary_.extensions_installed++;
++      summary_.installed_ids.push_back(item.id);
++      ApplyPostInstallState(item);
++    }
++    index_++;
++    Next();
++  }
++
++  base::WeakPtr<Profile> profile_;
++  std::vector<SyncExtensionItem> items_;
++  size_t index_ = 0;
++  SyncSummary summary_;
++  base::RepeatingCallback<void(const std::string&)> progress_;
++  base::OnceCallback<void(SyncSummary)> done_;
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++};
++
++void ApplyImportPayloadOnUiThread(
++    base::WeakPtr<Profile> profile_weak,
++    SyncOptions options,
++    base::FilePath in_path,
++    base::RepeatingCallback<void(const std::string&)> progress,
++    base::OnceCallback<void(SyncSummary)> done,
++    std::pair<std::optional<std::string>, std::string> opened) {
++  SyncSummary summary;
++  summary.file_path = in_path.AsUTF8Unsafe();
++  if (!opened.first) {
++    summary.ok = false;
++    summary.error = std::move(opened.second);
++    std::move(done).Run(std::move(summary));
++    return;
++  }
++  Profile* profile = profile_weak.get();
++  if (!profile) {
++    summary.ok = false;
++    summary.error = "Hồ sơ trình duyệt đã đóng.";
++    std::move(done).Run(std::move(summary));
++    return;
++  }
++
++  auto parsed = base::JSONReader::Read(*opened.first,
++                                       base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++  if (!parsed || !parsed->is_dict()) {
++    summary.ok = false;
++    summary.error = "Nội dung gói đồng bộ bị lỗi.";
++    std::move(done).Run(std::move(summary));
++    return;
++  }
++  const base::DictValue& root = parsed->GetDict();
++
++  if (options.settings) {
++    if (const auto* prefs_dict = root.FindDict("preferences_allowlist");
++        prefs_dict && profile->GetPrefs()) {
++      PrefService* prefs = profile->GetPrefs();
++      for (const char* key : kPrefAllowlist) {
++        if (const base::Value* val = prefs_dict->FindByDottedPath(key)) {
++          prefs->Set(key, *val);
++          summary.settings_applied++;
++        }
++      }
++    }
++  }
++
++  if (options.theme_and_home) {
++    if (const auto* m5_dict = root.FindDict("m5")) {
++      std::string m5_json;
++      if (base::JSONWriter::WriteWithOptions(
++              *m5_dict, base::JSONWriter::OPTIONS_PRETTY_PRINT, &m5_json)) {
++        base::WriteFile(profile->GetPath().AppendASCII(kM5FileName), m5_json);
++        ReloadM5ConfigFromDisk(profile->GetPath());
++        const M5Config cfg = GetM5Config(profile->GetPath());
++        ApplyBrowserColorScheme(profile, cfg.theme);
++      }
++    }
++  }
++
++  if (options.sessions_and_rules) {
++    if (const auto* c_dict = root.FindDict("containers")) {
++      base::DictValue copy = c_dict->Clone();
++      if (auto* list = copy.FindList("containers")) {
++        summary.sessions_count = static_cast<int>(list->size());
++        for (auto& item : *list) {
++          if (item.is_dict()) {
++            RewrapProxyEntryOnImport(item.GetDict(),
++                                     options.include_proxy_passwords);
++          }
++        }
++      }
++      if (auto* rules = copy.FindList("rules")) {
++        summary.rules_count = static_cast<int>(rules->size());
++      }
++      if (auto* wfs = copy.FindList("workflows")) {
++        summary.workflows_count = static_cast<int>(wfs->size());
++      }
++      if (auto* pp = copy.FindDict("proxy_policy")) {
++        RewrapProxyEntryOnImport(*pp, options.include_proxy_passwords);
++      }
++      std::string c_json;
++      if (base::JSONWriter::WriteWithOptions(
++              copy, base::JSONWriter::OPTIONS_PRETTY_PRINT, &c_json)) {
++        base::WriteFile(profile->GetPath().AppendASCII(kContainersFileName),
++                        c_json);
++        ReloadContainerStoreFromDisk(profile->GetPath());
++        ApplyMainProfileProxyPolicy(profile);
++      }
++    }
++  }
++
++  if (options.bookmarks) {
++    bookmarks::BookmarkModel* bm =
++        BookmarkModelFactory::GetForBrowserContext(profile);
++    if (bm && bm->loaded()) {
++      std::set<std::string> existing;
++      CollectExistingBookmarkUrls(bm->bookmark_bar_node(), &existing);
++      CollectExistingBookmarkUrls(bm->other_node(), &existing);
++      if (const auto* bar = root.FindList("bookmarks_bar")) {
++        summary.bookmarks_imported +=
++            ImportBookmarksList(bm, bm->bookmark_bar_node(), *bar, &existing);
++      }
++      if (const auto* other = root.FindList("bookmarks_other")) {
++        summary.bookmarks_imported +=
++            ImportBookmarksList(bm, bm->other_node(), *other, &existing);
++      }
++    }
++  }
++
++  std::vector<SyncExtensionItem> exts;
++  if (options.extensions) {
++    if (const auto* ext_list = root.FindList("extensions")) {
++      for (const auto& v : *ext_list) {
++        if (!v.is_dict()) continue;
++        const base::DictValue& d = v.GetDict();
++        const auto* id = d.FindString("id");
++        if (!id || !IsValidExtensionId(*id)) continue;
++        SyncExtensionItem item;
++        item.id = *id;
++        if (const auto* n = d.FindString("name")) item.name = *n;
++        if (const auto* ver = d.FindString("version")) item.version = *ver;
++        if (const auto* u = d.FindString("update_url")) item.update_url = *u;
++        item.enabled = d.FindBool("enabled").value_or(true);
++        item.pinned = d.FindBool("pinned").value_or(false);
++        exts.push_back(std::move(item));
++      }
++    }
++  }
++  summary.extensions_total = static_cast<int>(exts.size());
++
++  if (exts.empty()) {
++    summary.ok = true;
++    std::move(done).Run(std::move(summary));
++    return;
++  }
++
++  auto batch = base::MakeRefCounted<WebstoreBatchInstaller>(
++      profile_weak, std::move(exts), std::move(summary), std::move(progress),
++      std::move(done));
++  batch->Start();
++}
++
++std::pair<std::optional<std::string>, std::string> DoOpenOnPool(
++    base::FilePath in_path,
++    std::string passphrase) {
++  std::string err;
++  auto res = ReadAndOpenFile(in_path, passphrase, &err);
++  return {std::move(res), std::move(err)};
++}
++
++}  // namespace
++
++bool IsValidExtensionId(const std::string& id) {
++  if (id.size() != 32) return false;
++  for (char c : id) {
++    if (c < 'a' || c > 'p') return false;
++  }
++  return true;
++}
++
++base::FilePath GetDefaultSyncBundlePath(Profile* profile) {
++  if (!profile) return base::FilePath();
++  return profile->GetPath().AppendASCII("backup.crbsync");
++}
++
++std::vector<SyncExtensionItem> CollectWebstoreExtensions(Profile* profile) {
++  std::vector<SyncExtensionItem> out;
++  if (!profile) return out;
++  auto* reg = extensions::ExtensionRegistry::Get(profile);
++  if (!reg) return out;
++  auto* toolbar = ToolbarActionsModel::Get(profile);
++
++  auto collect = [&](const extensions::ExtensionSet& set, bool is_enabled) {
++    for (const auto& ext : set) {
++      if (!IsUserWebstoreExtension(ext.get())) continue;
++      SyncExtensionItem item;
++      item.id = ext->id();
++      item.name = ext->name();
++      item.version = ext->version().GetString();
++      item.update_url = extensions::ManifestURL::GetUpdateURL(ext.get()).spec();
++      item.enabled = is_enabled;
++      item.pinned = toolbar ? toolbar->IsActionPinned(ext->id()) : false;
++      item.installed = true;
++      out.push_back(std::move(item));
++    }
++  };
++  collect(reg->enabled_extensions(), true);
++  collect(reg->disabled_extensions(), false);
++  return out;
++}
++
++void ExportSyncBundle(Profile* profile,
++                      const base::FilePath& out_path,
++                      const std::string& passphrase,
++                      const SyncOptions& options,
++                      base::OnceCallback<void(SyncSummary)> done) {
++  SyncSummary summary;
++  if (!profile) {
++    summary.error = "Không tìm thấy hồ sơ trình duyệt.";
++    std::move(done).Run(std::move(summary));
++    return;
++  }
++  base::DictValue root;
++  root.Set("schema_version", kSyncSchemaVersion);
++  root.Set("exported_at", IsoNow());
++
++  if (options.settings && profile->GetPrefs()) {
++    base::DictValue prefs_out;
++    PrefService* prefs = profile->GetPrefs();
++    for (const char* key : kPrefAllowlist) {
++      if (const PrefService::Preference* p = prefs->FindPreference(key);
++          p && !p->IsDefaultValue()) {
++        prefs_out.SetByDottedPath(key, p->GetValue()->Clone());
++        summary.settings_applied++;
++      }
++    }
++    root.Set("preferences_allowlist", std::move(prefs_out));
++  }
++
++  if (options.theme_and_home) {
++    const M5Config cfg = GetM5Config(profile->GetPath());
++    base::DictValue m5;
++    m5.Set("theme", cfg.theme);
++    m5.Set("shield_enabled", cfg.shield_enabled);
++    m5.Set("shield_blocked_total", static_cast<double>(cfg.shield_blocked_total));
++    base::ListValue sc;
++    for (const auto& s : cfg.shortcuts) {
++      base::DictValue d;
++      d.Set("id", s.id);
++      d.Set("title", s.title);
++      d.Set("url", s.url);
++      d.Set("icon", s.icon);
++      sc.Append(std::move(d));
++    }
++    m5.Set("shortcuts", std::move(sc));
++    base::ListValue wl;
++    for (const auto& h : cfg.shield_whitelist) wl.Append(h);
++    m5.Set("shield_whitelist", std::move(wl));
++    root.Set("m5", std::move(m5));
++  }
++
++  if (options.sessions_and_rules) {
++    std::string raw_c;
++    if (base::ReadFileToString(
++            profile->GetPath().AppendASCII(kContainersFileName), &raw_c)) {
++      if (auto parsed = base::JSONReader::Read(
++              raw_c, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++          parsed && parsed->is_dict()) {
++        base::DictValue c_copy = parsed->GetDict().Clone();
++        if (auto* list = c_copy.FindList("containers")) {
++          summary.sessions_count = static_cast<int>(list->size());
++          for (auto& item : *list) {
++            if (item.is_dict()) {
++              SanitizeProxyEntryForExport(item.GetDict(),
++                                          options.include_proxy_passwords);
++            }
++          }
++        }
++        if (auto* rules = c_copy.FindList("rules")) {
++          summary.rules_count = static_cast<int>(rules->size());
++        }
++        if (auto* wfs = c_copy.FindList("workflows")) {
++          summary.workflows_count = static_cast<int>(wfs->size());
++        }
++        if (auto* pp = c_copy.FindDict("proxy_policy")) {
++          SanitizeProxyEntryForExport(*pp, options.include_proxy_passwords);
++        }
++        root.Set("containers", std::move(c_copy));
++      }
++    }
++  }
++
++  if (options.bookmarks) {
++    bookmarks::BookmarkModel* bm =
++        BookmarkModelFactory::GetForBrowserContext(profile);
++    if (bm && bm->loaded()) {
++      base::ListValue bar, other;
++      ExportBookmarksNode(bm->bookmark_bar_node(), &bar);
++      ExportBookmarksNode(bm->other_node(), &other);
++      summary.bookmarks_imported = static_cast<int>(bar.size() + other.size());
++      root.Set("bookmarks_bar", std::move(bar));
++      root.Set("bookmarks_other", std::move(other));
++    }
++  }
++
++  if (options.extensions) {
++    const auto exts = CollectWebstoreExtensions(profile);
++    base::ListValue ext_list;
++    for (const auto& e : exts) {
++      base::DictValue d;
++      d.Set("id", e.id);
++      d.Set("name", e.name);
++      d.Set("version", e.version);
++      d.Set("update_url", e.update_url);
++      d.Set("enabled", e.enabled);
++      d.Set("pinned", e.pinned);
++      d.Set("store", true);
++      ext_list.Append(std::move(d));
++    }
++    summary.extensions_total = static_cast<int>(ext_list.size());
++    root.Set("extensions", std::move(ext_list));
++  }
++
++  std::string payload_json;
++  if (!base::JSONWriter::Write(root, &payload_json)) {
++    summary.error = "Không tuần tự hóa được dữ liệu đồng bộ.";
++    std::move(done).Run(std::move(summary));
++    return;
++  }
++
++  auto worker = base::MakeRefCounted<SyncExportWorker>();
++  worker->Run(out_path, std::move(payload_json), passphrase, std::move(summary),
++              std::move(done));
++}
++
++void ImportSyncBundle(Profile* profile,
++                      const base::FilePath& in_path,
++                      const std::string& passphrase,
++                      const SyncOptions& options,
++                      base::RepeatingCallback<void(const std::string&)> progress,
++                      base::OnceCallback<void(SyncSummary)> done) {
++  if (!profile) {
++    SyncSummary s;
++    s.error = "Không tìm thấy hồ sơ trình duyệt.";
++    std::move(done).Run(std::move(s));
++    return;
++  }
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++      base::BindOnce(&DoOpenOnPool, in_path, passphrase),
++      base::BindOnce(&ApplyImportPayloadOnUiThread, profile->GetWeakPtr(),
++                     options, in_path, std::move(progress), std::move(done)));
++}
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/sync_manager.h b/chrome/browser/crb_containers/sync_manager.h
+new file mode 100644
+index 0000000000..db522776cc
+--- /dev/null
++++ b/chrome/browser/crb_containers/sync_manager.h
+@@ -0,0 +1,86 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_SYNC_MANAGER_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_SYNC_MANAGER_H_
++
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback.h"
++
++class Profile;
++
++namespace crb_containers {
++
++inline constexpr int kSyncSchemaVersion = 4;
++
++struct SyncExtensionItem {
++  std::string id;
++  std::string name;
++  std::string version;
++  std::string update_url;
++  bool enabled = true;
++  bool pinned = false;
++  bool installed = false;
++};
++
++struct SyncOptions {
++  bool settings = true;
++  bool bookmarks = true;
++  bool extensions = true;
++  bool theme_and_home = true;
++  bool sessions_and_rules = true;
++  bool include_proxy_passwords = false;
++};
++
++struct SyncSummary {
++  bool ok = false;
++  std::string error;
++  std::string file_path;
++  int extensions_total = 0;
++  int extensions_already_present = 0;
++  int extensions_installed = 0;
++  int extensions_failed = 0;
++  int bookmarks_imported = 0;
++  int sessions_count = 0;
++  int rules_count = 0;
++  int workflows_count = 0;
++  int settings_applied = 0;
++  std::vector<std::string> installed_ids;
++  std::vector<std::string> failed_ids;
++};
++
++// Returns all user-installed Chrome Web Store extensions for |profile|.
++// Excludes component, policy, and unpacked developer extensions.
++std::vector<SyncExtensionItem> CollectWebstoreExtensions(Profile* profile);
++
++// Returns true iff |id| is a valid 32-char Chrome extension ID ([a-p]{32}).
++bool IsValidExtensionId(const std::string& id);
++
++// Exports selected profile data into an AES-256-GCM encrypted .crbsync file.
++// PBKDF2-HMAC-SHA256 (600,000 iterations) runs off the UI thread.
++void ExportSyncBundle(Profile* profile,
++                      const base::FilePath& out_path,
++                      const std::string& passphrase,
++                      const SyncOptions& options,
++                      base::OnceCallback<void(SyncSummary)> done);
++
++// Decrypts and imports a .crbsync file, applies settings/bookmarks/theme/
++// sessions/rules, and downloads + installs any missing Chrome Web Store
++// extensions via CRX3 directly from clients2.google.com/service/update2/crx.
++void ImportSyncBundle(Profile* profile,
++                      const base::FilePath& in_path,
++                      const std::string& passphrase,
++                      const SyncOptions& options,
++                      base::RepeatingCallback<void(const std::string&)> progress,
++                      base::OnceCallback<void(SyncSummary)> done);
++
++// Returns the default .crbsync path inside the profile directory.
++base::FilePath GetDefaultSyncBundlePath(Profile* profile);
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_SYNC_MANAGER_H_
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+new file mode 100644
+index 0000000000..b6bc4a6a5e
+--- /dev/null
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -0,0 +1,554 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/sync_ui.h"
++
++#include <memory>
++#include <string>
++#include <string_view>
++#include <utility>
++
++#include "base/callback_list.h"
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/memory/ref_counted_memory.h"
++#include "base/memory/weak_ptr.h"
++#include "base/values.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/container_opener.h"
++#include "chrome/browser/crb_containers/container_registry.h"
++#include "chrome/browser/crb_containers/m5_store.h"
++#include "chrome/browser/crb_containers/sync_manager.h"
++#include "chrome/browser/profiles/profile.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/browser/web_ui_message_handler.h"
++#include "services/network/public/mojom/content_security_policy.mojom.h"
++
++namespace crb_containers {
++
++namespace {
++
++std::string_view StripQuery(std::string_view path) {
++  const size_t q = path.find('?');
++  return (q == std::string_view::npos) ? path : path.substr(0, q);
++}
++
++constexpr char kSyncHtml[] = R"HTML(<!doctype html>
++<html lang="vi">
++<head>
++<meta charset="utf-8" />
++<meta name="viewport" content="width=device-width, initial-scale=1" />
++<title>Đồng bộ & Sao lưu</title>
++<style>
++)HTML"
++                             R"CSS(
++:root {
++  color-scheme: light dark;
++  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
++  --bg:
++    radial-gradient(120% 80% at 0% 0%, rgba(191, 219, 254, 0.52) 0%, transparent 52%),
++    radial-gradient(110% 80% at 100% 0%, rgba(221, 214, 254, 0.48) 0%, transparent 50%),
++    radial-gradient(110% 80% at 50% 100%, rgba(187, 247, 208, 0.42) 0%, transparent 58%),
++    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
++  --surface: rgba(255, 255, 255, 0.80);
++  --surface-solid: #ffffff;
++  --border: rgba(15, 23, 42, 0.09);
++  --border-input: rgba(15, 23, 42, 0.14);
++  --text: #0f172a;
++  --text-2: #334155;
++  --muted: #64748b;
++  --accent: #2563eb;
++  --accent-bg: rgba(37, 99, 235, 0.11);
++  --ok: #15803d;
++  --ok-bg: rgba(22, 163, 74, 0.12);
++  --danger: #b91c1c;
++  --danger-bg: rgba(220, 38, 38, 0.11);
++  --shadow: 0 12px 32px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.9);
++}
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) {
++    --bg:
++      radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.22) 0%, transparent 55%),
++      radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
++      linear-gradient(180deg, #0b1120 0%, #111827 100%);
++    --surface: rgba(17, 24, 39, 0.78);
++    --surface-solid: #1e293b;
++    --border: rgba(255, 255, 255, 0.10);
++    --border-input: rgba(255, 255, 255, 0.16);
++    --text: #f1f5f9;
++    --text-2: #cbd5e1;
++    --muted: #94a3b8;
++    --accent: #60a5fa;
++    --accent-bg: rgba(96, 165, 250, 0.18);
++    --ok: #4ade80;
++    --ok-bg: rgba(34, 197, 94, 0.16);
++    --danger: #fca5a5;
++    --danger-bg: rgba(239, 68, 68, 0.18);
++    --shadow: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
++  }
++}
++:root[data-theme="dark"] {
++  --bg:
++    radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.22) 0%, transparent 55%),
++    radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
++    linear-gradient(180deg, #0b1120 0%, #111827 100%);
++  --surface: rgba(17, 24, 39, 0.78);
++  --surface-solid: #1e293b;
++  --border: rgba(255, 255, 255, 0.10);
++  --border-input: rgba(255, 255, 255, 0.16);
++  --text: #f1f5f9;
++  --text-2: #cbd5e1;
++  --muted: #94a3b8;
++  --accent: #60a5fa;
++  --accent-bg: rgba(96, 165, 250, 0.18);
++  --ok: #4ade80;
++  --ok-bg: rgba(34, 197, 94, 0.16);
++  --danger: #fca5a5;
++  --danger-bg: rgba(239, 68, 68, 0.18);
++  --shadow: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
++}
++* { box-sizing: border-box; }
++html, body { margin: 0; padding: 0; min-height: 100vh; font-family: var(--font-ui); background: var(--bg); color: var(--text); }
++.wrap { max-width: 960px; margin: 0 auto; padding: 20px 18px 40px; }
++header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
++h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
++.nav { display: flex; align-items: center; gap: 8px; }
++.pill-link { padding: 6px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--text-2); text-decoration: none; font-size: 12px; font-weight: 500; }
++.pill-link:hover { border-color: var(--accent); color: var(--accent); }
++.theme-seg { display: inline-flex; gap: 3px; padding: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; }
++.theme-seg button { border: none; background: transparent; color: var(--muted); padding: 4px 10px; border-radius: 999px; font-family: var(--font-ui); font-size: 12px; font-weight: 500; cursor: pointer; }
++.theme-seg button.active { background: var(--surface-solid); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
++.grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 14px; }
++@media (max-width: 780px) { .grid { grid-template-columns: 1fr; } }
++.card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px; box-shadow: var(--shadow); backdrop-filter: blur(18px); }
++.card h2 { margin: 0 0 12px; font-size: 14px; font-weight: 650; }
++.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
++.stat { background: var(--surface-solid); border: 1px solid var(--border); border-radius: 12px; padding: 10px; text-align: center; }
++.stat b { display: block; font-size: 19px; font-weight: 700; }
++.stat span { font-size: 11px; color: var(--muted); }
++label.field { display: block; font-size: 12px; font-weight: 600; color: var(--text-2); margin: 10px 0 5px; }
++.input-row { display: flex; gap: 6px; }
++input[type="text"], input[type="password"] { display: block; width: 100%; height: 36px; border: 1px solid var(--border-input); border-radius: 10px; padding: 0 11px; background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); font-size: 13px; outline: none; }
++.input-row input[type="text"], .input-row input[type="password"] { flex: 1; min-width: 0; }
++input[type="text"]:focus, input[type="password"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
++.opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0; }
++@media (max-width: 520px) { .opts { grid-template-columns: 1fr; } }
++.opt { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface-solid); border: 1px solid var(--border); font-size: 12.5px; cursor: pointer; }
++.opt input { margin: 0; accent-color: #2563eb; }
++.actions { display: flex; gap: 8px; margin-top: 10px; }
++.btn { flex: 1; height: 38px; border-radius: 10px; border: 1px solid var(--border-input); background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); font-size: 13px; font-weight: 600; cursor: pointer; }
++.btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
++.btn.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
++.btn.primary:hover:not(:disabled) { background: #1d4ed8; color: #fff; }
++.btn.ghost { flex: 0 0 auto; padding: 0 11px; height: 36px; font-size: 12px; }
++.btn:disabled { opacity: 0.55; cursor: not-allowed; }
++.status { margin-top: 12px; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; line-height: 1.45; border: 1px solid var(--border); background: var(--surface-solid); color: var(--text-2); }
++.status.ok { background: var(--ok-bg); color: var(--ok); border-color: rgba(22, 163, 74, 0.25); }
++.status.err { background: var(--danger-bg); color: var(--danger); border-color: rgba(220, 38, 38, 0.25); }
++.ext-list { display: flex; flex-direction: column; gap: 7px; max-height: 360px; overflow-y: auto; }
++.ext-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 11px; border-radius: 12px; background: var(--surface-solid); border: 1px solid var(--border); }
++.ext-meta { min-width: 0; }
++.ext-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.ext-sub { font-size: 11px; color: var(--muted); }
++.badges { display: flex; gap: 4px; flex-shrink: 0; }
++.badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--accent-bg); color: var(--accent); }
++.badge.on { background: var(--ok-bg); color: var(--ok); }
++.badge.off { background: var(--danger-bg); color: var(--danger); }
++.empty { text-align: center; color: var(--muted); font-size: 12.5px; padding: 24px 10px; }
++.hidden { display: none !important; }
++</style>
++</head>
++<body>
++<div class="wrap">
++  <header>
++    <h1>Đồng bộ & Sao lưu</h1>
++    <div class="nav">
++      <a class="pill-link" href="chrome://crb-home/">Trang chủ</a>
++      <a class="pill-link" href="chrome://crb-sessions/">Phiên</a>
++      <div class="theme-seg" role="group" aria-label="Chế độ giao diện">
++        <button type="button" data-theme="auto">Tự động</button>
++        <button type="button" data-theme="light">Sáng</button>
++        <button type="button" data-theme="dark">Tối</button>
++      </div>
++    </div>
++  </header>
++
++  <div class="stats">
++    <div class="stat"><b id="st-ext">0</b><span>Tiện ích cửa hàng</span></div>
++    <div class="stat"><b id="st-bm">0</b><span>Dấu trang</span></div>
++    <div class="stat"><b id="st-ses">0</b><span>Phiên</span></div>
++    <div class="stat"><b id="st-rule">0</b><span>Quy tắc</span></div>
++  </div>
++
++  <div class="grid">
++    <section class="card">
++      <h2>Gói đồng bộ mã hóa (.crbsync)</h2>
++      <label class="field" for="sync-path">Đường dẫn tệp</label>
++      <input type="text" id="sync-path" placeholder="Đường dẫn tệp .crbsync" />
++
++      <label class="field" for="sync-pass">Mật khẩu đồng bộ (tối thiểu 6 ký tự)</label>
++      <div class="input-row">
++        <input type="password" id="sync-pass" placeholder="Nhập mật khẩu bảo vệ gói đồng bộ" autocomplete="new-password" />
++        <button type="button" class="btn ghost" id="btn-eye">Hiện</button>
++      </div>
++
++      <div class="opts">
++        <label class="opt"><input type="checkbox" id="opt-ext" checked /> Tiện ích cửa hàng</label>
++        <label class="opt"><input type="checkbox" id="opt-bm" checked /> Dấu trang</label>
++        <label class="opt"><input type="checkbox" id="opt-settings" checked /> Cài đặt trình duyệt</label>
++        <label class="opt"><input type="checkbox" id="opt-home" checked /> Giao diện & Trang chủ</label>
++        <label class="opt"><input type="checkbox" id="opt-sessions" checked /> Phiên & Quy tắc</label>
++        <label class="opt"><input type="checkbox" id="opt-proxy-pass" /> Kèm mật khẩu proxy</label>
++      </div>
++
++      <div class="actions">
++        <button type="button" class="btn primary" id="btn-export">Xuất gói đồng bộ</button>
++        <button type="button" class="btn" id="btn-import">Nhập & đồng bộ ngay</button>
++      </div>
++      <div id="sync-status" class="status hidden"></div>
++    </section>
++
++    <section class="card">
++      <h2>Tiện ích sẽ đồng bộ từ cửa hàng</h2>
++      <div id="ext-list" class="ext-list"></div>
++    </section>
++  </div>
++</div>
++<script>
++const send = (action, payload = {}) => chrome.send("crbSyncAction", [action, JSON.stringify(payload)]);
++function applyTheme(t) {
++  if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
++  else document.documentElement.removeAttribute("data-theme");
++  document.querySelectorAll(".theme-seg button").forEach((b) => b.classList.toggle("active", b.dataset.theme === t));
++}
++function setStatus(text, kind) {
++  const el = document.getElementById("sync-status");
++  el.textContent = text;
++  el.className = "status" + (kind ? " " + kind : "");
++}
++function setBusy(busy) {
++  document.getElementById("btn-export").disabled = busy;
++  document.getElementById("btn-import").disabled = busy;
++}
++function readOpts() {
++  return {
++    extensions: document.getElementById("opt-ext").checked,
++    bookmarks: document.getElementById("opt-bm").checked,
++    settings: document.getElementById("opt-settings").checked,
++    theme_and_home: document.getElementById("opt-home").checked,
++    sessions_and_rules: document.getElementById("opt-sessions").checked,
++    include_proxy_passwords: document.getElementById("opt-proxy-pass").checked,
++  };
++}
++window.crbReceiveSyncState = (s) => {
++  if (!s) return;
++  applyTheme(s.theme || "auto");
++  const pathEl = document.getElementById("sync-path");
++  if (!pathEl.value && s.default_path) pathEl.value = s.default_path;
++  document.getElementById("st-ext").textContent = String((s.extensions || []).length);
++  document.getElementById("st-bm").textContent = String(s.bookmarks_count || 0);
++  document.getElementById("st-ses").textContent = String(s.sessions_count || 0);
++  document.getElementById("st-rule").textContent = String(s.rules_count || 0);
++
++  const list = document.getElementById("ext-list");
++  list.innerHTML = "";
++  const exts = s.extensions || [];
++  if (!exts.length) {
++    const empty = document.createElement("div");
++    empty.className = "empty";
++    empty.textContent = "Chưa có tiện ích nào cài từ Chrome Web Store.";
++    list.appendChild(empty);
++    return;
++  }
++  for (const e of exts) {
++    const row = document.createElement("div");
++    row.className = "ext-row";
++    const meta = document.createElement("div");
++    meta.className = "ext-meta";
++    const name = document.createElement("div");
++    name.className = "ext-name";
++    name.textContent = e.name || e.id;
++    const sub = document.createElement("div");
++    sub.className = "ext-sub";
++    sub.textContent = "v" + (e.version || "?") + " · " + e.id;
++    meta.append(name, sub);
++
++    const badges = document.createElement("div");
++    badges.className = "badges";
++    if (e.pinned) {
++      const p = document.createElement("span");
++      p.className = "badge";
++      p.textContent = "Đã ghim";
++      badges.appendChild(p);
++    }
++    const st = document.createElement("span");
++    st.className = "badge " + (e.enabled ? "on" : "off");
++    st.textContent = e.enabled ? "Đang bật" : "Đang tắt";
++    badges.appendChild(st);
++
++    row.append(meta, badges);
++    list.appendChild(row);
++  }
++};
++window.crbSyncProgress = (msg) => {
++  setStatus(msg, "");
++};
++window.crbSyncDone = (r) => {
++  setBusy(false);
++  if (!r || !r.ok) {
++    setStatus((r && r.error) ? r.error : "Thao tác không thành công.", "err");
++    return;
++  }
++  if (r.op === "export") {
++    setStatus(
++      "Đã xuất gói đồng bộ: " + r.extensions_total + " tiện ích cửa hàng, " +
++      r.bookmarks_imported + " dấu trang, " + r.sessions_count + " phiên, " +
++      r.rules_count + " quy tắc.",
++      "ok"
++    );
++  } else {
++    let msg =
++      "Đồng bộ xong: tiện ích đã cài " + r.extensions_installed +
++      ", có sẵn " + r.extensions_already_present +
++      ", lỗi " + r.extensions_failed +
++      " · dấu trang mới " + r.bookmarks_imported +
++      " · phiên " + r.sessions_count +
++      " · quy tắc " + r.rules_count + ".";
++    setStatus(msg, r.extensions_failed > 0 ? "" : "ok");
++    send("get_state");
++  }
++};
++document.querySelectorAll(".theme-seg button").forEach((b) => {
++  b.onclick = () => { applyTheme(b.dataset.theme); send("set_theme", { theme: b.dataset.theme }); };
++});
++document.getElementById("btn-eye").onclick = () => {
++  const ip = document.getElementById("sync-pass");
++  const isPw = ip.type === "password";
++  ip.type = isPw ? "text" : "password";
++  document.getElementById("btn-eye").textContent = isPw ? "Ẩn" : "Hiện";
++};
++document.getElementById("btn-export").onclick = () => {
++  const pass = document.getElementById("sync-pass").value;
++  if (pass.length < 6) { setStatus("Mật khẩu đồng bộ cần tối thiểu 6 ký tự.", "err"); return; }
++  setBusy(true);
++  setStatus("Đang đóng gói và mã hóa dữ liệu...", "");
++  send("export", { path: document.getElementById("sync-path").value.trim(), passphrase: pass, options: readOpts() });
++};
++document.getElementById("btn-import").onclick = () => {
++  const pass = document.getElementById("sync-pass").value;
++  if (pass.length < 6) { setStatus("Mật khẩu đồng bộ cần tối thiểu 6 ký tự.", "err"); return; }
++  setBusy(true);
++  setStatus("Đang mở khóa gói đồng bộ...", "");
++  send("import", { path: document.getElementById("sync-path").value.trim(), passphrase: pass, options: readOpts() });
++};
++send("get_state");
++</script>
++</body>
++</html>
++)CSS";
++
++void HandleSyncResource(const std::string& /*path*/,
++                        content::WebUIDataSource::GotDataCallback callback) {
++  std::move(callback).Run(
++      base::MakeRefCounted<base::RefCountedStaticMemory>(
++          base::as_byte_span(std::string_view(kSyncHtml))));
++}
++
++bool ShouldHandleSync(const std::string& path) {
++  const std::string_view clean = StripQuery(path);
++  return clean.empty() || clean == "index.html" || clean == "styles.css" ||
++         clean == "app.js";
++}
++
++SyncOptions ParseOptions(const base::DictValue* d) {
++  SyncOptions o;
++  if (!d) return o;
++  o.settings = d->FindBool("settings").value_or(true);
++  o.bookmarks = d->FindBool("bookmarks").value_or(true);
++  o.extensions = d->FindBool("extensions").value_or(true);
++  o.theme_and_home = d->FindBool("theme_and_home").value_or(true);
++  o.sessions_and_rules = d->FindBool("sessions_and_rules").value_or(true);
++  o.include_proxy_passwords =
++      d->FindBool("include_proxy_passwords").value_or(false);
++  return o;
++}
++
++base::DictValue SummaryToDict(const std::string& op, const SyncSummary& s) {
++  base::DictValue out;
++  out.Set("op", op);
++  out.Set("ok", s.ok);
++  out.Set("error", s.error);
++  out.Set("file_path", s.file_path);
++  out.Set("extensions_total", s.extensions_total);
++  out.Set("extensions_already_present", s.extensions_already_present);
++  out.Set("extensions_installed", s.extensions_installed);
++  out.Set("extensions_failed", s.extensions_failed);
++  out.Set("bookmarks_imported", s.bookmarks_imported);
++  out.Set("sessions_count", s.sessions_count);
++  out.Set("rules_count", s.rules_count);
++  out.Set("workflows_count", s.workflows_count);
++  out.Set("settings_applied", s.settings_applied);
++  base::ListValue failed;
++  for (const auto& id : s.failed_ids) failed.Append(id);
++  out.Set("failed_ids", std::move(failed));
++  base::ListValue inst;
++  for (const auto& id : s.installed_ids) inst.Append(id);
++  out.Set("installed_ids", std::move(inst));
++  return out;
++}
++
++int CountBookmarks(const bookmarks::BookmarkNode* node) {
++  if (!node) return 0;
++  int n = 0;
++  for (const auto& child : node->children()) {
++    if (child->is_folder()) n += CountBookmarks(child.get());
++    else if (child->is_url()) n++;
++  }
++  return n;
++}
++
++class SyncMessageHandler : public content::WebUIMessageHandler {
++ public:
++  void RegisterMessages() override {
++    theme_sub_ = RegisterThemeChangedCallback(base::BindRepeating(
++        &SyncMessageHandler::PushState, base::Unretained(this)));
++    web_ui()->RegisterMessageCallback(
++        "crbSyncAction",
++        base::BindRepeating(&SyncMessageHandler::OnAction,
++                            base::Unretained(this)));
++  }
++
++ private:
++  base::CallbackListSubscription theme_sub_;
++  base::WeakPtrFactory<SyncMessageHandler> weak_factory_{this};
++
++  void PushState() {
++    if (!IsJavascriptAllowed()) return;
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) return;
++    const M5Config m5 = GetM5Config(profile->GetPath());
++    base::DictValue out;
++    out.Set("theme", m5.theme);
++    out.Set("default_path", GetDefaultSyncBundlePath(profile).AsUTF8Unsafe());
++    out.Set("sessions_count",
++            static_cast<int>(GetContainers(profile->GetPath()).size()));
++    out.Set("rules_count",
++            static_cast<int>(GetRules(profile->GetPath()).size()));
++
++    int bm_count = 0;
++    if (auto* bm = BookmarkModelFactory::GetForBrowserContext(profile);
++        bm && bm->loaded()) {
++      bm_count =
++          CountBookmarks(bm->bookmark_bar_node()) + CountBookmarks(bm->other_node());
++    }
++    out.Set("bookmarks_count", bm_count);
++
++    base::ListValue exts;
++    for (const auto& e : CollectWebstoreExtensions(profile)) {
++      base::DictValue d;
++      d.Set("id", e.id);
++      d.Set("name", e.name);
++      d.Set("version", e.version);
++      d.Set("enabled", e.enabled);
++      d.Set("pinned", e.pinned);
++      exts.Append(std::move(d));
++    }
++    out.Set("extensions", std::move(exts));
++    CallJavascriptFunction("window.crbReceiveSyncState",
++                           base::Value(std::move(out)));
++  }
++
++  void OnProgress(const std::string& msg) {
++    if (!IsJavascriptAllowed()) return;
++    CallJavascriptFunction("window.crbSyncProgress", base::Value(msg));
++  }
++
++  void OnDone(const std::string& op, SyncSummary summary) {
++    if (!IsJavascriptAllowed()) return;
++    CallJavascriptFunction("window.crbSyncDone",
++                           base::Value(SummaryToDict(op, summary)));
++  }
++
++  void OnAction(const base::ListValue& args) {
++    if (args.size() < 2 || !args[0].is_string() || !args[1].is_string()) return;
++    AllowJavascript();
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) return;
++    const std::string& action = args[0].GetString();
++    auto parsed = base::JSONReader::Read(args[1].GetString(),
++                                         base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++    base::DictValue p;
++    if (parsed && parsed->is_dict()) p = std::move(*parsed).TakeDict();
++
++    if (action == "set_theme") {
++      if (const auto* t = p.FindString("theme")) {
++        SetM5Theme(profile->GetPath(), *t);
++        ApplyBrowserColorScheme(profile, *t);
++      }
++      PushState();
++      return;
++    }
++    if (action == "get_state") {
++      PushState();
++      return;
++    }
++    if (action == "export") {
++      const std::string* path_s = p.FindString("path");
++      const std::string* pass = p.FindString("passphrase");
++      base::FilePath target = (path_s && !path_s->empty())
++                                  ? base::FilePath::FromUTF8Unsafe(*path_s)
++                                  : GetDefaultSyncBundlePath(profile);
++      ExportSyncBundle(
++          profile, target, pass ? *pass : "",
++          ParseOptions(p.FindDict("options")),
++          base::BindOnce(&SyncMessageHandler::OnDone,
++                         weak_factory_.GetWeakPtr(), "export"));
++      return;
++    }
++    if (action == "import") {
++      const std::string* path_s = p.FindString("path");
++      const std::string* pass = p.FindString("passphrase");
++      base::FilePath target = (path_s && !path_s->empty())
++                                  ? base::FilePath::FromUTF8Unsafe(*path_s)
++                                  : GetDefaultSyncBundlePath(profile);
++      ImportSyncBundle(
++          profile, target, pass ? *pass : "",
++          ParseOptions(p.FindDict("options")),
++          base::BindRepeating(&SyncMessageHandler::OnProgress,
++                              weak_factory_.GetWeakPtr()),
++          base::BindOnce(&SyncMessageHandler::OnDone,
++                         weak_factory_.GetWeakPtr(), "import"));
++      return;
++    }
++  }
++};
++
++}  // namespace
++
++CrbSyncUI::CrbSyncUI(content::WebUI* web_ui) : WebUIController(web_ui) {
++  Profile* profile = Profile::FromWebUI(web_ui);
++  content::WebUIDataSource* source =
++      content::WebUIDataSource::CreateAndAdd(profile, kSyncHost);
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::ScriptSrc,
++      "script-src 'self' 'unsafe-inline';");
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::StyleSrc,
++      "style-src 'self' 'unsafe-inline';");
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::TrustedTypes,
++      "trusted-types 'none';");
++  source->DisableTrustedTypesCSP();
++  source->SetRequestFilter(base::BindRepeating(&ShouldHandleSync),
++                           base::BindRepeating(&HandleSyncResource));
++  web_ui->AddMessageHandler(std::make_unique<SyncMessageHandler>());
++}
++
++CrbSyncUI::~CrbSyncUI() = default;
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/sync_ui.h b/chrome/browser/crb_containers/sync_ui.h
+new file mode 100644
+index 0000000000..ab0ab9be8c
+--- /dev/null
++++ b/chrome/browser/crb_containers/sync_ui.h
+@@ -0,0 +1,33 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_SYNC_UI_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_SYNC_UI_H_
++
++#include "content/public/browser/web_ui_controller.h"
++#include "content/public/browser/webui_config.h"
++#include "content/public/common/url_constants.h"
++
++namespace crb_containers {
++
++inline constexpr char kSyncHost[] = "crb-sync";
++
++class CrbSyncUI;
++
++class CrbSyncUIConfig : public content::DefaultWebUIConfig<CrbSyncUI> {
++ public:
++  CrbSyncUIConfig() : DefaultWebUIConfig(content::kChromeUIScheme, kSyncHost) {}
++};
++
++class CrbSyncUI : public content::WebUIController {
++ public:
++  explicit CrbSyncUI(content::WebUI* web_ui);
++  CrbSyncUI(const CrbSyncUI&) = delete;
++  CrbSyncUI& operator=(const CrbSyncUI&) = delete;
++  ~CrbSyncUI() override;
++};
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_SYNC_UI_H_
+diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+index 6c3d203992..0634aa0629 100644
+--- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+@@ -16,6 +16,7 @@
+ #include "chrome/browser/crb_containers/mcp_ui.h"
+ #include "chrome/browser/crb_containers/proxy_ui.h"
+ #include "chrome/browser/crb_containers/sessions_ui.h"
++#include "chrome/browser/crb_containers/sync_ui.h"
+ #include "chrome/browser/glic/experimental_opt_in/glic_experimental_opt_in_ui.h"
+ #include "chrome/browser/glic/host/glic_ui.h"
+ #include "chrome/browser/optimization_guide/optimization_guide_internals_ui.h"
+@@ -348,6 +349,7 @@ void RegisterChromeWebUIConfigs() {
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbMcpUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbProxyUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbSessionsUIConfig>());
++  map.AddWebUIConfig(std::make_unique<crb_containers::CrbSyncUIConfig>());
+   map.AddWebUIConfig(std::make_unique<WebRtcLogsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<RegionalCapabilitiesInternalsUIConfig>());
+ #if BUILDFLAG(ENABLE_WEBUI_NTP)
+-- 
+2.55.0.windows.3
+
