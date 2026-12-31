@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>Cửa sổ bật lên đích</title>
+</head>
+<body style="font-family: system-ui, sans-serif; padding: 24px;">
+  <h1>Phản hồi từ cửa sổ bật lên</h1>
+  <button id="btn-send-token" type="button">Gửi phản hồi về trang mở</button>
+  <script>
+    document.getElementById("btn-send-token").addEventListener("click", () => {
+      if (window.opener) {
+        window.opener.postMessage("popup-ok:19402", "http://127.0.0.1:19401");
+      }
+      window.close();
+    });
+  </script>
+</body>
+</html>

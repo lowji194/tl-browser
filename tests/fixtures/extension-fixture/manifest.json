@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "CRB Fixture Extension",
+  "version": "0.1.0",
+  "description": "Tiện ích mẫu kiểm tra phạm vi hồ sơ, content script, service worker và popup.",
+  "permissions": ["storage", "tabs"],
+  "host_permissions": ["http://127.0.0.1:19401/*", "http://127.0.0.1:19402/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "CRB Fixture"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://127.0.0.1:19401/*", "http://127.0.0.1:19402/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>Kiểm tra cửa sổ bật lên</title>
+</head>
+<body style="font-family: system-ui, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 20px;">
+  <h1>Kiểm tra mở cửa sổ đăng nhập giả lập</h1>
+  <button id="btn-open-popup" type="button">Mở cửa sổ bật lên</button>
+  <p id="popup-result">Chưa nhận phản hồi</p>
+  <script>
+    window.addEventListener("message", (event) => {
+      if (event.origin === "http://127.0.0.1:19402") {
+        document.getElementById("popup-result").textContent = String(event.data);
+      }
+    });
+    document.getElementById("btn-open-popup").addEventListener("click", () => {
+      window.open("http://127.0.0.1:19402/popup-target.html", "crb_popup_test", "width=480,height=360");
+    });
+  </script>
+</body>
+</html>

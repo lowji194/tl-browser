@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>Kiểm tra bản nháp biểu mẫu</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 20px; line-height: 1.6; color: #182230; }
+    label { display: block; margin: 12px 0; font-weight: 600; }
+    input, textarea { width: 100%; padding: 8px 10px; box-sizing: border-box; margin-top: 4px; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <h1>Kiểm tra bản nháp chưa lưu</h1>
+  <p>Nội dung nhập ở trang này cố tình không tự lưu để kiểm tra bảo toàn dữ liệu khi chuyển tab hoặc nghỉ nền.</p>
+  <label>Tiêu đề
+    <input id="draft-title" type="text" autocomplete="off" placeholder="Nhập tiêu đề kiểm thử">
+  </label>
+  <label>Nội dung bản nháp
+    <textarea id="draft-note" rows="5" autocomplete="off" placeholder="Nhập nội dung chưa lưu"></textarea>
+  </label>
+  <button id="btn-mark" type="button">Đánh dấu phiên làm việc</button>
+  <p id="marker-status">Chưa đánh dấu</p>
+  <script>
+    document.getElementById("btn-mark").addEventListener("click", () => {
+      window.__unsavedSessionMarker = "active-" + Date.now();
+      document.getElementById("marker-status").textContent = window.__unsavedSessionMarker;
+    });
+  </script>
+</body>
+</html>

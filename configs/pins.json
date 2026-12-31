@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-31T09:30:00+07:00",
+  "project_temp_name": "CRBrowser",
+  "target_platform": "windows-x64",
+  "chromium": {
+    "repo_url": "https://chromium.googlesource.com/chromium/src.git",
+    "channel": "Stable",
+    "tag": "159.0.8154.113",
+    "commit": "d5259508ce2741a8a95a777bc5322901f84ffbf2",
+    "main_branch_position": 1739869,
+    "component_hashes": {
+      "angle": "a7c669049dfa4981aa817c3132148d7e765645e2",
+      "dawn": "0538bada48babf48af3401c0a34706536fd46a3d",
+      "devtools": "40da9a2f224cd64c35cc55d804891e70885339ba",
+      "pdfium": "0e1e2a6f7b72d979f6771d922c61c3c52323632a",
+      "skia": "9512aca3e71f1f5b9d8148e3936b43e7213d3c91",
+      "v8": "ac27cdef9f6b34eb0df0842974001cc4fcca4dbc",
+      "webrtc": "e4a7ca72d35873b589b3b5cb85bb016c60b2534d"
+    },
+    "toolchain_requirements": {
+      "visual_studio": "Visual Studio 2026 (>=18.0.0)",
+      "vs_workloads": [
+        "Microsoft.VisualStudio.Workload.NativeDesktop",
+        "Microsoft.VisualStudio.Component.VC.ATLMFC"
+      ],
+      "windows_sdk_version": "10.0.28000.0",
+      "windows_sdk_recommended_build": "10.0.28000.2270",
+      "debugging_tools_min_version": "10.0.26100.3323",
+      "depot_tools_win_toolchain": "0"
+    }
+  },
+  "depot_tools": {
+    "repo_url": "https://chromium.googlesource.com/chromium/tools/depot_tools.git",
+    "commit": "5155865cca5e79641f6f1c731279a428e2aa1b63"
+  },
+  "banana_browser": {
+    "repo_url": "https://github.com/duongbirken2510/Banana-Browser",
+    "local_reference_path": "C:\\Users\\Admin\\Documents\\Codex\\2026-12-31\\ki-m-tra-nh-gi-ti\\work\\Banana-Browser",
+    "commit": "e6f4e61b8e84039f6c901b23eac85c417eadd514",
+    "version": "1.0.1",
+    "license": "MIT",
+    "portable_exe_sha256": "A2972742745A5327BFE6C271DE75189C129DAB70DE68973FE5482C11394A65CE",
+    "portable_exe_signature": "NotSigned"
+  }
+}

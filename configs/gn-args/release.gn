@@ -1,0 +1,14 @@
+# Cấu hình Release cho đo baseline M1 Chromium 159.0.8154.113 (Windows x64)
+# Không dùng số liệu debug để đối chiếu Chrome release.
+is_debug = false
+is_component_build = false
+is_official_build = false
+dcheck_always_on = false
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+target_cpu = "x64"
+enable_nacl = false
+proprietary_codecs = false
+ffmpeg_branding = "Chromium"
+chrome_pgo_phase = 0

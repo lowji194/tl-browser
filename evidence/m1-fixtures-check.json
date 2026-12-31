@@ -1,0 +1,53 @@
+{
+  "checked_at": "2026-12-31T02:30:52.195Z",
+  "scope": "Isolated headless fixture self-check (NOT CRBrowser Chromium binary acceptance)",
+  "all_ok": true,
+  "checks": [
+    {
+      "name": "origin_a_health",
+      "ok": true,
+      "status": 200
+    },
+    {
+      "name": "origin_b_health",
+      "ok": true,
+      "status": 200
+    },
+    {
+      "name": "download_endpoint",
+      "ok": true,
+      "status": 200,
+      "disposition": "attachment; filename=\"crb-download-test.txt\""
+    },
+    {
+      "name": "form_draft_dom",
+      "ok": true
+    },
+    {
+      "name": "storage_isolation_fixture_and_contexts",
+      "ok": true,
+      "ctx1": {
+        "origin": "http://127.0.0.1:19401",
+        "cookie": "crb_owner=profile-alpha",
+        "localStorage": "profile-alpha",
+        "indexedDB": "profile-alpha"
+      },
+      "ctx2": {
+        "origin": "http://127.0.0.1:19401",
+        "cookie": "",
+        "localStorage": null,
+        "indexedDB": null
+      }
+    },
+    {
+      "name": "popup_opener_postmessage",
+      "ok": true,
+      "message": "popup-ok:19402"
+    },
+    {
+      "name": "extension_fixture_manifest_v3",
+      "ok": true,
+      "version": "0.1.0"
+    }
+  ]
+}
