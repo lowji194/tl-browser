@@ -1,0 +1,472 @@
+From 192cb0154f75a8fdee47e25a15a3613a42eb6608 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 16:10:41 +0700
+Subject: [PATCH] feat(m5): browser-wide Light/Dark/Auto theme via ThemeService
+ synced across all UI pages
+
+---
+ chrome/browser/crb_containers/BUILD.gn        |  1 +
+ .../crb_containers/container_opener.cc        | 37 +++++++++++
+ .../browser/crb_containers/container_opener.h |  4 ++
+ .../browser/crb_containers/m5_cookies_ui.cc   |  2 +
+ chrome/browser/crb_containers/m5_home_ui.cc   |  2 +
+ chrome/browser/crb_containers/m5_shield_ui.cc |  2 +
+ chrome/browser/crb_containers/mcp_ui.cc       |  2 +
+ .../browser/crb_containers/mcp_webui_assets.h | 12 +++-
+ .../crb_containers/proxy_webui_assets.h       | 32 ++++++++-
+ chrome/browser/crb_containers/sessions_ui.cc  |  9 +++
+ .../crb_containers/sessions_webui_assets.h    | 66 ++++++++++++++++---
+ .../startup/startup_browser_creator_impl.cc   |  4 ++
+ 12 files changed, 162 insertions(+), 11 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/BUILD.gn b/chrome/browser/crb_containers/BUILD.gn
+index 36e0973649..eb66a1a1cf 100644
+--- a/chrome/browser/crb_containers/BUILD.gn
++++ b/chrome/browser/crb_containers/BUILD.gn
+@@ -93,6 +93,7 @@ source_set("crb_containers_ui") {
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/profiles:profile_manager",
+     "//chrome/browser/profiles:profile_util",
++    "//chrome/browser/themes",
+     "//chrome/browser/ui:browser_window_header",
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/tabs:tab_strip",
+diff --git a/chrome/browser/crb_containers/container_opener.cc b/chrome/browser/crb_containers/container_opener.cc
+index 759f996679..773fbf7b95 100644
+--- a/chrome/browser/crb_containers/container_opener.cc
++++ b/chrome/browser/crb_containers/container_opener.cc
+@@ -22,8 +22,12 @@
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/container_tab_data.h"
++#include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/themes/theme_service.h"
++#include "chrome/browser/themes/theme_service_factory.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "components/prefs/pref_service.h"
+@@ -91,6 +95,38 @@ std::string BuildPacArrayLiteral(const std::vector<std::string>& domains) {
+ 
+ }  // namespace
+ 
++void ApplyBrowserColorScheme(Profile* profile, const std::string& theme) {
++  if (!profile) {
++    return;
++  }
++  ThemeService* ts = ThemeServiceFactory::GetForProfile(profile);
++  if (!ts) {
++    return;
++  }
++  ThemeService::BrowserColorScheme scheme =
++      ThemeService::BrowserColorScheme::kSystem;
++  if (theme == "light") {
++    scheme = ThemeService::BrowserColorScheme::kLight;
++  } else if (theme == "dark") {
++    scheme = ThemeService::BrowserColorScheme::kDark;
++  }
++  ts->SetBrowserColorScheme(scheme);
++  // Propagate immediately to all open tabs so websites and WebUI update
++  // prefers-color-scheme without needing a manual reload.
++  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++      [profile](BrowserWindowInterface* b) {
++        if (b && b->GetProfile() == profile && b->GetTabStripModel()) {
++          TabStripModel* m = b->GetTabStripModel();
++          for (int i = 0; i < m->count(); ++i) {
++            if (content::WebContents* wc = m->GetWebContentsAt(i)) {
++              wc->NotifyPreferencesChanged();
++            }
++          }
++        }
++        return true;
++      });
++}
++
+ void ApplyMainProfileProxyPolicy(Profile* profile) {
+   if (!profile || !profile->GetPrefs()) {
+     return;
+@@ -397,6 +433,7 @@ base::DictValue BuildDashboardState(BrowserWindowInterface* browser) {
+   }
+   ppd.Set("proxy_exceptions", std::move(p_list));
+   out.Set("proxy_policy", std::move(ppd));
++  out.Set("theme", GetM5Config(profile_path).theme);
+ 
+   out.Set("settings", std::move(sd));
+   return out;
+diff --git a/chrome/browser/crb_containers/container_opener.h b/chrome/browser/crb_containers/container_opener.h
+index b32b30a9c0..432f320b36 100644
+--- a/chrome/browser/crb_containers/container_opener.h
++++ b/chrome/browser/crb_containers/container_opener.h
+@@ -51,6 +51,10 @@ base::DictValue BuildDashboardState(BrowserWindowInterface* browser);
+ // direct exceptions / auto-switch PAC with proxy exceptions) immediately.
+ void ApplyMainProfileProxyPolicy(Profile* profile);
+ 
++// Applies browser-wide color scheme ("auto" | "light" | "dark") to the entire
++// Chromium UI, toolbar, tab strip, WebUI, and prefers-color-scheme media query.
++void ApplyBrowserColorScheme(Profile* profile, const std::string& theme);
++
+ // Counts open tabs per container_id inside |browser|.
+ std::map<std::string, int> CountOpenTabsByContainer(
+     BrowserWindowInterface* browser);
+diff --git a/chrome/browser/crb_containers/m5_cookies_ui.cc b/chrome/browser/crb_containers/m5_cookies_ui.cc
+index 7d30a5abdc..26cf471eba 100644
+--- a/chrome/browser/crb_containers/m5_cookies_ui.cc
++++ b/chrome/browser/crb_containers/m5_cookies_ui.cc
+@@ -20,6 +20,7 @@
+ #include "base/time/time.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -356,6 +357,7 @@ class CookiesMessageHandler : public content::WebUIMessageHandler {
+     if (action == "set_theme") {
+       if (const auto* t = p.FindString("theme")) {
+         SetM5Theme(profile->GetPath(), *t);
++        ApplyBrowserColorScheme(profile, *t);
+       }
+       PushCookies(profile, sid);
+       return;
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index f7da1875cb..f77af4aae4 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -14,6 +14,7 @@
+ #include "base/memory/ref_counted_memory.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "content/public/browser/web_ui.h"
+@@ -242,6 +243,7 @@ class HomeMessageHandler : public content::WebUIMessageHandler {
+     if (action == "set_theme") {
+       if (const auto* t = p.FindString("theme")) {
+         SetM5Theme(profile->GetPath(), *t);
++        ApplyBrowserColorScheme(profile, *t);
+       }
+       PushState();
+       return;
+diff --git a/chrome/browser/crb_containers/m5_shield_ui.cc b/chrome/browser/crb_containers/m5_shield_ui.cc
+index 0ee3bb03f6..fff3fdaccf 100644
+--- a/chrome/browser/crb_containers/m5_shield_ui.cc
++++ b/chrome/browser/crb_containers/m5_shield_ui.cc
+@@ -14,6 +14,7 @@
+ #include "base/memory/ref_counted_memory.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "content/public/browser/web_ui.h"
+@@ -198,6 +199,7 @@ class ShieldMessageHandler : public content::WebUIMessageHandler {
+     if (action == "set_theme") {
+       if (const auto* t = p.FindString("theme")) {
+         SetM5Theme(profile->GetPath(), *t);
++        ApplyBrowserColorScheme(profile, *t);
+       }
+     } else if (action == "toggle") {
+       SetShieldEnabled(profile->GetPath(),
+diff --git a/chrome/browser/crb_containers/mcp_ui.cc b/chrome/browser/crb_containers/mcp_ui.cc
+index a2e0badb9f..e9f6851d63 100644
+--- a/chrome/browser/crb_containers/mcp_ui.cc
++++ b/chrome/browser/crb_containers/mcp_ui.cc
+@@ -15,6 +15,7 @@
+ #include "base/memory/ref_counted_memory.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
++#include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/crb_containers/mcp_bridge.h"
+ #include "chrome/browser/crb_containers/mcp_webui_assets.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -115,6 +116,7 @@ class McpMessageHandler : public content::WebUIMessageHandler,
+     out.Set("port", st.port);
+     out.Set("requests_served", static_cast<double>(st.requests_served));
+     out.Set("blocked_requests", static_cast<double>(st.blocked_requests));
++    out.Set("theme", GetM5Config(profile->GetPath()).theme);
+     out.Set("snippet", BuildMcpSnippet(st.data_dir));
+ 
+     base::ListValue carr;
+diff --git a/chrome/browser/crb_containers/mcp_webui_assets.h b/chrome/browser/crb_containers/mcp_webui_assets.h
+index b9509e6dd5..d360fd1518 100644
+--- a/chrome/browser/crb_containers/mcp_webui_assets.h
++++ b/chrome/browser/crb_containers/mcp_webui_assets.h
+@@ -89,7 +89,7 @@ inline constexpr char kMcpCss[] = R"CSS(
+   --red: #dc2626;
+ }
+ @media (prefers-color-scheme: dark) {
+-  :root {
++  :root:not([data-theme="light"]) {
+     --bg: linear-gradient(180deg, #141822 0%, #171c28 100%);
+     --surface: rgba(30, 36, 51, 0.92);
+     --border: rgba(226, 232, 240, 0.10);
+@@ -97,6 +97,13 @@ inline constexpr char kMcpCss[] = R"CSS(
+     --muted: #94a3b8;
+   }
+ }
++:root[data-theme="dark"] {
++  --bg: linear-gradient(180deg, #141822 0%, #171c28 100%);
++  --surface: rgba(30, 36, 51, 0.92);
++  --border: rgba(226, 232, 240, 0.10);
++  --text: #f1f5f9;
++  --muted: #94a3b8;
++}
+ * { box-sizing: border-box; }
+ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); display: flex; justify-content: center; padding: 18px 14px 28px; min-height: 100vh; }
+ .shell { width: 560px; max-width: 100%; display: flex; flex-direction: column; gap: 12px; }
+@@ -147,6 +154,9 @@ function toast(msg) {
+ window.crbToast = toast;
+ window.crbReceiveMcpState = (s) => {
+   if (!s) return;
++  const th = s.theme || "auto";
++  if (th === "light" || th === "dark") document.documentElement.setAttribute("data-theme", th);
++  else document.documentElement.removeAttribute("data-theme");
+   const on = Boolean(s.running);
+   document.getElementById("brand-icon").className = "brand-icon" + (on ? " on" : "");
+   const pill = document.getElementById("status-pill");
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index ee461cbe8c..b8d836dc58 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -146,7 +146,7 @@ inline constexpr char kProxyCss[] = R"CSS(
+   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+ }
+ @media (prefers-color-scheme: dark) {
+-  :root {
++  :root:not([data-theme="light"]) {
+     --bg-grad:
+       radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.20) 0%, transparent 55%),
+       radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
+@@ -171,6 +171,30 @@ inline constexpr char kProxyCss[] = R"CSS(
+     --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.45);
+   }
+ }
++:root[data-theme="dark"] {
++  --bg-grad:
++    radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.20) 0%, transparent 55%),
++    radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
++    linear-gradient(180deg, #141822 0%, #171c28 100%);
++  --surface: rgba(30, 36, 51, 0.88);
++  --surface-solid: #212838;
++  --surface-subtle: #2b3347;
++  --border: rgba(226, 232, 240, 0.10);
++  --border-input: #3b465e;
++  --border-hover: #536280;
++  --text: #f1f5f9;
++  --text-secondary: #cbd5e1;
++  --muted: #94a3b8;
++  --accent: #3b82f6;
++  --accent-text: #93c5fd;
++  --accent-soft: rgba(59, 130, 246, 0.18);
++  --accent-ring: rgba(59, 130, 246, 0.28);
++  --green: #16a34a;
++  --green-hover: #15803d;
++  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
++  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.32);
++  --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.45);
++}
+ 
+ * { box-sizing: border-box; }
+ html, body {
+@@ -205,7 +229,8 @@ body { display: flex; justify-content: center; align-items: flex-start; }
+   margin: 0 12px 10px; padding: 4px;
+   background: rgba(255, 255, 255, 0.55); border: 1px solid var(--border); border-radius: 12px;
+ }
+-@media (prefers-color-scheme: dark) { .tabs { background: rgba(15, 23, 42, 0.35); } }
++@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tabs { background: rgba(15, 23, 42, 0.35); } }
++:root[data-theme="dark"] .tabs { background: rgba(15, 23, 42, 0.35); }
+ .tab-btn {
+   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+   height: 32px; border: none; background: transparent; color: var(--muted);
+@@ -358,6 +383,9 @@ function renderExceptionChips() {
+ }
+ 
+ function render() {
++  const th = state.theme || "auto";
++  if (th === "light" || th === "dark") document.documentElement.setAttribute("data-theme", th);
++  else document.documentElement.removeAttribute("data-theme");
+   const pp = state.proxy_policy || { mode: "direct", direct_exceptions: [], proxy_exceptions: [] };
+   draftMode = pp.mode || "direct";
+   draftDirectEx = [...(pp.direct_exceptions || [])];
+diff --git a/chrome/browser/crb_containers/sessions_ui.cc b/chrome/browser/crb_containers/sessions_ui.cc
+index 012f0431cd..51655cc289 100644
+--- a/chrome/browser/crb_containers/sessions_ui.cc
++++ b/chrome/browser/crb_containers/sessions_ui.cc
+@@ -18,6 +18,7 @@
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/container_tab_data.h"
++#include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/crb_containers/sessions_webui_assets.h"
+ #include "chrome/browser/crb_containers/workflow_runner.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -320,6 +321,14 @@ class SessionsMessageHandler : public content::WebUIMessageHandler,
+       PushState();
+       return;
+     }
++    if (action == "set_theme") {
++      if (const auto* t = payload.FindString("theme")) {
++        SetM5Theme(pp, *t);
++        ApplyBrowserColorScheme(profile, *t);
++      }
++      PushState();
++      return;
++    }
+     if (action == "open_mcp") {
+       if (browser && browser->GetTabStripModel()) {
+         auto wc = content::WebContents::Create(
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index 0bfba34929..fd28337552 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -126,6 +126,14 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+       <!-- TAB 4: CÀI ĐẶT -->
+       <section id="panel-settings" class="panel">
+         <div class="surface-box setting-list">
++          <div class="setting-row" style="cursor:default">
++            <div><strong>Giao diện trình duyệt</strong><small>Áp dụng cho toàn bộ thanh tab, menu và trang web</small></div>
++            <div class="theme-seg" role="group" aria-label="Giao diện">
++              <button type="button" class="theme-opt" data-theme="auto">Tự động</button>
++              <button type="button" class="theme-opt" data-theme="light">Sáng</button>
++              <button type="button" class="theme-opt" data-theme="dark">Tối</button>
++            </div>
++          </div>
+           <label class="setting-row">
+             <div><strong>Chip nhận diện trên thanh địa chỉ</strong><small>Hiện tên hồ sơ, phiên và proxy bên trái URL</small></div>
+             <span class="switch"><input type="checkbox" id="set-chip"><span class="slider"></span></span>
+@@ -361,7 +369,7 @@ inline constexpr char kSessionsCss[] = R"CSS(
+   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+ }
+ @media (prefers-color-scheme: dark) {
+-  :root {
++  :root:not([data-theme="light"]) {
+     --bg-grad:
+       radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.20) 0%, transparent 55%),
+       radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
+@@ -387,6 +395,31 @@ inline constexpr char kSessionsCss[] = R"CSS(
+     --shadow-lg: 0 24px 52px rgba(0, 0, 0, 0.62);
+   }
+ }
++:root[data-theme="dark"] {
++  --bg-grad:
++    radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.20) 0%, transparent 55%),
++    radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
++    linear-gradient(180deg, #141822 0%, #171c28 100%);
++  --surface: rgba(30, 36, 51, 0.88);
++  --surface-solid: #212838;
++  --surface-subtle: #2b3347;
++  --border: rgba(226, 232, 240, 0.10);
++  --border-input: #3b465e;
++  --border-hover: #536280;
++  --text: #f1f5f9;
++  --text-secondary: #cbd5e1;
++  --muted: #94a3b8;
++  --accent: #3b82f6;
++  --accent-text: #93c5fd;
++  --accent-soft: rgba(59, 130, 246, 0.18);
++  --accent-ring: rgba(59, 130, 246, 0.28);
++  --green: #16a34a;
++  --green-hover: #15803d;
++  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
++  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.32);
++  --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.45);
++  --shadow-lg: 0 24px 52px rgba(0, 0, 0, 0.62);
++}
+ 
+ * { box-sizing: border-box; }
+ html, body {
+@@ -448,7 +481,8 @@ body.studio-mode { display: block; overflow: hidden; height: 100vh; }
+   margin: 0 12px 10px; padding: 4px;
+   background: rgba(255, 255, 255, 0.55); border: 1px solid var(--border); border-radius: 12px;
+ }
+-@media (prefers-color-scheme: dark) { .tabs { background: rgba(15, 23, 42, 0.35); } }
++@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tabs { background: rgba(15, 23, 42, 0.35); } }
++:root[data-theme="dark"] .tabs { background: rgba(15, 23, 42, 0.35); }
+ .tab-btn {
+   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+   height: 32px; padding: 0 4px; border: none; background: transparent;
+@@ -613,13 +647,19 @@ input:not([type="checkbox"]):not([type="color"]):not([type="hidden"]):not([type=
+ .act-edit { background: #fefce8; border-color: #fde68a; color: #ca8a04; }
+ .act-del { background: #fef2f2; border-color: #fecaca; color: #dc2626; }
+ .act-del:disabled { opacity: 0.32; cursor: not-allowed; }
++:root[data-theme="dark"] .act-fav { background: #293245; border-color: #3a465e; color: #94a3b8; }
++:root[data-theme="dark"] .act-fav.on { background: rgba(245, 158, 11, 0.22); border-color: #f59e0b; color: #fbbf24; }
++:root[data-theme="dark"] .act-open { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.38); color: #34d399; }
++:root[data-theme="dark"] .act-info { background: rgba(59, 130, 246, 0.16); border-color: rgba(59, 130, 246, 0.38); color: #60a5fa; }
++:root[data-theme="dark"] .act-edit { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.38); color: #fbbf24; }
++:root[data-theme="dark"] .act-del { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.38); color: #f87171; }
+ @media (prefers-color-scheme: dark) {
+-  .act-fav { background: #293245; border-color: #3a465e; color: #94a3b8; }
+-  .act-fav.on { background: rgba(245, 158, 11, 0.22); border-color: #f59e0b; color: #fbbf24; }
+-  .act-open { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.38); color: #34d399; }
+-  .act-info { background: rgba(59, 130, 246, 0.16); border-color: rgba(59, 130, 246, 0.38); color: #60a5fa; }
+-  .act-edit { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.38); color: #fbbf24; }
+-  .act-del { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.38); color: #f87171; }
++  :root:not([data-theme="light"]) .act-fav { background: #293245; border-color: #3a465e; color: #94a3b8; }
++  :root:not([data-theme="light"]) .act-fav.on { background: rgba(245, 158, 11, 0.22); border-color: #f59e0b; color: #fbbf24; }
++  :root:not([data-theme="light"]) .act-open { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.38); color: #34d399; }
++  :root:not([data-theme="light"]) .act-info { background: rgba(59, 130, 246, 0.16); border-color: rgba(59, 130, 246, 0.38); color: #60a5fa; }
++  :root:not([data-theme="light"]) .act-edit { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.38); color: #fbbf24; }
++  :root:not([data-theme="light"]) .act-del { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.38); color: #f87171; }
+ }
+ 
+ /* Rules, Workflows & Settings */
+@@ -795,6 +835,9 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 600; padding: 1
+ .info-kv strong { font-weight: 600; text-align: right; word-break: break-all; }
+ 
+ .toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 500; box-shadow: var(--shadow-md); z-index: 60; }
++.theme-seg { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 999px; flex-shrink: 0; }
++.theme-opt { border: none; background: transparent; color: var(--muted); padding: 4px 8px; border-radius: 999px; font-family: var(--font-ui); font-size: 11px; font-weight: 500; cursor: pointer; }
++.theme-opt.active { background: var(--surface-solid); color: var(--text); font-weight: 600; box-shadow: var(--shadow-xs); }
+ )CSS";
+ 
+ inline constexpr char kSessionsJs[] = R"JS(
+@@ -1327,6 +1370,10 @@ function renderSettings() {
+   document.getElementById("set-prefix").checked = s.prefix_tab_title !== false;
+   document.getElementById("set-restore").checked = s.restore_tabs !== false;
+   document.getElementById("set-strict").checked = Boolean(s.strict_mode);
++  const t = state.theme || "auto";
++  if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
++  else document.documentElement.removeAttribute("data-theme");
++  document.querySelectorAll(".theme-opt").forEach((b) => b.classList.toggle("active", b.dataset.theme === t));
+ }
+ 
+ window.crbReceiveState = (next) => {
+@@ -1455,6 +1502,9 @@ document.getElementById("form-rule").onsubmit = (e) => {
+   document.getElementById("rule-pattern").value = "";
+ };
+ 
++document.querySelectorAll(".theme-opt").forEach((b) => {
++  b.onclick = () => send("set_theme", { theme: b.dataset.theme });
++});
+ for (const id of ["set-chip", "set-color", "set-prefix", "set-restore", "set-strict"]) {
+   document.getElementById(id).onchange = () => send("save_settings", {
+     language: state.settings?.language || "vi",
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+index 46f958af9d..bfcb9989b6 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -100,6 +100,7 @@
+ 
+ #if BUILDFLAG(IS_WIN)
+ #include "chrome/browser/crb_containers/container_opener.h"
++#include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/crb_containers/mcp_bridge.h"
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+@@ -296,6 +297,9 @@ void StartupBrowserCreatorImpl::Launch(
+ 
+ #if BUILDFLAG(IS_WIN)
+   crb_containers::ApplyMainProfileProxyPolicy(browser->GetProfile());
++  crb_containers::ApplyBrowserColorScheme(
++      browser->GetProfile(),
++      crb_containers::GetM5Config(browser->GetProfile()->GetPath()).theme);
+   crb_containers::MaybeStartMcpBridgeOnStartup(browser->GetProfile(),
+                                                *command_line_);
+   if (command_line_->HasSwitch(switches::kCrbOpenContainers)) {
+-- 
+2.55.0.windows.3
+
