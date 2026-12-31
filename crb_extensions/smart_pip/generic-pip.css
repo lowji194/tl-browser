@@ -1,39 +1,120 @@
-/* Shared flat, crisp Document PiP styling for YouTube & Generic video sites */
-.crb-pip-body {
+/* Crisp, TikDrama-parity Document PiP styling for YouTube & Generic video sites */
+* { box-sizing: border-box; }
+html, body.crb-pip-body {
   margin: 0;
-  background: #0d1016;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0b0e14;
   color: #f3f4f6;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  overflow: hidden;
   user-select: none;
 }
+
+.crb-pip-titlebar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  background: #141821;
+  border-bottom: 1px solid #232a36;
+  font-size: 11.5px;
+  z-index: 10;
+}
+.crb-pip-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  color: #e5e7eb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.crb-pip-badge {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.22);
+  color: #93c5fd;
+  font-variant-numeric: tabular-nums;
+}
+
 .crb-pip-stage {
   position: relative;
-  flex: 1;
+  flex: 1 1 0%;
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background: #000;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 .crb-pip-stage video {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  position: static !important;
+  inset: auto !important;
+  left: 0 !important;
+  top: 0 !important;
+  transform: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  object-fit: contain !important;
+  display: block !important;
+  background: #000 !important;
 }
+
+.crb-pip-controls {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 10px 8px;
+  background: #141821;
+  border-top: 1px solid #232a36;
+  z-index: 10;
+  position: relative;
+}
+
+.crb-seek-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.crb-time {
+  font-size: 10.5px;
+  color: #9ca3af;
+  font-variant-numeric: tabular-nums;
+  min-width: 34px;
+}
+.crb-time.end { text-align: right; }
+.crb-seek {
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  accent-color: #ef4444;
+  cursor: pointer;
+  margin: 0;
+}
+
 .crb-pip-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 6px 8px;
-  background: #141820;
-  border-top: 1px solid #262c38;
-  flex-shrink: 0;
 }
 .crb-pip-grp {
   display: flex;
@@ -44,9 +125,9 @@
   height: 28px;
   min-width: 28px;
   padding: 0 7px;
-  border: 1px solid #2f3746;
-  border-radius: 6px;
-  background: #1d232f;
+  border: 1px solid #2c3443;
+  border-radius: 7px;
+  background: #1e2430;
   color: #f3f4f6;
   font-size: 11.5px;
   font-weight: 600;
@@ -56,39 +137,48 @@
   justify-content: center;
   gap: 4px;
   font-family: inherit;
-}
-.crb-pip-btn:hover { background: #293244; border-color: #3b82f6; }
-.crb-pip-btn.active { background: #2563eb; border-color: #2563eb; color: #fff; }
-.crb-pip-btn svg { width: 14px; height: 14px; display: block; }
-.crb-pip-title {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: #e5e7eb;
-  padding: 5px 9px;
-  background: #141820;
-  border-bottom: 1px solid #262c38;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex-shrink: 0;
 }
+.crb-pip-btn:hover { background: #293245; border-color: #3b82f6; }
+.crb-pip-btn.play {
+  background: #e11d48;
+  border-color: #e11d48;
+  color: #fff;
+  min-width: 32px;
+}
+.crb-pip-btn.play:hover { background: #be123c; border-color: #be123c; }
+.crb-pip-btn.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+.crb-pip-btn.rate {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.12);
+}
+.crb-pip-btn.rate:hover { background: rgba(251, 191, 36, 0.22); }
+.crb-pip-btn.back {
+  color: #fdba74;
+  border-color: rgba(251, 146, 60, 0.35);
+  background: rgba(251, 146, 60, 0.1);
+}
+.crb-pip-btn svg { width: 14px; height: 14px; display: block; flex-shrink: 0; }
+
 .crb-pip-drawer {
-  max-height: 180px;
+  flex: 0 0 auto;
+  max-height: 190px;
   overflow-y: auto;
-  background: #11151d;
-  border-top: 1px solid #262c38;
+  background: #0f131b;
+  border-top: 1px solid #232a36;
   display: none;
   flex-direction: column;
-  flex-shrink: 0;
+  z-index: 10;
 }
 .crb-pip-drawer.open { display: flex; }
 .crb-pl-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 7px 10px;
   border: none;
-  border-bottom: 1px solid #1d232f;
+  border-bottom: 1px solid #1b212d;
   background: transparent;
   color: #d1d5db;
   text-align: left;
@@ -96,17 +186,38 @@
   cursor: pointer;
   font-family: inherit;
 }
-.crb-pl-item:hover { background: #1d232f; color: #fff; }
-.crb-pl-item.active { background: rgba(37, 99, 235, 0.22); color: #93c5fd; font-weight: 600; }
-.crb-pl-idx { min-width: 20px; color: #9ca3af; font-variant-numeric: tabular-nums; }
+.crb-pl-item:hover { background: #1d2432; color: #fff; }
+.crb-pl-item.active {
+  background: rgba(37, 99, 235, 0.22);
+  color: #93c5fd;
+  font-weight: 600;
+}
+.crb-pl-idx { min-width: 22px; color: #9ca3af; font-variant-numeric: tabular-nums; }
 .crb-pl-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Corner aspect-ratio locked resize grip */
+.crb-pip-grip {
+  position: fixed;
+  right: 1px;
+  bottom: 1px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  z-index: 30;
+  color: #9ca3af;
+  opacity: 0.72;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.crb-pip-grip:hover { opacity: 1; color: #fff; }
 
 /* Floating PiP trigger pill for generic video sites (Facebook, etc.) */
 .crb-float-pip-btn {
   position: fixed;
   z-index: 2147483646;
   height: 30px;
-  padding: 0 9px;
+  padding: 0 10px;
   border-radius: 999px;
   border: 1px solid #363c4a;
   background: #181b22;

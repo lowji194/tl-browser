@@ -1,6 +1,7 @@
-// youtube-pip.js - Trình phát PiP tối ưu riêng cho YouTube:
-// - Chỉ hiển thị ngăn danh sách phát + nút Trước/Sau khi đang xem Playlist.
-// - Video đơn chỉ hiển thị PiP gọn gàng (không drama, không lồng tiếng).
+// youtube-pip.js - Trình phát PiP chuẩn TikDrama tối ưu riêng cho YouTube:
+// - Tự động khóa CSS video (ngăn YouTube ghi đè width/height/left/top làm mất nút/cắt hình).
+// - Tự mở đúng tỉ lệ gốc và tự khóa tỉ lệ fit chuẩn cao-rộng khi kéo bất kỳ cạnh/góc nào.
+// - Chỉ hiện nút Trước/Sau và ngăn Danh sách phát khi đang xem Playlist / Mix.
 (function () {
   'use strict';
   if (window.__CRB_YT_PIP_READY__) return;
@@ -13,19 +14,46 @@
   const ICON_PREV = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2.4v14H6V5Zm3.8 7L19 5.5v13L9.8 12Z"/></svg>';
   const ICON_NEXT = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.6 5H18v14h-2.4V5ZM5 18.5v-13L14.2 12 5 18.5Z"/></svg>';
   const ICON_LIST = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>';
+  const ICON_VOL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.8a9 9 0 0 1 0 12.4"/></svg>';
+  const ICON_MUTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="m22 9-6 6M16 9l6 6"/></svg>';
   const ICON_FIT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>';
   const ICON_BACK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
+  const ICON_GRIP = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M14 6 6 14M14 10.5 10.5 14"/></svg>';
+
+  const LOCKED_VIDEO_CSS =
+    'width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;' +
+    'min-width:0!important;min-height:0!important;position:static!important;left:0!important;top:0!important;' +
+    'transform:none!important;margin:0!important;padding:0!important;object-fit:contain!important;display:block!important;background:#000!important;';
 
   let activePip = null;
-  let originalParent = null;
-  let originalNext = null;
   let activeVideo = null;
-  let currentRateIdx = 1;
+  let origParent = null;
+  let origNext = null;
+  let origStyle = null;
+  let styleObserver = null;
+  let lastW = 0, lastH = 0, lastRatio = 16 / 9;
+  let ignoreResizeUntil = 0;
+  let resizeTimer = null;
+
+  function fmtTime(sec) {
+    const n = Number.isFinite(sec) && sec > 0 ? Math.floor(sec) : 0;
+    const h = Math.floor(n / 3600);
+    const m = Math.floor((n % 3600) / 60);
+    const s = n % 60;
+    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function getVideoRatio(v) {
+    if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+      return v.videoWidth / v.videoHeight;
+    }
+    return 16 / 9;
+  }
 
   function getPlaylistItems() {
-    const hasListParam = new URLSearchParams(location.search).has('list');
     const nodes = [...document.querySelectorAll('ytd-playlist-panel-video-renderer')];
-    if (!hasListParam && nodes.length === 0) return [];
+    if (!nodes.length) return [];
     return nodes.map((el, idx) => {
       const a = el.querySelector('a#wc-endpoint');
       const t = el.querySelector('#video-title');
@@ -51,23 +79,95 @@
     }
   }
 
-  function fitPipAspect(pipWin, video) {
-    if (!pipWin || !video || !video.videoWidth || !video.videoHeight) return;
-    const ratio = video.videoWidth / video.videoHeight;
-    const w = Math.max(320, Math.min(720, pipWin.outerWidth || 480));
-    const chromeH = Math.max(48, (pipWin.outerHeight - pipWin.innerHeight) + 64);
-    const h = Math.round(w / ratio + chromeH);
-    try { pipWin.resizeTo(w, h); } catch {}
+  function enforceVideoStyle(video) {
+    if (!video) return;
+    if (video.getAttribute('style') !== LOCKED_VIDEO_CSS) {
+      video.setAttribute('style', LOCKED_VIDEO_CSS);
+    }
   }
 
   function restoreVideo() {
-    if (activeVideo && originalParent) {
-      try { originalParent.insertBefore(activeVideo, originalNext || null); } catch {}
+    clearTimeout(resizeTimer);
+    if (styleObserver) {
+      styleObserver.disconnect();
+      styleObserver = null;
     }
-    originalParent = null;
-    originalNext = null;
+    if (activeVideo) {
+      if (origStyle === null) activeVideo.removeAttribute('style');
+      else activeVideo.setAttribute('style', origStyle);
+      if (origParent) {
+        try { origParent.insertBefore(activeVideo, origNext || null); } catch {}
+      }
+    }
     activeVideo = null;
+    origParent = null;
+    origNext = null;
+    origStyle = null;
     activePip = null;
+  }
+
+  function getChromeHeight(pipWin) {
+    const tb = pipWin.document.querySelector('.crb-pip-titlebar');
+    const ctrl = pipWin.document.querySelector('.crb-pip-controls');
+    const drw = pipWin.document.querySelector('.crb-pip-drawer.open');
+    return (tb ? tb.offsetHeight : 30) +
+           (ctrl ? ctrl.offsetHeight : 64) +
+           (drw ? drw.offsetHeight : 0);
+  }
+
+  function resizeToWidth(pipWin, video, desiredInnerW, drawerOpen = false) {
+    if (!pipWin || pipWin.closed) return;
+    const ratio = getVideoRatio(video);
+    const chromeH = getChromeHeight(pipWin);
+    const frameW = Math.max(0, pipWin.outerWidth - pipWin.innerWidth);
+    const frameH = Math.max(0, pipWin.outerHeight - pipWin.innerHeight);
+    const maxInnerW = Math.max(360, (screen.availWidth || 1920) - 80 - frameW);
+    const maxInnerH = Math.max(240, (screen.availHeight || 1080) - 80 - frameH);
+    const minInnerW = ratio < 1 ? 280 : 360;
+    const minVideoH = 160;
+
+    let targetW = Math.max(minInnerW, Math.min(maxInnerW, Math.round(desiredInnerW)));
+    let targetH = Math.round(targetW / ratio) + chromeH;
+
+    if (!drawerOpen) {
+      if (targetH > maxInnerH) {
+        targetH = maxInnerH;
+        targetW = Math.round(Math.max(minVideoH, targetH - chromeH) * ratio);
+      }
+      if (targetH - chromeH < minVideoH) {
+        targetH = minVideoH + chromeH;
+        targetW = Math.round(minVideoH * ratio);
+      }
+    }
+
+    lastRatio = ratio;
+    lastW = targetW;
+    lastH = targetH;
+    ignoreResizeUntil = Date.now() + 260;
+    try {
+      pipWin.resizeTo(Math.round(targetW + frameW), Math.round(targetH + frameH));
+    } catch {}
+  }
+
+  function fitWindow(pipWin, video, driver = 'auto', force = false) {
+    if (!pipWin || pipWin.closed) return;
+    const drw = pipWin.document.querySelector('.crb-pip-drawer.open');
+    if (!force && drw) return;
+    const ratio = getVideoRatio(video);
+    const chromeH = getChromeHeight(pipWin);
+    const curW = pipWin.innerWidth;
+    const curH = pipWin.innerHeight;
+    let useDriver = driver;
+    if (useDriver === 'auto') {
+      const dw = Math.abs(curW - lastW);
+      const dh = Math.abs(curH - lastH);
+      if (!force && dw < 4 && dh < 4) return;
+      useDriver = dw >= dh ? 'width' : 'height';
+    }
+    const desiredW = useDriver === 'height'
+      ? Math.round(Math.max(160, curH - chromeH) * ratio)
+      : curW;
+    resizeToWidth(pipWin, video, desiredW, Boolean(drw));
   }
 
   async function openSmartYouTubePiP() {
@@ -85,92 +185,113 @@
 
     const playlistItems = getPlaylistItems();
     const isPlaylist = playlistItems.length > 0;
-    const ratio = video.videoWidth && video.videoHeight ? (video.videoWidth / video.videoHeight) : (16 / 9);
-    const initW = 480;
-    const initH = Math.round(initW / ratio) + (isPlaylist ? 82 : 44);
+    const ratio = getVideoRatio(video);
+    const initChromeH = 30 + 66;
+    const initW = ratio < 1 ? 380 : 560;
+    const initH = Math.round(initW / ratio) + initChromeH;
 
     let pipWin;
     try {
-      pipWin = await window.documentPictureInPicture.requestWindow({ width: initW, height: Math.max(220, initH) });
+      pipWin = await window.documentPictureInPicture.requestWindow({
+        width: initW,
+        height: Math.min((screen.availHeight || 900) - 80, Math.max(260, initH))
+      });
     } catch {
       try { await video.requestPictureInPicture(); } catch {}
       return;
     }
 
-    // Copy stylesheet into Document PiP
+    // Load exact CRBrowser PiP CSS
     const link = pipWin.document.createElement('link');
     link.rel = 'stylesheet';
     link.href = chrome.runtime.getURL('generic-pip.css');
     pipWin.document.head.appendChild(link);
     pipWin.document.body.className = 'crb-pip-body';
 
+    // Top titlebar
+    const titlebar = pipWin.document.createElement('div');
+    titlebar.className = 'crb-pip-titlebar';
     const titleEl = pipWin.document.createElement('div');
     titleEl.className = 'crb-pip-title';
-    const refreshTitle = () => {
+    const badgeEl = pipWin.document.createElement('span');
+    badgeEl.className = 'crb-pip-badge';
+    titlebar.appendChild(titleEl);
+    if (isPlaylist) titlebar.appendChild(badgeEl);
+    pipWin.document.body.appendChild(titlebar);
+
+    const refreshHeader = () => {
       const h1 = document.querySelector('ytd-watch-metadata h1 yt-formatted-string, h1.title');
       titleEl.textContent = (h1 ? h1.textContent : document.title).replace(/\s*-\s*YouTube$/i, '').trim();
+      if (isPlaylist) {
+        const list = getPlaylistItems();
+        const cur = list.findIndex((i) => i.selected);
+        badgeEl.textContent = list.length ? `${cur >= 0 ? cur + 1 : 1}/${list.length}` : 'Danh sách';
+      }
     };
-    refreshTitle();
-    pipWin.document.body.appendChild(titleEl);
+    refreshHeader();
 
+    // Stage + locked video (prevents YouTube inline px sizing from breaking PiP!)
     const stage = pipWin.document.createElement('div');
     stage.className = 'crb-pip-stage';
-    originalParent = video.parentNode;
-    originalNext = video.nextSibling;
+    origParent = video.parentNode;
+    origNext = video.nextSibling;
+    origStyle = video.getAttribute('style');
     activeVideo = video;
     activePip = pipWin;
+    enforceVideoStyle(video);
+    styleObserver = new MutationObserver(() => enforceVideoStyle(video));
+    styleObserver.observe(video, { attributes: true, attributeFilter: ['style'] });
     stage.appendChild(video);
     pipWin.document.body.appendChild(stage);
 
-    const bar = pipWin.document.createElement('div');
-    bar.className = 'crb-pip-bar';
-    const leftGrp = pipWin.document.createElement('div');
-    leftGrp.className = 'crb-pip-grp';
-    const rightGrp = pipWin.document.createElement('div');
-    rightGrp.className = 'crb-pip-grp';
+    // Controls container (seekbar + buttons)
+    const controls = pipWin.document.createElement('div');
+    controls.className = 'crb-pip-controls';
 
+    const seekRow = pipWin.document.createElement('div');
+    seekRow.className = 'crb-seek-row';
+    const tCur = pipWin.document.createElement('span'); tCur.className = 'crb-time'; tCur.textContent = fmtTime(video.currentTime);
+    const seek = pipWin.document.createElement('input'); seek.type = 'range'; seek.className = 'crb-seek'; seek.min = '0'; seek.max = '1000'; seek.value = '0';
+    const tDur = pipWin.document.createElement('span'); tDur.className = 'crb-time end'; tDur.textContent = fmtTime(video.duration);
+    let draggingSeek = false;
+    seek.oninput = () => {
+      draggingSeek = true;
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        tCur.textContent = fmtTime((Number(seek.value) / 1000) * video.duration);
+      }
+    };
+    seek.onchange = () => {
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        video.currentTime = (Number(seek.value) / 1000) * video.duration;
+      }
+      draggingSeek = false;
+    };
+    seekRow.appendChild(tCur); seekRow.appendChild(seek); seekRow.appendChild(tDur);
+    controls.appendChild(seekRow);
+
+    const bar = pipWin.document.createElement('div'); bar.className = 'crb-pip-bar';
+    const leftGrp = pipWin.document.createElement('div'); leftGrp.className = 'crb-pip-grp';
+    const rightGrp = pipWin.document.createElement('div'); rightGrp.className = 'crb-pip-grp';
     const mkBtn = (html, title, cls = '') => {
       const b = pipWin.document.createElement('button');
-      b.type = 'button';
-      b.className = 'crb-pip-btn' + (cls ? ' ' + cls : '');
-      b.innerHTML = html;
-      b.title = title;
+      b.type = 'button'; b.className = 'crb-pip-btn' + (cls ? ' ' + cls : ''); b.innerHTML = html; b.title = title;
       return b;
     };
 
-    const btnPlay = mkBtn(video.paused ? ICON_PLAY : ICON_PAUSE, 'Phát / Tạm dừng');
+    const btnPlay = mkBtn(video.paused ? ICON_PLAY : ICON_PAUSE, 'Phát / Tạm dừng (Space)', 'play');
     btnPlay.onclick = () => { if (video.paused) video.play().catch(() => {}); else video.pause(); };
-    const syncPlayIcon = () => { btnPlay.innerHTML = video.paused ? ICON_PLAY : ICON_PAUSE; };
-    video.addEventListener('play', syncPlayIcon);
-    video.addEventListener('pause', syncPlayIcon);
-
-    const btnBack5 = mkBtn('-5s', 'Tua lùi 5 giây');
-    btnBack5.onclick = () => { video.currentTime = Math.max(0, video.currentTime - 5); };
-    const btnFwd5 = mkBtn('+5s', 'Tua tới 5 giây');
-    btnFwd5.onclick = () => { video.currentTime = Math.min(video.duration || 0, video.currentTime + 5); };
 
     if (isPlaylist) {
-      const btnPrev = mkBtn(ICON_PREV, 'Video trước trong danh sách phát');
+      const btnPrev = mkBtn(ICON_PREV, 'Video trước');
       btnPrev.onclick = () => clickPlaylistOffset(-1);
       leftGrp.appendChild(btnPrev);
     }
     leftGrp.appendChild(btnPlay);
     if (isPlaylist) {
-      const btnNext = mkBtn(ICON_NEXT, 'Video tiếp theo trong danh sách phát');
+      const btnNext = mkBtn(ICON_NEXT, 'Video tiếp theo');
       btnNext.onclick = () => clickPlaylistOffset(1);
       leftGrp.appendChild(btnNext);
     }
-    leftGrp.appendChild(btnBack5);
-    leftGrp.appendChild(btnFwd5);
-
-    currentRateIdx = Math.max(0, RATES.indexOf(video.playbackRate));
-    const btnRate = mkBtn(`${video.playbackRate}x`, 'Đổi tốc độ phát');
-    btnRate.onclick = () => {
-      currentRateIdx = (currentRateIdx + 1) % RATES.length;
-      video.playbackRate = RATES[currentRateIdx];
-      btnRate.textContent = `${RATES[currentRateIdx]}x`;
-    };
-    rightGrp.appendChild(btnRate);
 
     let drawer = null;
     if (isPlaylist) {
@@ -188,53 +309,124 @@
           row.onclick = () => {
             const linkEl = it.el.querySelector('a#wc-endpoint') || it.el;
             linkEl.click();
-            setTimeout(() => { refreshTitle(); renderDrawer(); }, 700);
+            setTimeout(() => { refreshHeader(); renderDrawer(); }, 700);
           };
           drawer.appendChild(row);
         }
       };
       renderDrawer();
-      const btnList = mkBtn(ICON_LIST, 'Danh sách phát');
+      const btnList = mkBtn(`${ICON_LIST}<span>Danh sách</span>`, 'Mở danh sách phát');
       btnList.onclick = () => {
         renderDrawer();
         const open = drawer.classList.toggle('open');
         btnList.classList.toggle('active', open);
+        resizeToWidth(pipWin, video, pipWin.innerWidth, open);
       };
-      rightGrp.appendChild(btnList);
+      leftGrp.appendChild(btnList);
     }
 
-    const btnFit = mkBtn(ICON_FIT, 'Căn khít tỉ lệ video (R)');
-    btnFit.onclick = () => fitPipAspect(pipWin, video);
-    const btnReturn = mkBtn(ICON_BACK, 'Quay lại tab YouTube');
-    btnReturn.onclick = () => pipWin.close();
-    rightGrp.appendChild(btnFit);
-    rightGrp.appendChild(btnReturn);
+    let rateIdx = Math.max(0, RATES.indexOf(video.playbackRate));
+    const btnRate = mkBtn(`${video.playbackRate}x`, 'Đổi tốc độ phát', 'rate');
+    btnRate.onclick = () => {
+      rateIdx = (rateIdx + 1) % RATES.length;
+      video.playbackRate = RATES[rateIdx];
+      btnRate.textContent = `${RATES[rateIdx]}x`;
+    };
+    const btnMute = mkBtn(video.muted ? ICON_MUTE : ICON_VOL, 'Bật / Tắt tiếng (M)');
+    btnMute.onclick = () => {
+      video.muted = !video.muted;
+      btnMute.innerHTML = video.muted ? ICON_MUTE : ICON_VOL;
+    };
+    const btnFit = mkBtn(ICON_FIT, 'Căn khít tỉ lệ gốc (R)');
+    btnFit.onclick = () => fitWindow(pipWin, video, 'width', true);
+    const btnBack = mkBtn(ICON_BACK, 'Quay lại tab YouTube', 'back');
+    btnBack.onclick = () => pipWin.close();
 
+    rightGrp.appendChild(btnRate);
+    rightGrp.appendChild(btnMute);
+    rightGrp.appendChild(btnFit);
+    rightGrp.appendChild(btnBack);
     bar.appendChild(leftGrp);
     bar.appendChild(rightGrp);
-    pipWin.document.body.appendChild(bar);
+    controls.appendChild(bar);
+    pipWin.document.body.appendChild(controls);
     if (drawer) pipWin.document.body.appendChild(drawer);
+
+    // Corner resize grip locked to video aspect ratio
+    const grip = pipWin.document.createElement('div');
+    grip.className = 'crb-pip-grip';
+    grip.innerHTML = ICON_GRIP;
+    grip.title = 'Kéo để đổi kích thước khóa tỉ lệ';
+    pipWin.document.body.appendChild(grip);
+    let dragging = false, sx = 0, sy = 0, sw = 0, sr = 16 / 9;
+    grip.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      dragging = true; sx = e.screenX; sy = e.screenY; sw = pipWin.innerWidth; sr = getVideoRatio(video);
+      grip.setPointerCapture(e.pointerId);
+    });
+    pipWin.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = e.screenX - sx, dy = e.screenY - sy;
+      const proj = Math.abs(dx) >= Math.abs(dy * sr) ? dx : dy * sr;
+      resizeToWidth(pipWin, video, sw + proj, Boolean(drawer && drawer.classList.contains('open')));
+    });
+    pipWin.addEventListener('pointerup', () => { dragging = false; });
+
+    // Auto-snap aspect ratio when user resizes ANY window edge/corner!
+    pipWin.addEventListener('resize', () => {
+      if (dragging || Date.now() < ignoreResizeUntil) return;
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => fitWindow(pipWin, video, 'auto', false), 140);
+    });
+
+    // Live UI sync
+    const syncPlay = () => { btnPlay.innerHTML = video.paused ? ICON_PLAY : ICON_PAUSE; };
+    const syncTime = () => {
+      if (!draggingSeek && Number.isFinite(video.duration) && video.duration > 0) {
+        seek.value = String(Math.round((video.currentTime / video.duration) * 1000));
+        tCur.textContent = fmtTime(video.currentTime);
+        tDur.textContent = fmtTime(video.duration);
+      }
+    };
+    const syncMeta = () => {
+      syncTime();
+      refreshHeader();
+      const nextRatio = getVideoRatio(video);
+      if (Math.abs(nextRatio - lastRatio) > 0.03) fitWindow(pipWin, video, 'width', true);
+    };
+    const syncVol = () => { btnMute.innerHTML = video.muted ? ICON_MUTE : ICON_VOL; };
+    const onEnd = () => { if (isPlaylist) setTimeout(() => clickPlaylistOffset(1), 400); };
+
+    video.addEventListener('play', syncPlay);
+    video.addEventListener('pause', syncPlay);
+    video.addEventListener('timeupdate', syncTime);
+    video.addEventListener('loadedmetadata', syncMeta);
+    video.addEventListener('volumechange', syncVol);
+    video.addEventListener('ended', onEnd);
 
     pipWin.addEventListener('keydown', (e) => {
       if (e.code === 'Space') { e.preventDefault(); btnPlay.click(); }
-      else if (e.key === 'ArrowLeft') btnBack5.click();
-      else if (e.key === 'ArrowRight') btnFwd5.click();
+      else if (e.key === 'ArrowLeft') { video.currentTime = Math.max(0, video.currentTime - 5); }
+      else if (e.key === 'ArrowRight') { video.currentTime = Math.min(video.duration || 0, video.currentTime + 5); }
       else if (e.key.toLowerCase() === 'r') btnFit.click();
+      else if (e.key.toLowerCase() === 'm') btnMute.click();
     });
 
-    const onEnd = () => { if (isPlaylist) setTimeout(() => clickPlaylistOffset(1), 400); };
-    video.addEventListener('ended', onEnd);
+    // Snap cleanly once CSS loads & exact chromeHeight is measured
+    setTimeout(() => fitWindow(pipWin, video, 'width', true), 120);
 
     pipWin.addEventListener('pagehide', () => {
-      video.removeEventListener('play', syncPlayIcon);
-      video.removeEventListener('pause', syncPlayIcon);
+      video.removeEventListener('play', syncPlay);
+      video.removeEventListener('pause', syncPlay);
+      video.removeEventListener('timeupdate', syncTime);
+      video.removeEventListener('loadedmetadata', syncMeta);
+      video.removeEventListener('volumechange', syncVol);
       video.removeEventListener('ended', onEnd);
       restoreVideo();
     });
   }
 
   function injectYouTubeButton() {
-    // 1. Inside player control bar (visible on hover / fullscreen)
     const controls = document.querySelector('.ytp-right-controls');
     if (controls && !controls.querySelector('#crb-yt-pip-btn')) {
       const btn = document.createElement('button');
@@ -247,7 +439,6 @@
       controls.insertBefore(btn, controls.firstChild);
     }
 
-    // 2. Always-visible crisp PiP button right next to Share / Download / Save
     const actionsRow = document.querySelector('ytd-watch-metadata #actions ytd-menu-renderer #top-level-buttons-computed') ||
       document.querySelector('ytd-watch-metadata #top-level-buttons-computed');
     if (actionsRow) {
@@ -259,24 +450,7 @@
         ab.id = 'crb-yt-pip-action-btn';
         ab.type = 'button';
         ab.title = isPl ? 'Mở cửa sổ nổi kèm danh sách phát (Alt+P)' : 'Mở cửa sổ nổi PiP (Alt+P)';
-        ab.style.cssText = [
-          'display:inline-flex',
-          'align-items:center',
-          'gap:6px',
-          'height:36px',
-          'padding:0 14px',
-          'margin-left:8px',
-          'border:none',
-          'border-radius:18px',
-          'background:#2563eb',
-          'color:#fff',
-          'font-family:"Segoe UI Variable Text","Segoe UI",Roboto,Arial,sans-serif',
-          'font-size:13px',
-          'font-weight:600',
-          'cursor:pointer',
-          'white-space:nowrap',
-          'flex-shrink:0'
-        ].join(';');
+        ab.style.cssText = 'display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px;margin-left:8px;border:none;border-radius:18px;background:#2563eb;color:#fff;font-family:"Segoe UI Variable Text","Segoe UI",Roboto,Arial,sans-serif;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0;';
         ab.innerHTML = `${ICON_PIP.replace('<svg ', '<svg width="16" height="16" ')}<span>${wantLabel}</span>`;
         ab.onmouseenter = () => { ab.style.background = '#1d4ed8'; };
         ab.onmouseleave = () => { ab.style.background = '#2563eb'; };
@@ -286,41 +460,6 @@
         const sp = ab.querySelector('span');
         if (sp && sp.textContent !== wantLabel) sp.textContent = wantLabel;
       }
-    }
-
-    // 3. Also show compact floating PiP badge in top-right corner of #movie_player on hover
-    const player = document.querySelector('#movie_player');
-    if (player && !player.querySelector('#crb-yt-pip-corner')) {
-      const cb = document.createElement('button');
-      cb.id = 'crb-yt-pip-corner';
-      cb.type = 'button';
-      cb.title = 'Cửa sổ nổi PiP (Alt+P)';
-      cb.style.cssText = [
-        'position:absolute',
-        'top:12px',
-        'right:12px',
-        'z-index:60',
-        'height:30px',
-        'padding:0 10px',
-        'border-radius:999px',
-        'border:1px solid #363c4a',
-        'background:rgba(24,27,34,0.92)',
-        'color:#f3f4f6',
-        'font-family:"Segoe UI",Roboto,sans-serif',
-        'font-size:12px',
-        'font-weight:600',
-        'display:inline-flex',
-        'align-items:center',
-        'gap:5px',
-        'cursor:pointer',
-        'opacity:0',
-        'transition:opacity .15s ease'
-      ].join(';');
-      cb.innerHTML = `${ICON_PIP.replace('<svg ', '<svg width="14" height="14" ')}<span>PiP</span>`;
-      cb.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openSmartYouTubePiP(); };
-      player.addEventListener('pointerenter', () => { cb.style.opacity = '1'; });
-      player.addEventListener('pointerleave', () => { cb.style.opacity = '0'; });
-      player.appendChild(cb);
     }
   }
 
