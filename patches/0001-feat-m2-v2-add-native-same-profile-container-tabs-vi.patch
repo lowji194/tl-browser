@@ -1,0 +1,1186 @@
+From 286e8615b11640248404d93c63d7d7986e0b96cc Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 13:33:31 +0700
+Subject: [PATCH] feat(m2-v2): add native same-profile container tabs via
+ StoragePartition + per-tab proxy + badge UI
+
+---
+ chrome/browser/crb_containers/BUILD.gn        |  55 ++++
+ .../crb_containers/container_opener.cc        | 184 ++++++++++++
+ .../browser/crb_containers/container_opener.h |  40 +++
+ .../crb_containers/container_registry.cc      | 280 ++++++++++++++++++
+ .../crb_containers/container_registry.h       |  54 ++++
+ .../crb_containers/container_tab_data.cc      |  28 ++
+ .../crb_containers/container_tab_data.h       |  49 +++
+ .../container_toolbar_button.cc               | 149 ++++++++++
+ .../crb_containers/container_toolbar_button.h |  62 ++++
+ chrome/browser/net/BUILD.gn                   |   1 +
+ .../net/profile_network_context_service.cc    |  24 ++
+ chrome/browser/ui/BUILD.gn                    |   1 +
+ chrome/browser/ui/startup/BUILD.gn            |   1 +
+ .../startup/startup_browser_creator_impl.cc   |   8 +
+ chrome/browser/ui/tab_ui_helper.cc            |  13 +-
+ chrome/browser/ui/views/toolbar/BUILD.gn      |   1 +
+ .../browser/ui/views/toolbar/toolbar_view.cc  |   3 +
+ chrome/common/chrome_switches.h               |   7 +
+ 18 files changed, 957 insertions(+), 3 deletions(-)
+ create mode 100644 chrome/browser/crb_containers/BUILD.gn
+ create mode 100644 chrome/browser/crb_containers/container_opener.cc
+ create mode 100644 chrome/browser/crb_containers/container_opener.h
+ create mode 100644 chrome/browser/crb_containers/container_registry.cc
+ create mode 100644 chrome/browser/crb_containers/container_registry.h
+ create mode 100644 chrome/browser/crb_containers/container_tab_data.cc
+ create mode 100644 chrome/browser/crb_containers/container_tab_data.h
+ create mode 100644 chrome/browser/crb_containers/container_toolbar_button.cc
+ create mode 100644 chrome/browser/crb_containers/container_toolbar_button.h
+
+diff --git a/chrome/browser/crb_containers/BUILD.gn b/chrome/browser/crb_containers/BUILD.gn
+new file mode 100644
+index 0000000000..e2749d4236
+--- /dev/null
++++ b/chrome/browser/crb_containers/BUILD.gn
+@@ -0,0 +1,55 @@
++# Copyright 2026 CRBrowser Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++source_set("crb_containers") {
++  sources = [
++    "container_registry.cc",
++    "container_registry.h",
++    "container_tab_data.cc",
++    "container_tab_data.h",
++  ]
++
++  public_deps = [
++    "//base",
++    "//content/public/browser",
++    "//skia",
++    "//url",
++  ]
++
++  deps = [
++    "//chrome/common",
++    "//crypto",
++    "//net",
++  ]
++}
++
++source_set("crb_containers_ui") {
++  sources = [
++    "container_opener.cc",
++    "container_opener.h",
++    "container_toolbar_button.cc",
++    "container_toolbar_button.h",
++  ]
++
++  public_deps = [
++    ":crb_containers",
++    "//base",
++    "//chrome/browser/ui/tabs:tab_strip_model_observer",
++    "//ui/views",
++  ]
++
++  deps = [
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/ui:browser_window_header",
++    "//chrome/browser/ui/browser_window",
++    "//chrome/browser/ui/tabs:tab_strip",
++    "//chrome/common",
++    "//content/public/browser",
++    "//ui/base",
++    "//ui/color",
++    "//ui/gfx",
++    "//ui/menus",
++    "//url",
++  ]
++}
+diff --git a/chrome/browser/crb_containers/container_opener.cc b/chrome/browser/crb_containers/container_opener.cc
+new file mode 100644
+index 0000000000..68344d790b
+--- /dev/null
++++ b/chrome/browser/crb_containers/container_opener.cc
+@@ -0,0 +1,184 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/container_opener.h"
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/command_line.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/json/json_writer.h"
++#include "base/strings/string_split.h"
++#include "base/values.h"
++#include "chrome/browser/crb_containers/container_registry.h"
++#include "chrome/browser/crb_containers/container_tab_data.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/common/chrome_switches.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/site_instance.h"
++#include "content/public/browser/storage_partition_config.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/page_transition_types.h"
++#include "url/gurl.h"
++
++namespace crb_containers {
++
++void OpenTabInContainer(BrowserWindowInterface* browser,
++                        const std::string& container_id,
++                        const GURL& url,
++                        bool foreground) {
++  if (!browser || !browser->GetProfile() || !browser->GetTabStripModel()) {
++    return;
++  }
++  Profile* profile = browser->GetProfile();
++  std::optional<ContainerSpec> spec =
++      FindContainer(profile->GetPath(), container_id);
++  const std::string name = spec ? spec->name : container_id;
++  const std::string badge = spec ? spec->badge : container_id.substr(0, 2);
++  const SkColor color = spec ? spec->color : SkColorSetRGB(59, 130, 246);
++  const bool in_memory = spec ? spec->in_memory : false;
++
++  const GURL target_url = url.is_valid() ? url : GURL("about:blank");
++
++  const content::StoragePartitionConfig partition_config =
++      content::StoragePartitionConfig::Create(profile, kPartitionDomain,
++                                              container_id, in_memory);
++  scoped_refptr<content::SiteInstance> site_instance =
++      content::SiteInstance::CreateForFixedStoragePartition(
++          profile, target_url, partition_config);
++
++  content::WebContents::CreateParams create_params(profile,
++                                                   std::move(site_instance));
++  std::unique_ptr<content::WebContents> web_contents =
++      content::WebContents::Create(create_params);
++  if (!web_contents) {
++    return;
++  }
++
++  ContainerTabData::CreateForWebContents(web_contents.get(), container_id, name,
++                                         badge, color, in_memory);
++
++  content::WebContents* raw_wc = web_contents.get();
++  browser->GetTabStripModel()->AppendWebContents(std::move(web_contents),
++                                                 foreground);
++
++  if (target_url != GURL("about:blank")) {
++    content::NavigationController::LoadURLParams load_params(target_url);
++    load_params.transition_type = ui::PAGE_TRANSITION_TYPED;
++    raw_wc->GetController().LoadURLWithParams(load_params);
++  }
++
++  WriteContainerStateFileIfRequested(browser);
++}
++
++void MaybeOpenContainersFromCommandLine(
++    BrowserWindowInterface* browser,
++    const base::CommandLine& command_line) {
++  if (!browser || !command_line.HasSwitch(switches::kCrbOpenContainers)) {
++    return;
++  }
++  const std::string raw =
++      command_line.GetSwitchValueASCII(switches::kCrbOpenContainers);
++  bool opened_any = false;
++  for (std::string_view entry : base::SplitStringPiece(
++           raw, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    const size_t eq = entry.find('=');
++    if (eq == std::string_view::npos) {
++      continue;
++    }
++    std::string id(entry.substr(0, eq));
++    std::string url_str(entry.substr(eq + 1));
++    if (id.empty()) {
++      continue;
++    }
++    GURL url(url_str);
++    if (!url.is_valid()) {
++      url = GURL("about:blank");
++    }
++    OpenTabInContainer(browser, id, url, /*foreground=*/true);
++    opened_any = true;
++  }
++  if (opened_any) {
++    // Close the initial empty non-container tab if there are now container tabs
++    // so the user immediately sees the clean container tab strip.
++    TabStripModel* model = browser->GetTabStripModel();
++    if (model && model->count() > 1) {
++      content::WebContents* first = model->GetWebContentsAt(0);
++      if (first && !ContainerTabData::FromWebContents(first) &&
++          (first->GetVisibleURL().is_empty() ||
++           first->GetVisibleURL() == GURL("chrome://newtab/") ||
++           first->GetVisibleURL() == GURL("about:blank"))) {
++        model->CloseWebContentsAt(0, TabCloseTypes::CLOSE_NONE);
++      }
++    }
++    WriteContainerStateFileIfRequested(browser);
++  }
++}
++
++void WriteContainerStateFileIfRequested(BrowserWindowInterface* browser) {
++  const auto* cmd = base::CommandLine::ForCurrentProcess();
++  if (!browser || !cmd || !cmd->HasSwitch(switches::kCrbContainerStateFile)) {
++    return;
++  }
++  const base::FilePath state_file =
++      cmd->GetSwitchValuePath(switches::kCrbContainerStateFile);
++  if (state_file.empty()) {
++    return;
++  }
++  Profile* profile = browser->GetProfile();
++  TabStripModel* model = browser->GetTabStripModel();
++  if (!profile || !model) {
++    return;
++  }
++
++  base::DictValue root;
++  root.Set("profile_path", profile->GetPath().AsUTF8Unsafe());
++  root.Set("tab_count", model->count());
++  root.Set("active_index", model->active_index());
++
++  base::ListValue tabs;
++  for (int i = 0; i < model->count(); ++i) {
++    content::WebContents* wc = model->GetWebContentsAt(i);
++    if (!wc) {
++      continue;
++    }
++    base::DictValue t;
++    t.Set("index", i);
++    t.Set("url", wc->GetVisibleURL().spec());
++    if (auto* data = ContainerTabData::FromWebContents(wc)) {
++      t.Set("container_id", data->container_id());
++      t.Set("badge", data->badge());
++      t.Set("in_memory", data->in_memory());
++      const base::FilePath rel =
++          ComputePartitionRelativePath(data->container_id());
++      t.Set("partition_path", rel.AsUTF8Unsafe());
++      const std::string proxy =
++          GetProxyServerForPartitionPath(profile->GetPath(), rel);
++      t.Set("proxy_mode", proxy.empty() ? "default" : "fixed_server");
++    } else {
++      t.Set("container_id", "");
++      t.Set("badge", "");
++      t.Set("in_memory", false);
++      t.Set("partition_path", "default");
++      t.Set("proxy_mode", "default");
++    }
++    tabs.Append(std::move(t));
++  }
++  root.Set("tabs", std::move(tabs));
++
++  std::string json;
++  if (base::JSONWriter::WriteWithOptions(
++          root, base::JSONWriter::OPTIONS_PRETTY_PRINT, &json)) {
++    base::CreateDirectory(state_file.DirName());
++    base::WriteFile(state_file, json);
++  }
++}
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/container_opener.h b/chrome/browser/crb_containers/container_opener.h
+new file mode 100644
+index 0000000000..12488bc3fe
+--- /dev/null
++++ b/chrome/browser/crb_containers/container_opener.h
+@@ -0,0 +1,40 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_OPENER_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_OPENER_H_
++
++#include <string>
++
++class BrowserWindowInterface;
++class GURL;
++
++namespace base {
++class CommandLine;
++}  // namespace base
++
++namespace crb_containers {
++
++// Opens a new tab inside the SAME Chromium window and SAME Profile, backed by
++// an isolated StoragePartition (cookie/localStorage/IndexedDB/Cache/
++// ServiceWorker/SharedWorker/NetworkContext) bound to |container_id|.
++// Preserved across navigations via SiteInstance::CreateForFixedStoragePartition.
++void OpenTabInContainer(BrowserWindowInterface* browser,
++                        const std::string& container_id,
++                        const GURL& url,
++                        bool foreground = true);
++
++// Handles CLI flag --crb-open-containers=id1=url1,id2=url2,... by opening each
++// tab inside the existing browser window/profile with its own container.
++// Also writes --crb-container-state-file if specified.
++void MaybeOpenContainersFromCommandLine(BrowserWindowInterface* browser,
++                                        const base::CommandLine& command_line);
++
++// Writes current window/tab container metadata JSON (no secrets/cookies) to
++// --crb-container-state-file if specified on command line.
++void WriteContainerStateFileIfRequested(BrowserWindowInterface* browser);
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_OPENER_H_
+diff --git a/chrome/browser/crb_containers/container_registry.cc b/chrome/browser/crb_containers/container_registry.cc
+new file mode 100644
+index 0000000000..54fd05eb39
+--- /dev/null
++++ b/chrome/browser/crb_containers/container_registry.cc
+@@ -0,0 +1,280 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/container_registry.h"
++
++#include <array>
++#include <cstdint>
++#include <map>
++#include <utility>
++
++#include "base/command_line.h"
++#include "base/containers/span.h"
++#include "base/files/file_util.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
++#include "base/strings/string_util.h"
++#include "base/strings/stringprintf.h"
++#include "base/synchronization/lock.h"
++#include "base/values.h"
++#include "chrome/common/chrome_switches.h"
++#include "crypto/hash.h"
++
++namespace crb_containers {
++
++namespace {
++
++constexpr size_t kPartitionNameHashBytes = 6;
++constexpr char kStoreFileName[] = "crb_containers.json";
++
++std::string ColorToHex(SkColor color) {
++  return base::StringPrintf("#%02X%02X%02X", SkColorGetR(color),
++                            SkColorGetG(color), SkColorGetB(color));
++}
++
++SkColor HexToColor(const std::string& hex, SkColor fallback) {
++  std::string s = hex;
++  if (!s.empty() && s[0] == '#') {
++    s = s.substr(1);
++  }
++  if (s.size() != 6) {
++    return fallback;
++  }
++  uint32_t value = 0;
++  if (!base::HexStringToUInt(s, &value)) {
++    return fallback;
++  }
++  return SkColorSetRGB((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF);
++}
++
++std::vector<ContainerSpec> DefaultContainers() {
++  return {
++      {"personal", "Cá nhân", "P", SkColorSetRGB(59, 130, 246), false, true,
++       ""},
++      {"shop1", "Shop 1", "S1", SkColorSetRGB(16, 185, 129), false, false, ""},
++      {"shop2", "Shop 2", "S2", SkColorSetRGB(245, 158, 11), false, false, ""},
++      {"work", "Công việc", "W", SkColorSetRGB(139, 92, 246), false, false, ""},
++      {"private", "Ẩn danh", "I", SkColorSetRGB(239, 68, 68), true, true, ""},
++  };
++}
++
++constexpr std::array<SkColor, 6> kPalette = {
++    SkColorSetRGB(14, 165, 233),  SkColorSetRGB(236, 72, 153),
++    SkColorSetRGB(20, 184, 166),  SkColorSetRGB(249, 115, 22),
++    SkColorSetRGB(99, 102, 241),  SkColorSetRGB(132, 204, 22),
++};
++
++std::map<std::string, std::string> ParseCliProxyOverrides() {
++  std::map<std::string, std::string> out;
++  const auto* cmd = base::CommandLine::ForCurrentProcess();
++  if (!cmd || !cmd->HasSwitch(switches::kCrbContainerProxy)) {
++    return out;
++  }
++  const std::string raw =
++      cmd->GetSwitchValueASCII(switches::kCrbContainerProxy);
++  for (std::string_view item : base::SplitStringPiece(
++           raw, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    const size_t eq = item.find('=');
++    if (eq == std::string_view::npos) {
++      continue;
++    }
++    std::string id(item.substr(0, eq));
++    std::string server(item.substr(eq + 1));
++    if (!id.empty() && !server.empty()) {
++      out[id] = server;
++    }
++  }
++  return out;
++}
++
++base::Lock& GetRegistryLock() {
++  static base::NoDestructor<base::Lock> lock;
++  return *lock;
++}
++
++std::map<base::FilePath, std::vector<ContainerSpec>>& GetCache() {
++  static base::NoDestructor<
++      std::map<base::FilePath, std::vector<ContainerSpec>>>
++      cache;
++  return *cache;
++}
++
++std::vector<ContainerSpec> LoadFromDiskLocked(
++    const base::FilePath& profile_path) {
++  const base::FilePath file = profile_path.AppendASCII(kStoreFileName);
++  std::string contents;
++  if (!base::ReadFileToString(file, &contents)) {
++    return DefaultContainers();
++  }
++  std::optional<base::Value> parsed =
++      base::JSONReader::Read(contents, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++  if (!parsed || !parsed->is_list()) {
++    return DefaultContainers();
++  }
++  std::vector<ContainerSpec> result;
++  for (const base::Value& entry : parsed->GetList()) {
++    if (!entry.is_dict()) {
++      continue;
++    }
++    const base::DictValue& dict = entry.GetDict();
++    const std::string* id = dict.FindString("id");
++    const std::string* name = dict.FindString("name");
++    const std::string* badge = dict.FindString("badge");
++    if (!id || id->empty() || !name || !badge) {
++      continue;
++    }
++    ContainerSpec spec;
++    spec.id = *id;
++    spec.name = *name;
++    spec.badge = *badge;
++    if (const std::string* color = dict.FindString("color")) {
++      spec.color = HexToColor(*color, spec.color);
++    }
++    spec.in_memory = dict.FindBool("in_memory").value_or(false);
++    spec.locked = dict.FindBool("locked").value_or(false);
++    if (const std::string* proxy = dict.FindString("proxy_server")) {
++      spec.proxy_server = *proxy;
++    }
++    result.push_back(std::move(spec));
++  }
++  return result.empty() ? DefaultContainers() : result;
++}
++
++void SaveToDiskLocked(const base::FilePath& profile_path,
++                      const std::vector<ContainerSpec>& list) {
++  if (profile_path.empty()) {
++    return;
++  }
++  base::ListValue arr;
++  for (const auto& s : list) {
++    base::DictValue d;
++    d.Set("id", s.id);
++    d.Set("name", s.name);
++    d.Set("badge", s.badge);
++    d.Set("color", ColorToHex(s.color));
++    d.Set("in_memory", s.in_memory);
++    d.Set("locked", s.locked);
++    if (!s.proxy_server.empty()) {
++      d.Set("proxy_server", s.proxy_server);
++    }
++    arr.Append(std::move(d));
++  }
++  std::string json;
++  if (base::JSONWriter::WriteWithOptions(
++          arr, base::JSONWriter::OPTIONS_PRETTY_PRINT, &json)) {
++    base::CreateDirectory(profile_path);
++    base::WriteFile(profile_path.AppendASCII(kStoreFileName), json);
++  }
++}
++
++std::vector<ContainerSpec>& EnsureLoadedLocked(
++    const base::FilePath& profile_path) {
++  auto& cache = GetCache();
++  auto it = cache.find(profile_path);
++  if (it == cache.end()) {
++    auto loaded = LoadFromDiskLocked(profile_path);
++    it = cache.emplace(profile_path, std::move(loaded)).first;
++  }
++  return it->second;
++}
++
++}  // namespace
++
++base::FilePath ComputePartitionRelativePath(const std::string& container_id) {
++  auto hash = crypto::hash::Sha256(container_id);
++  auto truncated = base::span(hash).first<kPartitionNameHashBytes>();
++  return base::FilePath(FILE_PATH_LITERAL("Storage"))
++      .Append(FILE_PATH_LITERAL("ext"))
++      .AppendASCII(kPartitionDomain)
++      .AppendASCII(base::HexEncode(truncated));
++}
++
++std::vector<ContainerSpec> GetContainers(const base::FilePath& profile_path) {
++  base::AutoLock auto_lock(GetRegistryLock());
++  return EnsureLoadedLocked(profile_path);
++}
++
++std::optional<ContainerSpec> FindContainer(const base::FilePath& profile_path,
++                                           const std::string& container_id) {
++  base::AutoLock auto_lock(GetRegistryLock());
++  const auto& list = EnsureLoadedLocked(profile_path);
++  for (const auto& s : list) {
++    if (s.id == container_id) {
++      return s;
++    }
++  }
++  return std::nullopt;
++}
++
++ContainerSpec AddNextContainer(const base::FilePath& profile_path) {
++  base::AutoLock auto_lock(GetRegistryLock());
++  auto& list = EnsureLoadedLocked(profile_path);
++  int next_num = 3;
++  while (true) {
++    const std::string cand = "shop" + base::NumberToString(next_num);
++    bool exists = false;
++    for (const auto& s : list) {
++      if (s.id == cand) {
++        exists = true;
++        break;
++      }
++    }
++    if (!exists) {
++      break;
++    }
++    ++next_num;
++  }
++  ContainerSpec spec;
++  spec.id = "shop" + base::NumberToString(next_num);
++  spec.name = "Session " + base::NumberToString(next_num);
++  spec.badge = "S" + base::NumberToString(next_num);
++  spec.color = kPalette[static_cast<size_t>(next_num) % kPalette.size()];
++  spec.in_memory = false;
++  spec.locked = false;
++
++  // Insert right before "private" so incognito always stays last.
++  auto insert_pos = list.end();
++  for (auto it = list.begin(); it != list.end(); ++it) {
++    if (it->id == "private") {
++      insert_pos = it;
++      break;
++    }
++  }
++  list.insert(insert_pos, spec);
++  SaveToDiskLocked(profile_path, list);
++  return spec;
++}
++
++std::string GetProxyServerForPartitionPath(
++    const base::FilePath& profile_path,
++    const base::FilePath& relative_partition_path) {
++  if (relative_partition_path.empty()) {
++    return std::string();
++  }
++  const auto overrides = ParseCliProxyOverrides();
++  base::AutoLock auto_lock(GetRegistryLock());
++  const auto& list = EnsureLoadedLocked(profile_path);
++  for (const auto& spec : list) {
++    const base::FilePath expected = ComputePartitionRelativePath(spec.id);
++    if (relative_partition_path == expected) {
++      auto it = overrides.find(spec.id);
++      if (it != overrides.end()) {
++        return it->second;
++      }
++      return spec.proxy_server;
++    }
++  }
++  // Check any arbitrary CLI-specified container ID.
++  for (const auto& [id, server] : overrides) {
++    if (relative_partition_path == ComputePartitionRelativePath(id)) {
++      return server;
++    }
++  }
++  return std::string();
++}
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/container_registry.h b/chrome/browser/crb_containers/container_registry.h
+new file mode 100644
+index 0000000000..b09ad50050
+--- /dev/null
++++ b/chrome/browser/crb_containers/container_registry.h
+@@ -0,0 +1,54 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_REGISTRY_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_REGISTRY_H_
++
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "third_party/skia/include/core/SkColor.h"
++
++namespace crb_containers {
++
++inline constexpr char kPartitionDomain[] = "crb_container";
++
++struct ContainerSpec {
++  std::string id;
++  std::string name;
++  std::string badge;
++  SkColor color = SkColorSetRGB(59, 130, 246);
++  bool in_memory = false;
++  bool locked = false;
++  std::string proxy_server;
++};
++
++// Returns Chromium's exact relative StoragePartition path for a container ID:
++//   Storage/ext/crb_container/<hex(first 6 bytes of SHA256(container_id))>
++base::FilePath ComputePartitionRelativePath(const std::string& container_id);
++
++// Loads (or initializes defaults matching the single-window container model)
++// from <profile_path>/crb_containers.json.
++std::vector<ContainerSpec> GetContainers(const base::FilePath& profile_path);
++
++// Looks up a container by ID (returns std::nullopt if missing).
++std::optional<ContainerSpec> FindContainer(const base::FilePath& profile_path,
++                                           const std::string& container_id);
++
++// Adds a new persistent container (e.g. "s3", "S3", "Session 3") and persists
++// it to <profile_path>/crb_containers.json.
++ContainerSpec AddNextContainer(const base::FilePath& profile_path);
++
++// Looks up a configured proxy server for a StoragePartition relative path.
++// Applies CLI --crb-container-proxy overrides (format: id1:url,id2:url) as well
++// as persisted container proxy settings. Returns empty string if default.
++std::string GetProxyServerForPartitionPath(
++    const base::FilePath& profile_path,
++    const base::FilePath& relative_partition_path);
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_REGISTRY_H_
+diff --git a/chrome/browser/crb_containers/container_tab_data.cc b/chrome/browser/crb_containers/container_tab_data.cc
+new file mode 100644
+index 0000000000..e1a4107d76
+--- /dev/null
++++ b/chrome/browser/crb_containers/container_tab_data.cc
+@@ -0,0 +1,28 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/container_tab_data.h"
++
++#include <utility>
++
++namespace crb_containers {
++
++ContainerTabData::ContainerTabData(content::WebContents* contents,
++                                   std::string container_id,
++                                   std::string display_name,
++                                   std::string badge,
++                                   SkColor accent_color,
++                                   bool in_memory)
++    : content::WebContentsUserData<ContainerTabData>(*contents),
++      container_id_(std::move(container_id)),
++      display_name_(std::move(display_name)),
++      badge_(std::move(badge)),
++      accent_color_(accent_color),
++      in_memory_(in_memory) {}
++
++ContainerTabData::~ContainerTabData() = default;
++
++WEB_CONTENTS_USER_DATA_KEY_IMPL(ContainerTabData);
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/container_tab_data.h b/chrome/browser/crb_containers/container_tab_data.h
+new file mode 100644
+index 0000000000..317cc6fa50
+--- /dev/null
++++ b/chrome/browser/crb_containers/container_tab_data.h
+@@ -0,0 +1,49 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_TAB_DATA_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_TAB_DATA_H_
++
++#include <string>
++
++#include "content/public/browser/web_contents_user_data.h"
++#include "third_party/skia/include/core/SkColor.h"
++
++namespace crb_containers {
++
++// Attached to each WebContents running inside a CRBrowser container
++// (StoragePartitionConfig with partition_domain == "crb_container").
++// Never mutates the web page's DOM or document.title.
++class ContainerTabData : public content::WebContentsUserData<ContainerTabData> {
++ public:
++  ~ContainerTabData() override;
++
++  const std::string& container_id() const { return container_id_; }
++  const std::string& display_name() const { return display_name_; }
++  const std::string& badge() const { return badge_; }
++  SkColor accent_color() const { return accent_color_; }
++  bool in_memory() const { return in_memory_; }
++
++ private:
++  friend class content::WebContentsUserData<ContainerTabData>;
++
++  ContainerTabData(content::WebContents* contents,
++                   std::string container_id,
++                   std::string display_name,
++                   std::string badge,
++                   SkColor accent_color,
++                   bool in_memory);
++
++  std::string container_id_;
++  std::string display_name_;
++  std::string badge_;
++  SkColor accent_color_;
++  bool in_memory_;
++
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_TAB_DATA_H_
+diff --git a/chrome/browser/crb_containers/container_toolbar_button.cc b/chrome/browser/crb_containers/container_toolbar_button.cc
+new file mode 100644
+index 0000000000..d1d41ea4c5
+--- /dev/null
++++ b/chrome/browser/crb_containers/container_toolbar_button.cc
+@@ -0,0 +1,149 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/container_toolbar_button.h"
++
++#include <memory>
++#include <string>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/crb_containers/container_opener.h"
++#include "chrome/browser/crb_containers/container_tab_data.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/mojom/menu_source_type.mojom.h"
++#include "ui/gfx/geometry/insets.h"
++#include "ui/gfx/geometry/size.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/background.h"
++#include "ui/views/border.h"
++#include "ui/views/controls/menu/menu_runner.h"
++#include "url/gurl.h"
++
++namespace crb_containers {
++
++namespace {
++
++constexpr int kCommandAddContainer = 50000;
++constexpr int kCommandOpenBase = 51000;
++constexpr int kButtonHeight = 28;
++constexpr int kButtonMinWidth = 34;
++
++}  // namespace
++
++ContainerToolbarButton::ContainerToolbarButton(BrowserWindowInterface* browser)
++    : views::LabelButton(
++          base::BindRepeating(&ContainerToolbarButton::OnButtonPressed,
++                              base::Unretained(this)),
++          u"P"),
++      browser_(browser) {
++  SetHorizontalAlignment(gfx::ALIGN_CENTER);
++  SetMinSize(gfx::Size(kButtonMinWidth, kButtonHeight));
++  SetPreferredSize(gfx::Size(kButtonMinWidth, kButtonHeight));
++  SetTooltipText(u"Hồ sơ & Session (tách cookie theo tab)");
++  GetViewAccessibility().SetName(u"Hồ sơ & Session");
++
++  if (browser_ && browser_->GetTabStripModel()) {
++    browser_->GetTabStripModel()->AddObserver(this);
++  }
++  UpdateBadgeForActiveTab();
++}
++
++ContainerToolbarButton::~ContainerToolbarButton() {
++  if (browser_ && browser_->GetTabStripModel()) {
++    browser_->GetTabStripModel()->RemoveObserver(this);
++  }
++}
++
++void ContainerToolbarButton::OnTabStripModelChanged(
++    TabStripModel* /*tab_strip_model*/,
++    const TabStripModelChange& /*change*/,
++    const TabStripSelectionChange& selection) {
++  if (selection.active_tab_changed()) {
++    UpdateBadgeForActiveTab();
++  }
++}
++
++void ContainerToolbarButton::UpdateBadgeForActiveTab() {
++  std::string badge = "P";
++  SkColor accent = SkColorSetRGB(59, 130, 246);
++  std::string tip = "Session: Mặc định (bấm để mở tab session mới)";
++
++  if (browser_ && browser_->GetTabStripModel()) {
++    content::WebContents* wc =
++        browser_->GetTabStripModel()->GetActiveWebContents();
++    if (wc) {
++      if (auto* data = ContainerTabData::FromWebContents(wc)) {
++        badge = data->badge();
++        accent = data->accent_color();
++        tip = "Session: " + data->display_name() + " [" + badge +
++              "] — bấm để mở tab session mới";
++      }
++    }
++  }
++
++  SetText(base::UTF8ToUTF16(badge));
++  SetEnabledTextColors(accent);
++  SetTooltipText(base::UTF8ToUTF16(tip));
++  SetBorder(views::CreateRoundedRectBorder(2, kButtonHeight / 2,
++                                           gfx::Insets::VH(2, 8), accent));
++  SetBackground(views::CreateRoundedRectBackground(
++      SkColorSetA(accent, 0x24), kButtonHeight / 2));
++}
++
++void ContainerToolbarButton::OnButtonPressed() {
++  if (!browser_ || !browser_->GetProfile()) {
++    return;
++  }
++  menu_containers_ = GetContainers(browser_->GetProfile()->GetPath());
++  menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++
++  for (size_t i = 0; i < menu_containers_.size(); ++i) {
++    const auto& s = menu_containers_[i];
++    std::string label = "[" + s.badge + "]  " + s.name;
++    if (s.in_memory) {
++      label += "  (Xóa khi đóng)";
++    }
++    menu_model_->AddItem(kCommandOpenBase + static_cast<int>(i),
++                         base::UTF8ToUTF16(label));
++  }
++  menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  menu_model_->AddItem(kCommandAddContainer, u"+ Thêm session mới");
++
++  menu_runner_ = std::make_unique<views::MenuRunner>(
++      menu_model_.get(), views::MenuRunner::HAS_MNEMONICS);
++  menu_runner_->RunMenuAt(
++      GetWidget(), nullptr, GetAnchorBoundsInScreen(),
++      views::MenuAnchorPosition::kTopRight, ui::mojom::MenuSourceType::kMouse);
++}
++
++void ContainerToolbarButton::ExecuteCommand(int command_id,
++                                            int /*event_flags*/) {
++  if (!browser_ || !browser_->GetProfile()) {
++    return;
++  }
++  if (command_id == kCommandAddContainer) {
++    ContainerSpec added = AddNextContainer(browser_->GetProfile()->GetPath());
++    OpenTabInContainer(browser_, added.id, GURL("chrome://newtab/"),
++                       /*foreground=*/true);
++    return;
++  }
++  if (command_id >= kCommandOpenBase &&
++      command_id <
++          kCommandOpenBase + static_cast<int>(menu_containers_.size())) {
++    const size_t idx = static_cast<size_t>(command_id - kCommandOpenBase);
++    OpenTabInContainer(browser_, menu_containers_[idx].id,
++                       GURL("chrome://newtab/"), /*foreground=*/true);
++  }
++}
++
++BEGIN_METADATA(ContainerToolbarButton)
++END_METADATA
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/container_toolbar_button.h b/chrome/browser/crb_containers/container_toolbar_button.h
+new file mode 100644
+index 0000000000..54e6b57faa
+--- /dev/null
++++ b/chrome/browser/crb_containers/container_toolbar_button.h
+@@ -0,0 +1,62 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_TOOLBAR_BUTTON_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_TOOLBAR_BUTTON_H_
++
++#include <memory>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "chrome/browser/crb_containers/container_registry.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/menus/simple_menu_model.h"
++#include "ui/views/controls/button/label_button.h"
++
++class BrowserWindowInterface;
++
++namespace views {
++class MenuRunner;
++}  // namespace views
++
++namespace crb_containers {
++
++// Circular/pill badge button in the toolbar (right next to the profile button)
++// showing the active tab's container badge (e.g. "P", "S1", "S2", "W", "I").
++// Clicking opens the "Hồ sơ & Session" menu to open isolated container tabs
++// inside the SAME Chromium window and SAME Profile, or add a new session.
++class ContainerToolbarButton : public views::LabelButton,
++                               public TabStripModelObserver,
++                               public ui::SimpleMenuModel::Delegate {
++  METADATA_HEADER(ContainerToolbarButton, views::LabelButton)
++
++ public:
++  explicit ContainerToolbarButton(BrowserWindowInterface* browser);
++  ContainerToolbarButton(const ContainerToolbarButton&) = delete;
++  ContainerToolbarButton& operator=(const ContainerToolbarButton&) = delete;
++  ~ContainerToolbarButton() override;
++
++  // TabStripModelObserver:
++  void OnTabStripModelChanged(
++      TabStripModel* tab_strip_model,
++      const TabStripModelChange& change,
++      const TabStripSelectionChange& selection) override;
++
++  // ui::SimpleMenuModel::Delegate:
++  void ExecuteCommand(int command_id, int event_flags) override;
++
++ private:
++  void UpdateBadgeForActiveTab();
++  void OnButtonPressed();
++
++  raw_ptr<BrowserWindowInterface> browser_;
++  std::vector<ContainerSpec> menu_containers_;
++  std::unique_ptr<ui::SimpleMenuModel> menu_model_;
++  std::unique_ptr<views::MenuRunner> menu_runner_;
++};
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_TOOLBAR_BUTTON_H_
+diff --git a/chrome/browser/net/BUILD.gn b/chrome/browser/net/BUILD.gn
+index d6361372df..fce5a2abc2 100644
+--- a/chrome/browser/net/BUILD.gn
++++ b/chrome/browser/net/BUILD.gn
+@@ -172,6 +172,7 @@ source_set("impl") {
+   deps = [
+     ":key_pinning_proto",
+     "//base:build_time",
++    "//chrome/browser/crb_containers",
+     "//build/config/linux/dbus:buildflags",
+     "//chrome/browser:browser_features",
+     "//chrome/browser:browser_process",
+diff --git a/chrome/browser/net/profile_network_context_service.cc b/chrome/browser/net/profile_network_context_service.cc
+index 31b1f2b2b0..9fc5600a00 100644
+--- a/chrome/browser/net/profile_network_context_service.cc
++++ b/chrome/browser/net/profile_network_context_service.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/net/profile_network_context_service.h"
++#include "chrome/browser/crb_containers/container_registry.h"
+ 
+ #include <memory>
+ #include <optional>
+@@ -1475,6 +1476,29 @@ void ProfileNetworkContextService::ConfigureNetworkContextParamsInternal(
+ 
+   proxy_config_monitor_->AddToNetworkContextParams(network_context_params);
+ 
++#if BUILDFLAG(IS_WIN)
++  if (profile_) {
++    const std::string crb_proxy =
++        crb_containers::GetProxyServerForPartitionPath(
++            profile_->GetPath(), relative_partition_path);
++    if (!crb_proxy.empty()) {
++      net::ProxyConfig proxy_cfg;
++      proxy_cfg.proxy_rules().ParseFromString(crb_proxy);
++      const std::string bypass =
++          command_line->GetSwitchValueASCII("proxy-bypass-list");
++      if (!bypass.empty()) {
++        proxy_cfg.proxy_rules().bypass_rules.ParseFromString(bypass);
++      }
++      // Disconnect profile-wide proxy updates so this container stays locked
++      // to its own proxy configuration (fail-closed, no direct fallback).
++      network_context_params->proxy_config_client_receiver.reset();
++      network_context_params->initial_proxy_config =
++          net::ProxyConfigWithAnnotation(proxy_cfg,
++                                         MISSING_TRAFFIC_ANNOTATION);
++    }
++  }
++#endif  // BUILDFLAG(IS_WIN)
++
+   network_context_params->enable_certificate_reporting = true;
+ 
+   SCTReportingService* sct_reporting_service =
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index 8efc130eb6..3961591c60 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -239,6 +239,7 @@ if (!is_android) {
+     ]
+     deps = [
+       "//chrome/app:generated_resources",
++      "//chrome/browser/crb_containers",
+       "//chrome/browser/favicon",
+       "//chrome/browser/profiles:profile",
+       "//chrome/browser/resource_coordinator:mojo_bindings",
+diff --git a/chrome/browser/ui/startup/BUILD.gn b/chrome/browser/ui/startup/BUILD.gn
+index 8318ebe4be..e92a4f1862 100644
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -363,6 +363,7 @@ source_set("impl") {
+       "credential_provider_signin_info_fetcher_win.cc",
+     ]
+     deps += [
++      "//chrome/browser/crb_containers:crb_containers_ui",
+       "//chrome/browser/signin:signin_promo",
+       "//chrome/browser/ui/webui:chrome_web_contents_handler",
+       "//chrome/credential_provider/common:common_constants",
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+index 76fae29e58..912fcf55b6 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -98,6 +98,10 @@
+ #include "chrome/browser/ui/webui/whats_new/whats_new_fetcher.h"
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+ 
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/crb_containers/container_opener.h"
++#endif  // BUILDFLAG(IS_WIN)
++
+ namespace {
+ 
+ // Utility functions ----------------------------------------------------------
+@@ -289,6 +293,10 @@ void StartupBrowserCreatorImpl::Launch(
+         browser);
+   }
+ 
++#if BUILDFLAG(IS_WIN)
++  crb_containers::MaybeOpenContainersFromCommandLine(browser, *command_line_);
++#endif  // BUILDFLAG(IS_WIN)
++
+   MaybeToggleFullscreen(browser);
+ }
+ 
+diff --git a/chrome/browser/ui/tab_ui_helper.cc b/chrome/browser/ui/tab_ui_helper.cc
+index 4e41901444..4cc9d4c7b6 100644
+--- a/chrome/browser/ui/tab_ui_helper.cc
++++ b/chrome/browser/ui/tab_ui_helper.cc
+@@ -16,7 +16,9 @@
+ #include "base/functional/callback_helpers.h"
+ #include "base/process/kill.h"
+ #include "base/task/cancelable_task_tracker.h"
++#include "base/strings/utf_string_conversions.h"
+ #include "build/build_config.h"
++#include "chrome/browser/crb_containers/container_tab_data.h"
+ #include "chrome/browser/favicon/favicon_service_factory.h"
+ #include "chrome/browser/favicon/favicon_utils.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -152,14 +154,19 @@ std::u16string TabUIHelper::GetTitle() const {
+   }
+ 
+   const std::u16string& contents_title = web_contents()->GetTitle();
++  std::u16string prefix;
++  if (auto* data =
++          crb_containers::ContainerTabData::FromWebContents(web_contents())) {
++    prefix = u"[" + base::UTF8ToUTF16(data->badge()) + u"] ";
++  }
+   if (!contents_title.empty()) {
+-    return contents_title;
++    return prefix + contents_title;
+   }
+ 
+ #if BUILDFLAG(IS_MAC)
+-  return l10n_util::GetStringUTF16(IDS_BROWSER_WINDOW_MAC_TAB_UNTITLED);
++  return prefix + l10n_util::GetStringUTF16(IDS_BROWSER_WINDOW_MAC_TAB_UNTITLED);
+ #else
+-  return std::u16string();
++  return prefix;
+ #endif
+ }
+ 
+diff --git a/chrome/browser/ui/views/toolbar/BUILD.gn b/chrome/browser/ui/views/toolbar/BUILD.gn
+index 211453abc0..a43783d372 100644
+--- a/chrome/browser/ui/views/toolbar/BUILD.gn
++++ b/chrome/browser/ui/views/toolbar/BUILD.gn
+@@ -248,6 +248,7 @@ source_set("impl") {
+     "//chrome/browser:primitives",
+     "//chrome/browser:resources",
+     "//chrome/browser/bookmarks",
++    "//chrome/browser/crb_containers:crb_containers_ui",
+     "//chrome/browser/extensions",
+     "//chrome/browser/external_protocol",
+     "//chrome/browser/favicon",
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 92f0a46aa4..bed3873b3d 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -107,6 +107,7 @@
+ #include "chrome/browser/ui/views/toolbar/reload_button.h"
+ #include "chrome/browser/ui/views/toolbar/split_tabs_button.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_button.h"
++#include "chrome/browser/crb_containers/container_toolbar_button.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_controller.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_divider.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_glic_actor_task_icon.h"
+@@ -598,6 +599,8 @@ void ToolbarView::Init() {
+   }
+ 
+   if (!features::IsWebUIAvatarButtonEnabled()) {
++    AddChildView(
++        std::make_unique<crb_containers::ContainerToolbarButton>(browser_));
+     avatar_ = AddChildView(std::make_unique<AvatarToolbarButton>(browser_));
+     bool show_avatar_toolbar_button =
+         AvatarToolbarButtonInterface::CanShowForProfile(browser_->GetProfile());
+diff --git a/chrome/common/chrome_switches.h b/chrome/common/chrome_switches.h
+index 016504b429..916db68b10 100644
+--- a/chrome/common/chrome_switches.h
++++ b/chrome/common/chrome_switches.h
+@@ -298,6 +298,13 @@ inline constexpr char kDoNotCreateNSAppForTests[] =
+ // infinite loops.
+ inline constexpr char kDoNotDeElevateOnLaunch[] = "do-not-de-elevate";
+ 
++#if BUILDFLAG(IS_WIN)
++// CRBrowser M2-v2: Same-profile multi-session tabs via native StoragePartition.
++inline constexpr char kCrbOpenContainers[] = "crb-open-containers";
++inline constexpr char kCrbContainerProxy[] = "crb-container-proxy";
++inline constexpr char kCrbContainerStateFile[] = "crb-container-state-file";
++#endif
++
+ // Requests that a running browser process dump its collected histograms to a
+ // given file. The file is overwritten if it exists.
+ inline constexpr char kDumpBrowserHistograms[] = "dump-browser-histograms";
+-- 
+2.55.0.windows.3
+

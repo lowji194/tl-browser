@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>Kiểm tra ServiceWorker theo session</title>
+</head>
+<body style="font-family: system-ui, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 20px;">
+  <h1>Kiểm tra ServiceWorker theo tab session</h1>
+  <p>Nếu ServiceWorker đăng ký thành công và giữ riêng giá trị theo từng tab thì tách session native đạt.</p>
+  <pre id="sw-out">{}</pre>
+  <script>
+    function rpc(worker, msg) {
+      return new Promise((resolve) => {
+        const ch = new MessageChannel();
+        ch.port1.onmessage = (e) => resolve(e.data);
+        worker.postMessage(msg, [ch.port2]);
+      });
+    }
+    window.__crbSw = {
+      async register() {
+        const reg = await navigator.serviceWorker.register("/sw-test.js");
+        await navigator.serviceWorker.ready;
+        const w = reg.active || reg.waiting || reg.installing;
+        return { ok: Boolean(w), scope: reg.scope };
+      },
+      async setTag(tag) {
+        const reg = await navigator.serviceWorker.ready;
+        const res = await rpc(reg.active, { type: "SET_TAG", tag });
+        document.getElementById("sw-out").textContent = JSON.stringify(res);
+        return res;
+      },
+      async getTag() {
+        const reg = await navigator.serviceWorker.ready;
+        const res = await rpc(reg.active, { type: "GET_TAG" });
+        document.getElementById("sw-out").textContent = JSON.stringify(res);
+        return res;
+      },
+    };
+  </script>
+</body>
+</html>

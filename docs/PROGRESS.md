@@ -1,16 +1,15 @@
 # Tiến độ triển khai (`PROGRESS.md`)
 
-Cập nhật lần cuối: 2026-12-31T13:22:00+07:00
+Cập nhật lần cuối: 2026-12-31T13:34:00+07:00
 
 ## Trạng thái các mốc
 
 | Mốc | Hạng mục | Trạng thái | Ghi chú |
 |---|---|---|---|
 | M1 | Nền Chromium gốc `159.0.8154.113` Release, fixture & baseline (`local`/`live` × 3) | PASS | Commit `cf86739`, `out\Release\chrome.exe` (chưa build full `out\Debug`) |
-| M2 | Khảo sát tham khảo `MultiSession` v0.8.6 | PASS | `docs/MULTISESSION-RESEARCH.md` (chỉ học UX, không copy code/key) |
-| M2 | Prototype 3 profile (`personal`/`work`/`ai`) trong 1 cửa sổ (`crb_host`) | PASS | Nhánh `crb/159-m2`, cờ `--crb-multi-profile-host`, build tăng dần 27–45s |
-| M2 | Kiểm chứng thực tế: 1 cửa sổ, 3 context, storage, MV3, popup, proxy fail-closed, `WM_CLOSE`, restart | PASS | `evidence/m2-acceptance-report.md`, `m2-host-verification.json`, `m2-functional-tests.json`, `m2-host-window.png` |
-| M3–M8 | Alpha → MCP → Thương hiệu → Tài nguyên → Beta → Upstream | NOT_RUN | Sẵn sàng bắt đầu M3 (ẩn caption buttons con, CRUD profile, proxy SOCKS5/auth DPAPI, khôi phục phiên) |
+| M2-v1 | Prototype đối chứng Win32 host đa `Profile*` (`crb/159-m2`) | PASS *(lưu tham khảo)* | Giữ làm đối chứng; chuyển hướng theo ADR-009 |
+| M2-v2 | **Container native 1 `Profile`, 1 thanh tab (`crb/159-m2-containers`)** | PASS | Commit `286e8615b1`, `evidence/m2-v2-acceptance-report.md`, `all_ok: true` (7/7), `m2-containers-window.png` |
+| M3–M8 | Alpha (CRUD UI, proxy auth DPAPI, restore `container_id`, `Alt+T`) → MCP → Thương hiệu → Tài nguyên → Beta → Upstream | NOT_RUN | Sẵn sàng triển khai M3 |
 
 ## Chặn hiện tại (M1)
 

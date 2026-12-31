@@ -1,18 +1,17 @@
 # Điểm tiếp tục phiên (`CONTINUE.md`)
 
-- **Thời điểm checkpoint:** 2026-12-31T13:22:00+07:00
-- **Mục tiêu:** Triển khai trình duyệt Windows x64 riêng trên **nền mã nguồn Chromium gốc (`//chrome`)**. Repo `Banana-Browser` (`e6f4e61b...`) và `E:\Onedrive\Extension\MultiSession` (v0.8.6) chỉ dùng để nghiên cứu nghiệp vụ/UX và tích hợp chọn lọc tính năng phù hợp.
-- **Trạng thái hiện tại:** **M1 (Release + baseline)** và **M2 (prototype 3 profile trong 1 cửa sổ)** đã PASS với bằng chứng thực tế.
+- **Thời điểm checkpoint:** 2026-12-31T13:34:00+07:00
+- **Mục tiêu:** Triển khai trình duyệt Windows x64 riêng trên **nền mã nguồn Chromium gốc (`//chrome`)**. Kiến trúc đã chốt (**ADR-009**): **1 cửa sổ, 1 `Profile`, 1 thanh tab duy nhất**, mỗi tab gắn 1 session native riêng (`StoragePartitionConfig` + `SiteInstance::CreateForFixedStoragePartition`), không dùng `shim.js` chặn `ServiceWorker`.
+- **Trạng thái hiện tại:** **M1** và **M2-v2 (`crb/159-m2-containers`)** đã PASS 7/7 bằng chứng thực tế.
 - **Đường dẫn thật:**
   - `PROJECT_ROOT`: `C:\Users\Admin\.gemini\antigravity\scratch\cr-browser`
-  - `CHROMIUM_ROOT`: `D:\cr\src` (nhánh `crb/159-m2`, patch xuất ở `patches/`)
-  - Binary Release: `D:\cr\src\out\Release\chrome.exe` (build tăng dần ~27–45s)
-- **Bằng chứng M2:** `evidence/m2-acceptance-report.md`, `evidence/m2-host-verification.json`, `evidence/m2-functional-tests.json`, `evidence/m2-host-window.png`.
+  - `CHROMIUM_ROOT`: `D:\cr\src` (nhánh `crb/159-m2-containers`, commit `286e8615b1`, patch xuất ở `patches/`)
+  - Binary Release: `D:\cr\src\out\Release\chrome.exe` (build tăng dần ~28–75s)
+- **Bằng chứng M2-v2:** `evidence/m2-v2-acceptance-report.md`, `evidence/m2-containers-tests.json`, `evidence/m2-containers-window.png`.
 - **Hành động tiếp theo (M3):**
-  1. Ẩn/gộp cụm nút caption kép và viền đen quanh `BrowserFrameViewWin` con trong host window.
-  2. Xây CRUD profile/workspace (Cá nhân/Công việc/AI + thêm/đổi tên/màu/xóa có xác nhận), lưu cấu hình vào JSON/Prefs riêng (không đụng `Default`).
-  3. Hỗ trợ proxy HTTP/SOCKS5 có xác thực user/pass, lưu mật khẩu bằng OS credential store (DPAPI), UI badge che mật khẩu, kiểm tra IP & fail-closed.
-  4. Khôi phục cấu hình, tab và profile sau đóng/crash; thử proxy auth thật, download shelf ownership và quyền camera/mic/thông báo.
+  1. Nâng cấp nút badge `( S1 )` thành bubble panel **Hồ sơ & Proxy** (đổi tên, màu, kéo thả sắp xếp, xóa/xóa dữ liệu, cấu hình proxy HTTP/SOCKS5 auth lưu DPAPI, nhãn AI).
+  2. Phím tắt `Alt+T` mở nhanh phiên mới cho website hiện tại + menu chuột phải tab.
+  3. Lưu/khôi phục đúng `container_id` của từng tab sau đóng/crash + verify xóa dữ liệu `private` (`in_memory`).
 - **Revision ghim:**
   - `chromium/src`: tag `159.0.8154.113` (`d5259508ce2741a8a95a777bc5322901f84ffbf2`)
   - `depot_tools`: `5155865cca5e79641f6f1c731279a428e2aa1b63`
