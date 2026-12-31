@@ -1,0 +1,1331 @@
+From 467ecfc3c8e2129bbae4ca42b61df6558bd477b5 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 19:31:18 +0700
+Subject: [PATCH] feat(ui,sync): flat browser UI with colored icon buttons,
+ E2EE passphrase, GitHub Client ID, default chip name
+
+---
+ chrome/browser/crb_containers/brand_config.h  | 110 ++++---
+ .../crb_containers/github_gist_sync.cc        |  43 +--
+ .../browser/crb_containers/github_gist_sync.h |   5 +-
+ .../crb_containers/google_drive_sync.cc       |  23 +-
+ .../browser/crb_containers/m5_cookies_ui.cc   |  21 +-
+ chrome/browser/crb_containers/m5_home_ui.cc   |  10 +-
+ chrome/browser/crb_containers/m5_shield_ui.cc |   7 +-
+ chrome/browser/crb_containers/m6_memory_ui.cc |  10 +-
+ .../browser/crb_containers/mcp_webui_assets.h |  39 +--
+ .../crb_containers/proxy_webui_assets.h       |  84 +++--
+ .../crb_containers/session_chip_view.cc       |  10 +
+ .../crb_containers/sessions_webui_assets.h    | 102 +++---
+ chrome/browser/crb_containers/sync_ui.cc      | 304 +++++++++++-------
+ 13 files changed, 425 insertions(+), 343 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/brand_config.h b/chrome/browser/crb_containers/brand_config.h
+index c20e6f923f..c18cf9cb50 100644
+--- a/chrome/browser/crb_containers/brand_config.h
++++ b/chrome/browser/crb_containers/brand_config.h
+@@ -33,73 +33,87 @@ inline constexpr char kGoogleOAuthClientSecret[] = "";
+ // zero-paste GitHub Device Flow login with `gist read:user` scopes.
+ // Create an OAuth App at https://github.com/settings/developers with
+ // "Enable Device Flow" checked and paste its public Client ID here.
+-inline constexpr char kGitHubOAuthClientId[] = "";
++inline constexpr char kGitHubOAuthClientId[] = "Ov23linmjnBWUuzdj9J1";
+ 
+-// Shared Light/Dark theme CSS variables for all M5 pages.
+-// Supports both system preference and explicit data-theme="light"|"dark".
++// Shared flat, crisp Light/Dark theme tokens for all browser pages.
+ inline constexpr char kSharedThemeCss[] = R"CSS(
+ :root {
+   color-scheme: light dark;
+   --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+   --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+-  --bg:
+-    radial-gradient(110% 75% at 0% 0%, #dbeafe 0%, transparent 55%),
+-    radial-gradient(100% 70% at 100% 0%, #f3e8ff 0%, transparent 52%),
+-    radial-gradient(95% 65% at 85% 100%, #dcfce7 0%, transparent 55%),
+-    linear-gradient(180deg, #f4f7fc 0%, #f8fafd 100%);
+-  --surface: rgba(255, 255, 255, 0.86);
++  --bg: #f5f6f8;
++  --surface: #ffffff;
+   --surface-solid: #ffffff;
+-  --surface-subtle: #f1f5f9;
+-  --border: rgba(15, 23, 42, 0.09);
+-  --border-input: #cbd5e1;
+-  --text: #0f172a;
+-  --text-2: #334155;
+-  --muted: #64748b;
++  --surface-subtle: #eef0f4;
++  --border: #e2e5ea;
++  --border-input: #cbd2db;
++  --text: #111827;
++  --text-2: #374151;
++  --muted: #6b7280;
+   --accent: #2563eb;
++  --accent-hover: #1d4ed8;
+   --accent-soft: #eff6ff;
+-  --accent-ring: rgba(37, 99, 235, 0.18);
+-  --green: #16a34a;
++  --accent-ring: rgba(37, 99, 235, 0.16);
++  --green: #059669;
++  --green-hover: #047857;
++  --green-soft: #ecfdf5;
++  --amber: #d97706;
++  --amber-soft: #fffbeb;
+   --red: #dc2626;
+-  --shadow: 0 4px 16px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
++  --red-hover: #b91c1c;
++  --red-soft: #fef2f2;
++  --shadow: 0 1px 2px rgba(17, 24, 39, 0.05);
+ }
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme="light"]) {
+-    --bg:
+-      radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.22) 0%, transparent 55%),
+-      radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
+-      linear-gradient(180deg, #111520 0%, #151a27 100%);
+-    --surface: rgba(26, 32, 46, 0.86);
+-    --surface-solid: #1e2536;
+-    --surface-subtle: #283044;
+-    --border: rgba(226, 232, 240, 0.11);
+-    --border-input: #3a455e;
+-    --text: #f1f5f9;
+-    --text-2: #cbd5e1;
+-    --muted: #94a3b8;
++    --bg: #111318;
++    --surface: #181b22;
++    --surface-solid: #181b22;
++    --surface-subtle: #20242e;
++    --border: #282d38;
++    --border-input: #363c4a;
++    --text: #f3f4f6;
++    --text-2: #d1d5db;
++    --muted: #9ca3af;
+     --accent: #3b82f6;
+-    --accent-soft: rgba(59, 130, 246, 0.18);
+-    --accent-ring: rgba(59, 130, 246, 0.30);
+-    --shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
++    --accent-hover: #2563eb;
++    --accent-soft: rgba(59, 130, 246, 0.16);
++    --accent-ring: rgba(59, 130, 246, 0.28);
++    --green: #10b981;
++    --green-hover: #059669;
++    --green-soft: rgba(16, 185, 129, 0.14);
++    --amber: #f59e0b;
++    --amber-soft: rgba(245, 158, 11, 0.14);
++    --red: #f87171;
++    --red-hover: #ef4444;
++    --red-soft: rgba(239, 68, 68, 0.14);
++    --shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+   }
+ }
+ :root[data-theme="dark"] {
+-  --bg:
+-    radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.22) 0%, transparent 55%),
+-    radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
+-    linear-gradient(180deg, #111520 0%, #151a27 100%);
+-  --surface: rgba(26, 32, 46, 0.86);
+-  --surface-solid: #1e2536;
+-  --surface-subtle: #283044;
+-  --border: rgba(226, 232, 240, 0.11);
+-  --border-input: #3a455e;
+-  --text: #f1f5f9;
+-  --text-2: #cbd5e1;
+-  --muted: #94a3b8;
++  --bg: #111318;
++  --surface: #181b22;
++  --surface-solid: #181b22;
++  --surface-subtle: #20242e;
++  --border: #282d38;
++  --border-input: #363c4a;
++  --text: #f3f4f6;
++  --text-2: #d1d5db;
++  --muted: #9ca3af;
+   --accent: #3b82f6;
+-  --accent-soft: rgba(59, 130, 246, 0.18);
+-  --accent-ring: rgba(59, 130, 246, 0.30);
+-  --shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
++  --accent-hover: #2563eb;
++  --accent-soft: rgba(59, 130, 246, 0.16);
++  --accent-ring: rgba(59, 130, 246, 0.28);
++  --green: #10b981;
++  --green-hover: #059669;
++  --green-soft: rgba(16, 185, 129, 0.14);
++  --amber: #f59e0b;
++  --amber-soft: rgba(245, 158, 11, 0.14);
++  --red: #f87171;
++  --red-hover: #ef4444;
++  --red-soft: rgba(239, 68, 68, 0.14);
++  --shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+ }
+ )CSS";
+ 
+diff --git a/chrome/browser/crb_containers/github_gist_sync.cc b/chrome/browser/crb_containers/github_gist_sync.cc
+index 370f07d41e..420dd6776e 100644
+--- a/chrome/browser/crb_containers/github_gist_sync.cc
++++ b/chrome/browser/crb_containers/github_gist_sync.cc
+@@ -358,7 +358,6 @@ class GitHubConnectJob : public base::RefCounted<GitHubConnectJob> {
+     d.Set("avatar_url", avatar_url_);
+     d.Set("auto_sync_enabled", true);
+     d.Set("include_proxy_passwords", true);
+-    d.Remove("passphrase_dpapi");
+     d.Set("last_sync_status", "ok");
+     d.Set("last_sync_message", "Đã liên kết tài khoản GitHub.");
+     d.Set("last_sync_at_ms", static_cast<double>(NowMsGh()));
+@@ -666,12 +665,21 @@ class GitHubGistJob : public base::RefCounted<GitHubGistJob> {
+     if (const auto* gid = cfg.FindString("gist_id")) gist_id_ = *gid;
+     if (const auto* un = cfg.FindString("username")) username_ = *un;
+     if (passphrase_.empty()) {
+-      passphrase_ = DeriveAccountSyncSecret("github", username_);
++      if (const auto* pp = cfg.FindString("passphrase_dpapi");
++          pp && !pp->empty()) {
++        passphrase_ = DecryptSecretDpapi(*pp);
++      }
+     }
+-    if (passphrase_.empty()) {
+-      FinishError("Không xác định được tài khoản GitHub để đồng bộ.");
++    if (passphrase_.size() < 6) {
++      FinishError("Vui lòng nhập mật khẩu mã hóa (tối thiểu 6 ký tự).");
+       return;
+     }
++    if (const auto* pp_in = cfg.FindString("passphrase_dpapi");
++        !pp_in || pp_in->empty()) {
++      base::DictValue d = LoadRawGh(profile_->GetPath());
++      d.Set("passphrase_dpapi", EncryptSecretDpapi(passphrase_));
++      SaveRawGh(profile_->GetPath(), d);
++    }
+ 
+     if (progress_) progress_.Run("Đang kết nối GitHub...");
+     FindSyncGist();
+@@ -944,7 +952,6 @@ void RunAutoGhPullNow(base::WeakPtr<Profile> profile_weak) {
+             if (!s.ok) return;
+             base::DictValue d = LoadRawGh(path);
+             d.Set("last_auto_sync_date", date);
+-            d.Remove("passphrase_dpapi");
+             SaveRawGh(path, d);
+           },
+           pp, today));
+@@ -962,9 +969,11 @@ GitHubSyncConfig GetGitHubSyncConfig(const base::FilePath& profile_path) {
+   c.has_avatar_file =
+       base::PathExists(profile_path.AppendASCII(kGitHubAvatarFileName));
+   if (const auto* g = d.FindString("gist_id")) c.gist_id = *g;
+-  c.auto_sync_enabled = d.FindBool("auto_sync_enabled").value_or(false);
+-  c.include_proxy_passwords =
+-      d.FindBool("include_proxy_passwords").value_or(false);
++  c.auto_sync_enabled = true;
++  c.include_proxy_passwords = true;
++  if (const auto* pp = d.FindString("passphrase_dpapi"); pp && !pp->empty()) {
++    c.has_saved_passphrase = true;
++  }
+   if (const auto* s = d.FindString("last_sync_status")) c.last_sync_status = *s;
+   if (const auto* m = d.FindString("last_sync_message")) c.last_sync_message = *m;
+   if (auto ms = d.FindDouble("last_sync_at_ms")) {
+@@ -1029,18 +1038,15 @@ bool SaveGitHubSyncPrefs(const base::FilePath& profile_path,
+   base::DictValue d = LoadRawGh(profile_path);
+   d.Set("auto_sync_enabled", auto_sync_enabled);
+   d.Set("include_proxy_passwords", include_proxy_passwords);
+-  if (auto_sync_enabled) {
+-    if (passphrase.size() >= 6) {
+-      d.Set("passphrase_dpapi", EncryptSecretDpapi(passphrase));
+-    } else if (!d.FindString("passphrase_dpapi")) {
+-      if (out_error) {
+-        *out_error = "Cần nhập mật khẩu bảo vệ đồng bộ (tối thiểu 6 ký tự).";
+-      }
+-      return false;
++  if (passphrase.size() < 6) {
++    if (out_error) {
++      *out_error = "Vui lòng nhập mật khẩu mã hóa (tối thiểu 6 ký tự).";
+     }
+-  } else {
+-    d.Remove("passphrase_dpapi");
++    return false;
+   }
++  d.Set("passphrase_dpapi", EncryptSecretDpapi(passphrase));
++  d.Set("auto_sync_enabled", true);
++  d.Set("include_proxy_passwords", true);
+   SaveRawGh(profile_path, d);
+   return true;
+ }
+@@ -1085,6 +1091,7 @@ void MaybeAutoGitHubSyncOnStartup(Profile* profile) {
+   const GitHubSyncConfig cfg = GetGitHubSyncConfig(profile->GetPath());
+   if (!cfg.connected) return;
+   ApplyCachedGhAvatar(profile->GetWeakPtr(), cfg.display_name, cfg.avatar_url);
++  if (!cfg.has_saved_passphrase) return;
+   const base::DictValue raw = LoadRawGh(profile->GetPath());
+   if (const auto* ad = raw.FindString("last_auto_sync_date");
+       ad && *ad == TodayLocalDate()) {
+diff --git a/chrome/browser/crb_containers/github_gist_sync.h b/chrome/browser/crb_containers/github_gist_sync.h
+index 85340131be..51679d2bd7 100644
+--- a/chrome/browser/crb_containers/github_gist_sync.h
++++ b/chrome/browser/crb_containers/github_gist_sync.h
+@@ -25,8 +25,9 @@ struct GitHubSyncConfig {
+   std::string avatar_url;
+   bool has_avatar_file = false;
+   std::string gist_id;
+-  bool auto_sync_enabled = false;
+-  bool include_proxy_passwords = false;
++  bool auto_sync_enabled = true;
++  bool include_proxy_passwords = true;
++  bool has_saved_passphrase = false;
+   std::string last_sync_status = "idle";
+   std::string last_sync_message;
+   int64_t last_sync_at_ms = 0;
+diff --git a/chrome/browser/crb_containers/google_drive_sync.cc b/chrome/browser/crb_containers/google_drive_sync.cc
+index 8b960c50c5..ad7c36880f 100644
+--- a/chrome/browser/crb_containers/google_drive_sync.cc
++++ b/chrome/browser/crb_containers/google_drive_sync.cc
+@@ -830,14 +830,21 @@ class DriveSyncJob : public base::RefCounted<DriveSyncJob> {
+       return;
+     }
+     if (passphrase_.empty()) {
+-      const std::string email =
+-          cfg.FindString("email") ? *cfg.FindString("email") : "";
+-      passphrase_ = DeriveAccountSyncSecret("google", email);
++      if (const auto* pp = cfg.FindString("passphrase_dpapi");
++          pp && !pp->empty()) {
++        passphrase_ = DecryptSecretDpapi(*pp);
++      }
+     }
+-    if (passphrase_.empty()) {
+-      FinishError("Không xác định được tài khoản Google để đồng bộ.");
++    if (passphrase_.size() < 6) {
++      FinishError("Vui lòng nhập mật khẩu mã hóa (tối thiểu 6 ký tự).");
+       return;
+     }
++    if (const auto* pp_in = cfg.FindString("passphrase_dpapi");
++        !pp_in || pp_in->empty()) {
++      base::DictValue d = LoadRawGDrive(profile_->GetPath());
++      d.Set("passphrase_dpapi", EncryptSecretDpapi(passphrase_));
++      SaveRawGDrive(profile_->GetPath(), d);
++    }
+     if (const auto* fid = cfg.FindString("drive_file_id")) {
+       file_id_ = *fid;
+     }
+@@ -1119,7 +1126,6 @@ void RunAutoGDriveSyncNow(base::WeakPtr<Profile> profile_weak) {
+             if (!s.ok) return;
+             base::DictValue d = LoadRawGDrive(path);
+             d.Set("last_auto_sync_date", date);
+-            d.Remove("passphrase_dpapi");
+             SaveRawGDrive(path, d);
+           },
+           pp, today));
+@@ -1286,8 +1292,9 @@ void MaybeAutoGoogleDriveSyncOnStartup(Profile* profile) {
+   // signed-in profiles show their photo immediately.
+   ApplyCachedAvatarFromDisk(profile->GetWeakPtr(), st.display_name,
+                             st.picture_url);
+-  // Auto-sync runs ONLY on the first browser open of each local calendar day.
+-  if (st.last_auto_sync_date == TodayLocalDate()) {
++  // Auto-sync runs ONLY on the first browser open of each local calendar day
++  // when a local encryption passphrase has been saved.
++  if (!st.has_saved_passphrase || st.last_auto_sync_date == TodayLocalDate()) {
+     return;
+   }
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+diff --git a/chrome/browser/crb_containers/m5_cookies_ui.cc b/chrome/browser/crb_containers/m5_cookies_ui.cc
+index 26230848da..07b386332c 100644
+--- a/chrome/browser/crb_containers/m5_cookies_ui.cc
++++ b/chrome/browser/crb_containers/m5_cookies_ui.cc
+@@ -61,9 +61,9 @@ inline constexpr char kCookiesHtml[] = R"HTML(<!doctype html>
+     <div class="card toolbar">
+       <div id="sess-dd" class="cselect" data-value=""></div>
+       <input id="ck-search" type="text" placeholder="Tìm theo tên miền hoặc tên cookie...">
+-      <button type="button" id="btn-export" class="ghost">Xuất JSON</button>
+-      <button type="button" id="btn-import" class="ghost">Nhập JSON</button>
+-      <button type="button" id="btn-clear" class="danger">Xóa hết</button>
++      <button type="button" id="btn-export" class="ghost"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Xuất tệp</button>
++      <button type="button" id="btn-import" class="ghost"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>Nhập tệp</button>
++      <button type="button" id="btn-clear" class="danger"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>Xóa hết</button>
+     </div>
+ 
+     <div class="card">
+@@ -71,7 +71,7 @@ inline constexpr char kCookiesHtml[] = R"HTML(<!doctype html>
+         <input id="f-domain" type="text" placeholder="Tên miền (vd: example.com)" required>
+         <input id="f-name" type="text" placeholder="Tên cookie" required>
+         <input id="f-value" type="text" placeholder="Giá trị" required>
+-        <button type="submit" class="primary">Lưu</button>
++        <button type="submit" class="primary"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Lưu</button>
+       </form>
+       <div id="ck-list" class="ck-list"></div>
+     </div>
+@@ -95,11 +95,12 @@ body { margin: 0; min-height: 100vh; font-family: var(--font-ui); font-size: 13p
+ .toolbar { display: grid; grid-template-columns: 180px 1fr auto auto auto; gap: 8px; align-items: center; }
+ .add-grid { display: grid; grid-template-columns: 180px 160px 1fr auto; gap: 8px; }
+ input[type="text"] { height: 34px; border: 1px solid var(--border-input); border-radius: 9px; padding: 0 11px; background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; outline: none; }
+-.primary { height: 34px; border: none; background: var(--accent); color: #fff; border-radius: 9px; padding: 0 14px; font-weight: 600; cursor: pointer; font-family: var(--font-ui); }
+-.ghost { height: 34px; border: 1px solid var(--border-input); background: var(--surface-solid); color: var(--text-2); border-radius: 9px; padding: 0 11px; font-weight: 500; cursor: pointer; font-family: var(--font-ui); }
+-.danger { height: 34px; border: 1px solid rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.12); color: #dc2626; border-radius: 9px; padding: 0 11px; font-weight: 600; cursor: pointer; font-family: var(--font-ui); }
+-:root[data-theme="dark"] .danger { color: #fca5a5; background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.32); }
+-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .danger { color: #fca5a5; background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.32); } }
++.primary { display: inline-flex; align-items: center; gap: 6px; height: 34px; border: none; background: var(--green); color: #fff; border-radius: 8px; padding: 0 14px; font-weight: 600; cursor: pointer; font-family: var(--font-ui); }
++.primary:hover { background: var(--green-hover); }
++.ghost { display: inline-flex; align-items: center; gap: 6px; height: 34px; border: 1px solid var(--border-input); background: var(--surface-subtle); color: var(--text); border-radius: 8px; padding: 0 11px; font-weight: 500; cursor: pointer; font-family: var(--font-ui); }
++.ghost:hover { border-color: var(--accent); color: var(--accent); }
++.danger { display: inline-flex; align-items: center; gap: 6px; height: 34px; border: 1px solid rgba(220, 38, 38, 0.3); background: var(--red-soft); color: var(--red); border-radius: 8px; padding: 0 11px; font-weight: 600; cursor: pointer; font-family: var(--font-ui); }
++.danger:hover { background: var(--red); color: #fff; }
+ .cselect { position: relative; }
+ .cselect-btn { width: 100%; height: 34px; border: 1px solid var(--border-input); border-radius: 9px; background: var(--surface-solid); color: var(--text); padding: 0 10px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-family: var(--font-ui); font-size: 12.5px; }
+ .cselect-menu { position: absolute; top: 38px; left: 0; right: 0; background: var(--surface-solid); border: 1px solid var(--border); border-radius: 10px; padding: 4px; box-shadow: var(--shadow); z-index: 30; }
+@@ -189,7 +190,7 @@ document.getElementById("ck-form").onsubmit = (e) => {
+ document.getElementById("btn-export").onclick = () => {
+   const blob = new Blob([JSON.stringify(allCookies, null, 2)], { type: "application/json" });
+   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `cookies-${currentSession || "default"}.json`; a.click();
+-  toast("Đã xuất JSON");
++  toast("Đã xuất tệp");
+ };
+ document.getElementById("btn-import").onclick = () => {
+   const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".json,application/json";
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index 5d16efd448..abce2464fb 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -85,7 +85,7 @@ inline constexpr char kHomeHtml[] = R"HTML(<!doctype html>
+       <input id="sc-title" type="text" placeholder="Tên hiển thị (bỏ trống sẽ tự lấy)" maxlength="32">
+       <div class="m-actions">
+         <button type="button" id="sc-cancel" class="ghost">Hủy</button>
+-        <button type="submit" class="go-btn">Lưu</button>
++        <button type="submit" class="save-btn">Lưu</button>
+       </div>
+     </form>
+   </div>
+@@ -103,10 +103,14 @@ body { margin: 0; min-height: 100vh; font-family: var(--font-ui); color: var(--t
+ .theme-seg button.active { background: var(--surface-solid); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+ .center { width: 720px; max-width: 92vw; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding-bottom: 64px; }
+ .clock { font-family: var(--font-display); font-size: 56px; font-weight: 600; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+-.search-box { width: 100%; display: flex; align-items: center; gap: 10px; background: var(--surface); backdrop-filter: blur(16px); border: 1px solid var(--border); border-radius: 999px; padding: 7px 7px 7px 18px; box-shadow: var(--shadow); }
++.search-box { width: 100%; display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--border-input); border-radius: 999px; padding: 6px 6px 6px 18px; box-shadow: var(--shadow); }
++.search-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+ .search-box svg { color: var(--muted); flex-shrink: 0; }
+ .search-box input { flex: 1; border: none; background: transparent; color: var(--text); font-family: var(--font-ui); font-size: 14.5px; outline: none; }
+-.go-btn { border: none; background: var(--accent); color: #fff; padding: 8px 18px; border-radius: 999px; font-family: var(--font-ui); font-weight: 600; font-size: 13px; cursor: pointer; }
++.go-btn { display: inline-flex; align-items: center; gap: 6px; border: none; background: var(--accent); color: #fff; padding: 8px 16px; border-radius: 999px; font-family: var(--font-ui); font-weight: 600; font-size: 13px; cursor: pointer; }
++.go-btn:hover { background: var(--accent-hover); }
++.save-btn { display: inline-flex; align-items: center; gap: 6px; border: none; background: var(--green); color: #fff; padding: 8px 16px; border-radius: 999px; font-family: var(--font-ui); font-weight: 600; font-size: 13px; cursor: pointer; }
++.save-btn:hover { background: var(--green-hover); }
+ .grid { width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 10px; }
+ .tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 8px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); color: var(--text); text-decoration: none; font-size: 12px; font-weight: 500; box-shadow: var(--shadow); transition: transform 120ms ease; cursor: pointer; }
+ .tile:hover { transform: translateY(-2px); }
+diff --git a/chrome/browser/crb_containers/m5_shield_ui.cc b/chrome/browser/crb_containers/m5_shield_ui.cc
+index 3b17f211bc..8f13cec727 100644
+--- a/chrome/browser/crb_containers/m5_shield_ui.cc
++++ b/chrome/browser/crb_containers/m5_shield_ui.cc
+@@ -45,7 +45,7 @@ inline constexpr char kShieldHtml[] = R"HTML(<!doctype html>
+     </header>
+     <div class="card">
+       <label class="row">
+-        <div><strong>Bật chặn quảng cáo</strong><small>Không ảnh hưởng đăng nhập, thanh toán hay tải tệp</small></div>
++        <div><strong>Bật chặn quảng cáo</strong><small>Giữ hoạt động đăng nhập và thanh toán</small></div>
+         <span class="switch"><input type="checkbox" id="chk-shield"><span class="slider"></span></span>
+       </label>
+       <div class="stat-box"><strong id="blocked-count">0</strong><span>yêu cầu đã chặn</span></div>
+@@ -54,7 +54,7 @@ inline constexpr char kShieldHtml[] = R"HTML(<!doctype html>
+       <strong>Danh sách ngoại lệ (không chặn)</strong>
+       <form id="wl-form" class="add-row">
+         <input id="wl-host" type="text" placeholder="vd: example.com" autocomplete="off">
+-        <button type="submit" class="primary">Thêm</button>
++        <button type="submit" class="primary"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Thêm</button>
+       </form>
+       <div id="wl-chips" class="chips"></div>
+     </div>
+@@ -87,7 +87,8 @@ body { margin: 0; min-height: 100vh; font-family: var(--font-ui); font-size: 13p
+ .stat-box span { color: var(--muted); font-size: 12px; }
+ .add-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+ input[type="text"] { height: 36px; border: 1px solid var(--border-input); border-radius: 10px; padding: 0 11px; background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); outline: none; }
+-.primary { border: none; background: var(--accent); color: #fff; border-radius: 10px; padding: 0 14px; font-family: var(--font-ui); font-weight: 600; cursor: pointer; }
++.primary { display: inline-flex; align-items: center; gap: 6px; border: none; background: var(--accent); color: #fff; border-radius: 8px; padding: 0 14px; font-family: var(--font-ui); font-weight: 600; cursor: pointer; }
++.primary:hover { background: var(--accent-hover); }
+ .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+ .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--surface-subtle); border: 1px solid var(--border); font-size: 12px; }
+ .chip button { border: none; background: transparent; color: var(--muted); cursor: pointer; padding: 0; }
+diff --git a/chrome/browser/crb_containers/m6_memory_ui.cc b/chrome/browser/crb_containers/m6_memory_ui.cc
+index 12ed283f25..d570745872 100644
+--- a/chrome/browser/crb_containers/m6_memory_ui.cc
++++ b/chrome/browser/crb_containers/m6_memory_ui.cc
+@@ -67,8 +67,8 @@ inline constexpr char kMemoryHtml[] = R"HTML(<!doctype html>
+     </div>
+ 
+     <div class="card toolbar">
+-      <button type="button" id="btn-discard-safe" class="primary">Ngủ đông các tab an toàn</button>
+-      <button type="button" id="btn-refresh" class="ghost">Làm mới</button>
++      <button type="button" id="btn-discard-safe" class="primary"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>Ngủ đông các tab an toàn</button>
++      <button type="button" id="btn-refresh" class="ghost"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>Làm mới</button>
+     </div>
+ 
+     <div class="card">
+@@ -96,8 +96,10 @@ body { margin: 0; min-height: 100vh; font-family: var(--font-ui); font-size: 13p
+ .stat span { font-size: 11.5px; color: var(--muted); }
+ .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow); }
+ .toolbar { flex-direction: row; align-items: center; justify-content: space-between; }
+-.primary { height: 34px; border: none; background: var(--accent); color: #fff; border-radius: 9px; padding: 0 14px; font-weight: 600; cursor: pointer; font-family: var(--font-ui); }
+-.ghost { height: 30px; border: 1px solid var(--border-input); background: var(--surface-solid); color: var(--text-2); border-radius: 8px; padding: 0 10px; font-size: 12px; cursor: pointer; font-family: var(--font-ui); }
++.primary { display: inline-flex; align-items: center; gap: 6px; height: 34px; border: none; background: var(--accent); color: #fff; border-radius: 8px; padding: 0 14px; font-weight: 600; cursor: pointer; font-family: var(--font-ui); }
++.primary:hover { background: var(--accent-hover); }
++.ghost { display: inline-flex; align-items: center; gap: 6px; height: 32px; border: 1px solid var(--border-input); background: var(--surface-subtle); color: var(--text); border-radius: 8px; padding: 0 11px; font-size: 12px; font-weight: 500; cursor: pointer; font-family: var(--font-ui); }
++.ghost:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+ .ghost:disabled { opacity: 0.4; cursor: not-allowed; }
+ .tab-list { display: flex; flex-direction: column; gap: 7px; }
+ .tab-row { display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-solid); }
+diff --git a/chrome/browser/crb_containers/mcp_webui_assets.h b/chrome/browser/crb_containers/mcp_webui_assets.h
+index d360fd1518..21374c8f20 100644
+--- a/chrome/browser/crb_containers/mcp_webui_assets.h
++++ b/chrome/browser/crb_containers/mcp_webui_assets.h
+@@ -55,7 +55,7 @@ inline constexpr char kMcpHtml[] = R"HTML(<!doctype html>
+     <div class="card">
+       <div class="sec-head">
+         <strong>Cấu hình kết nối</strong>
+-        <button type="button" id="btn-copy-cfg" class="ghost-btn sm">Sao chép</button>
++        <button type="button" id="btn-copy-cfg" class="ghost-btn sm"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Sao chép</button>
+       </div>
+       <pre id="cfg-snippet" class="code-box"></pre>
+     </div>
+@@ -63,7 +63,7 @@ inline constexpr char kMcpHtml[] = R"HTML(<!doctype html>
+     <div class="card">
+       <div class="sec-head">
+         <strong>Nhật ký gần đây</strong>
+-        <button type="button" id="btn-refresh" class="ghost-btn sm">Làm mới</button>
++        <button type="button" id="btn-refresh" class="ghost-btn sm"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>Làm mới</button>
+       </div>
+       <div id="audit-list" class="audit-list"></div>
+     </div>
+@@ -79,30 +79,30 @@ inline constexpr char kMcpCss[] = R"CSS(
+   color-scheme: light dark;
+   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+   --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+-  --bg: linear-gradient(180deg, #f4f7fc 0%, #f8fafd 100%);
+-  --surface: rgba(255, 255, 255, 0.92);
+-  --border: rgba(15, 23, 42, 0.09);
+-  --text: #0f172a;
+-  --muted: #64748b;
++  --bg: #f5f6f8;
++  --surface: #ffffff;
++  --border: #e2e5ea;
++  --text: #111827;
++  --muted: #6b7280;
+   --accent: #2563eb;
+-  --green: #16a34a;
++  --green: #059669;
+   --red: #dc2626;
+ }
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme="light"]) {
+-    --bg: linear-gradient(180deg, #141822 0%, #171c28 100%);
+-    --surface: rgba(30, 36, 51, 0.92);
+-    --border: rgba(226, 232, 240, 0.10);
+-    --text: #f1f5f9;
+-    --muted: #94a3b8;
++    --bg: #111318;
++    --surface: #181b22;
++    --border: #282d38;
++    --text: #f3f4f6;
++    --muted: #9ca3af;
+   }
+ }
+ :root[data-theme="dark"] {
+-  --bg: linear-gradient(180deg, #141822 0%, #171c28 100%);
+-  --surface: rgba(30, 36, 51, 0.92);
+-  --border: rgba(226, 232, 240, 0.10);
+-  --text: #f1f5f9;
+-  --muted: #94a3b8;
++  --bg: #111318;
++  --surface: #181b22;
++  --border: #282d38;
++  --text: #f3f4f6;
++  --muted: #9ca3af;
+ }
+ * { box-sizing: border-box; }
+ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); display: flex; justify-content: center; padding: 18px 14px 28px; min-height: 100vh; }
+@@ -134,7 +134,8 @@ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--tex
+ .perm-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-radius: 9px; border: 1px solid var(--border); }
+ .perm-name { display: flex; align-items: center; gap: 7px; font-weight: 500; }
+ .code-box { margin: 0; padding: 10px; border-radius: 10px; background: rgba(15, 23, 42, 0.06); font-family: var(--font-mono); font-size: 11.5px; overflow-x: auto; white-space: pre; }
+-.ghost-btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 500; cursor: pointer; }
++.ghost-btn { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 500; cursor: pointer; }
++.ghost-btn:hover { border-color: var(--accent); color: var(--accent); }
+ .audit-list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; font-family: var(--font-mono); font-size: 11px; }
+ .audit-item { padding: 4px 8px; border-radius: 7px; background: rgba(15, 23, 42, 0.04); display: flex; justify-content: space-between; gap: 8px; }
+ .audit-item.ok { color: var(--green); }
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index b8d836dc58..f45b38126a 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -120,69 +120,59 @@ inline constexpr char kProxyCss[] = R"CSS(
+   --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+   --font-emoji: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+-  --bg-grad:
+-    radial-gradient(120% 80% at 0% 0%, #dbeafe 0%, transparent 55%),
+-    radial-gradient(110% 80% at 100% 0%, #f3e8ff 0%, transparent 52%),
+-    radial-gradient(100% 70% at 85% 100%, #dcfce7 0%, transparent 55%),
+-    linear-gradient(180deg, #f4f7fc 0%, #f8fafd 100%);
+-  --surface: rgba(255, 255, 255, 0.88);
++  --bg-grad: #f5f6f8;
++  --surface: #ffffff;
+   --surface-solid: #ffffff;
+-  --surface-subtle: #f1f5f9;
+-  --border: rgba(15, 23, 42, 0.09);
+-  --border-input: #cbd5e1;
++  --surface-subtle: #eef0f4;
++  --border: #e2e5ea;
++  --border-input: #cbd2db;
+   --border-hover: #94a3b8;
+-  --text: #0f172a;
+-  --text-secondary: #334155;
+-  --muted: #64748b;
++  --text: #111827;
++  --text-secondary: #374151;
++  --muted: #6b7280;
+   --accent: #2563eb;
+   --accent-text: #1d4ed8;
+   --accent-soft: #eff6ff;
+   --accent-ring: rgba(37, 99, 235, 0.16);
+-  --green: #16794b;
+-  --green-hover: #136840;
+-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+-  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+-  --shadow-md: 0 10px 26px rgba(15, 23, 42, 0.10);
++  --green: #059669;
++  --green-hover: #047857;
++  --shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.04);
++  --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.05);
++  --shadow-md: 0 6px 18px rgba(17, 24, 39, 0.08);
+   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+ }
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme="light"]) {
+-    --bg-grad:
+-      radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.20) 0%, transparent 55%),
+-      radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
+-      linear-gradient(180deg, #141822 0%, #171c28 100%);
+-    --surface: rgba(30, 36, 51, 0.88);
+-    --surface-solid: #212838;
+-    --surface-subtle: #2b3347;
+-    --border: rgba(226, 232, 240, 0.10);
+-    --border-input: #3b465e;
+-    --border-hover: #536280;
+-    --text: #f1f5f9;
+-    --text-secondary: #cbd5e1;
+-    --muted: #94a3b8;
++    --bg-grad: #111318;
++    --surface: #181b22;
++    --surface-solid: #181b22;
++    --surface-subtle: #20242e;
++    --border: #282d38;
++    --border-input: #363c4a;
++    --border-hover: #4b5563;
++    --text: #f3f4f6;
++    --text-secondary: #d1d5db;
++    --muted: #9ca3af;
+     --accent: #3b82f6;
+     --accent-text: #93c5fd;
+-    --accent-soft: rgba(59, 130, 246, 0.18);
++    --accent-soft: rgba(59, 130, 246, 0.16);
+     --accent-ring: rgba(59, 130, 246, 0.28);
+-    --green: #16a34a;
+-    --green-hover: #15803d;
++    --green: #10b981;
++    --green-hover: #059669;
+     --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+-    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.32);
+-    --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.45);
++    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.32);
++    --shadow-md: 0 8px 22px rgba(0, 0, 0, 0.45);
+   }
+ }
+ :root[data-theme="dark"] {
+-  --bg-grad:
+-    radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.20) 0%, transparent 55%),
+-    radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
+-    linear-gradient(180deg, #141822 0%, #171c28 100%);
+-  --surface: rgba(30, 36, 51, 0.88);
+-  --surface-solid: #212838;
+-  --surface-subtle: #2b3347;
+-  --border: rgba(226, 232, 240, 0.10);
+-  --border-input: #3b465e;
+-  --border-hover: #536280;
+-  --text: #f1f5f9;
++  --bg-grad: #111318;
++  --surface: #181b22;
++  --surface-solid: #181b22;
++  --surface-subtle: #20242e;
++  --border: #282d38;
++  --border-input: #363c4a;
++  --border-hover: #4b5563;
++  --text: #f3f4f6;
+   --text-secondary: #cbd5e1;
+   --muted: #94a3b8;
+   --accent: #3b82f6;
+@@ -244,7 +234,7 @@ body { display: flex; justify-content: center; align-items: flex-start; }
+ .panel.active { display: flex; flex-direction: column; gap: 10px; }
+ 
+ .surface-box {
+-  background: var(--surface); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
++  background: var(--surface);
+   border: 1px solid var(--border); border-radius: 15px; padding: 12px; box-shadow: var(--shadow-sm);
+ }
+ .form-compact { display: flex; flex-direction: column; gap: 10px; }
+diff --git a/chrome/browser/crb_containers/session_chip_view.cc b/chrome/browser/crb_containers/session_chip_view.cc
+index b6ef95eeb5..86a85d13d3 100644
+--- a/chrome/browser/crb_containers/session_chip_view.cc
++++ b/chrome/browser/crb_containers/session_chip_view.cc
+@@ -16,6 +16,7 @@
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/container_tab_data.h"
++#include "chrome/browser/crb_containers/sync_status.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_attributes_entry.h"
+ #include "chrome/browser/profiles/profile_attributes_storage.h"
+@@ -54,12 +55,21 @@ std::string GetProfileDisplayName(Profile* profile) {
+   if (!profile) {
+     return "Default";
+   }
++  const ActiveSyncIdentity active = GetActiveSyncIdentity(profile->GetPath());
++  if (active.connected && !active.display_name.empty()) {
++    return active.display_name;
++  }
+   if (g_browser_process && g_browser_process->profile_manager()) {
+     ProfileAttributesEntry* entry =
+         g_browser_process->profile_manager()
+             ->GetProfileAttributesStorage()
+             .GetProfileAttributesWithPath(profile->GetPath());
+     if (entry) {
++      std::string local_name = base::UTF16ToUTF8(entry->GetLocalProfileName());
++      base::TrimWhitespaceASCII(local_name, base::TRIM_ALL, &local_name);
++      if (!local_name.empty()) {
++        return local_name;
++      }
+       std::string name = base::UTF16ToUTF8(entry->GetName());
+       base::TrimWhitespaceASCII(name, base::TRIM_ALL, &name);
+       if (!name.empty()) {
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index fd28337552..a82e1aa6ff 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -341,77 +341,67 @@ inline constexpr char kSessionsCss[] = R"CSS(
+   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+   --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+   --font-emoji: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+-  --bg-grad:
+-    radial-gradient(120% 80% at 0% 0%, #dbeafe 0%, transparent 55%),
+-    radial-gradient(110% 80% at 100% 0%, #f3e8ff 0%, transparent 52%),
+-    radial-gradient(100% 70% at 85% 100%, #dcfce7 0%, transparent 55%),
+-    linear-gradient(180deg, #f4f7fc 0%, #f8fafd 100%);
+-  --surface: rgba(255, 255, 255, 0.86);
++  --bg-grad: #f5f6f8;
++  --surface: #ffffff;
+   --surface-solid: #ffffff;
+-  --surface-subtle: #f1f5f9;
+-  --border: rgba(15, 23, 42, 0.09);
+-  --border-input: #cbd5e1;
++  --surface-subtle: #eef0f4;
++  --border: #e2e5ea;
++  --border-input: #cbd2db;
+   --border-hover: #94a3b8;
+-  --text: #0f172a;
+-  --text-secondary: #334155;
+-  --muted: #64748b;
++  --text: #111827;
++  --text-secondary: #374151;
++  --muted: #6b7280;
+   --accent: #2563eb;
+   --accent-text: #1d4ed8;
+   --accent-soft: #eff6ff;
+   --accent-ring: rgba(37, 99, 235, 0.16);
+-  --green: #16794b;
+-  --green-hover: #136840;
++  --green: #059669;
++  --green-hover: #047857;
+   --danger: #dc2626;
+-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+-  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+-  --shadow-md: 0 10px 26px rgba(15, 23, 42, 0.10), 0 2px 6px rgba(15, 23, 42, 0.05);
+-  --shadow-lg: 0 20px 44px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.08);
++  --shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.04);
++  --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.05);
++  --shadow-md: 0 6px 18px rgba(17, 24, 39, 0.08);
++  --shadow-lg: 0 14px 32px rgba(17, 24, 39, 0.14);
+   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+ }
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme="light"]) {
+-    --bg-grad:
+-      radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.20) 0%, transparent 55%),
+-      radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
+-      linear-gradient(180deg, #141822 0%, #171c28 100%);
+-    --surface: rgba(30, 36, 51, 0.88);
+-    --surface-solid: #212838;
+-    --surface-subtle: #2b3347;
+-    --border: rgba(226, 232, 240, 0.10);
+-    --border-input: #3b465e;
+-    --border-hover: #536280;
+-    --text: #f1f5f9;
+-    --text-secondary: #cbd5e1;
+-    --muted: #94a3b8;
++    --bg-grad: #111318;
++    --surface: #181b22;
++    --surface-solid: #181b22;
++    --surface-subtle: #20242e;
++    --border: #282d38;
++    --border-input: #363c4a;
++    --border-hover: #4b5563;
++    --text: #f3f4f6;
++    --text-secondary: #d1d5db;
++    --muted: #9ca3af;
+     --accent: #3b82f6;
+     --accent-text: #93c5fd;
+-    --accent-soft: rgba(59, 130, 246, 0.18);
++    --accent-soft: rgba(59, 130, 246, 0.16);
+     --accent-ring: rgba(59, 130, 246, 0.28);
+-    --green: #16a34a;
+-    --green-hover: #15803d;
++    --green: #10b981;
++    --green-hover: #059669;
+     --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+-    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.32);
+-    --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.45);
+-    --shadow-lg: 0 24px 52px rgba(0, 0, 0, 0.62);
++    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.32);
++    --shadow-md: 0 8px 22px rgba(0, 0, 0, 0.45);
++    --shadow-lg: 0 18px 40px rgba(0, 0, 0, 0.58);
+   }
+ }
+ :root[data-theme="dark"] {
+-  --bg-grad:
+-    radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.20) 0%, transparent 55%),
+-    radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
+-    linear-gradient(180deg, #141822 0%, #171c28 100%);
+-  --surface: rgba(30, 36, 51, 0.88);
+-  --surface-solid: #212838;
+-  --surface-subtle: #2b3347;
+-  --border: rgba(226, 232, 240, 0.10);
+-  --border-input: #3b465e;
+-  --border-hover: #536280;
+-  --text: #f1f5f9;
+-  --text-secondary: #cbd5e1;
+-  --muted: #94a3b8;
++  --bg-grad: #111318;
++  --surface: #181b22;
++  --surface-solid: #181b22;
++  --surface-subtle: #20242e;
++  --border: #282d38;
++  --border-input: #363c4a;
++  --border-hover: #4b5563;
++  --text: #f3f4f6;
++  --text-secondary: #d1d5db;
++  --muted: #9ca3af;
+   --accent: #3b82f6;
+   --accent-text: #93c5fd;
+-  --accent-soft: rgba(59, 130, 246, 0.18);
++  --accent-soft: rgba(59, 130, 246, 0.16);
+   --accent-ring: rgba(59, 130, 246, 0.28);
+   --green: #16a34a;
+   --green-hover: #15803d;
+@@ -499,7 +489,7 @@ body.studio-mode { display: block; overflow: hidden; height: 100vh; }
+ 
+ .stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+ .stat-card {
+-  background: var(--surface); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
++  background: var(--surface);
+   border: 1px solid var(--border); border-radius: 12px; padding: 9px 11px;
+   display: flex; align-items: baseline; gap: 5px; box-shadow: var(--shadow-xs);
+ }
+@@ -507,7 +497,7 @@ body.studio-mode { display: block; overflow: hidden; height: 100vh; }
+ .stat-card span { font-size: 11.5px; font-weight: 500; color: var(--muted); }
+ 
+ .surface-box {
+-  background: var(--surface); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
++  background: var(--surface);
+   border: 1px solid var(--border); border-radius: 15px; padding: 12px; box-shadow: var(--shadow-sm);
+ }
+ .main-box { display: flex; flex-direction: column; gap: 10px; flex: 1; }
+@@ -701,7 +691,7 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 600; padding: 1
+ .studio { display: flex; flex-direction: column; width: 100vw; height: 100vh; background: var(--bg-grad); }
+ .studio-head {
+   height: 56px; padding: 0 18px; display: flex; align-items: center; justify-content: space-between;
+-  background: var(--surface); backdrop-filter: blur(16px); border-bottom: 1px solid var(--border);
++  background: var(--surface); border-bottom: 1px solid var(--border);
+ }
+ .studio-sub { font-size: 12px; color: var(--muted); margin-left: 6px; }
+ .studio-actions { display: flex; align-items: center; gap: 8px; }
+@@ -710,7 +700,7 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 600; padding: 1
+   grid-template-columns: 260px minmax(0, 1fr) 330px; gap: 12px; padding: 12px 16px;
+ }
+ .studio-col {
+-  background: var(--surface); backdrop-filter: blur(14px); border: 1px solid var(--border);
++  background: var(--surface); border: 1px solid var(--border);
+   border-radius: 16px; padding: 12px; display: flex; flex-direction: column;
+   min-height: 0; box-shadow: var(--shadow-sm);
+ }
+@@ -768,7 +758,7 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 600; padding: 1
+ /* Modal */
+ .modal-overlay {
+   position: fixed; inset: 0; background: rgba(15, 23, 42, 0.36);
+-  backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
++  background: rgba(17, 24, 39, 0.45);
+   display: flex; align-items: center; justify-content: center; padding: 12px; z-index: 50;
+ }
+ .modal {
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index f17e6550c2..30997b97c4 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -64,142 +64,154 @@ constexpr char kSyncHtml[] = R"HTML(<!doctype html>
+ :root {
+   color-scheme: light dark;
+   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+-  --bg:
+-    radial-gradient(120% 80% at 0% 0%, rgba(191, 219, 254, 0.55) 0%, transparent 52%),
+-    radial-gradient(110% 80% at 100% 0%, rgba(221, 214, 254, 0.48) 0%, transparent 50%),
+-    radial-gradient(110% 80% at 50% 100%, rgba(187, 247, 208, 0.40) 0%, transparent 58%),
+-    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+-  --surface: rgba(255, 255, 255, 0.85);
+-  --surface-solid: #ffffff;
+-  --border: rgba(15, 23, 42, 0.09);
+-  --border-input: rgba(15, 23, 42, 0.14);
+-  --text: #0f172a;
+-  --text-2: #334155;
+-  --muted: #64748b;
++  --bg: #f5f6f8;
++  --surface: #ffffff;
++  --surface-subtle: #eef0f4;
++  --border: #e2e5ea;
++  --border-input: #cbd2db;
++  --text: #111827;
++  --text-2: #374151;
++  --muted: #6b7280;
+   --accent: #2563eb;
+-  --accent-bg: rgba(37, 99, 235, 0.11);
+-  --ok: #15803d;
+-  --ok-bg: rgba(22, 163, 74, 0.12);
+-  --danger: #b91c1c;
+-  --danger-bg: rgba(220, 38, 38, 0.11);
+-  --shadow: 0 12px 32px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.9);
++  --accent-hover: #1d4ed8;
++  --accent-bg: #eff6ff;
++  --ok: #059669;
++  --ok-hover: #047857;
++  --ok-bg: #ecfdf5;
++  --indigo: #4f46e5;
++  --indigo-hover: #4338ca;
++  --danger: #dc2626;
++  --danger-bg: #fef2f2;
++  --danger-border: #fecaca;
++  --shadow: 0 1px 2px rgba(17, 24, 39, 0.05);
+ }
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme="light"]) {
+-    --bg:
+-      radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.22) 0%, transparent 55%),
+-      radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
+-      linear-gradient(180deg, #0b1120 0%, #111827 100%);
+-    --surface: rgba(17, 24, 39, 0.80);
+-    --surface-solid: #1e293b;
+-    --border: rgba(255, 255, 255, 0.10);
+-    --border-input: rgba(255, 255, 255, 0.16);
+-    --text: #f1f5f9;
+-    --text-2: #cbd5e1;
+-    --muted: #94a3b8;
+-    --accent: #60a5fa;
+-    --accent-bg: rgba(96, 165, 250, 0.18);
+-    --ok: #4ade80;
+-    --ok-bg: rgba(34, 197, 94, 0.16);
+-    --danger: #fca5a5;
+-    --danger-bg: rgba(239, 68, 68, 0.18);
+-    --shadow: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
++    --bg: #111318;
++    --surface: #181b22;
++    --surface-subtle: #20242e;
++    --border: #282d38;
++    --border-input: #363c4a;
++    --text: #f3f4f6;
++    --text-2: #d1d5db;
++    --muted: #9ca3af;
++    --accent: #3b82f6;
++    --accent-hover: #2563eb;
++    --accent-bg: rgba(59, 130, 246, 0.16);
++    --ok: #10b981;
++    --ok-hover: #059669;
++    --ok-bg: rgba(16, 185, 129, 0.14);
++    --indigo: #6366f1;
++    --indigo-hover: #4f46e5;
++    --danger: #f87171;
++    --danger-bg: rgba(239, 68, 68, 0.14);
++    --danger-border: rgba(239, 68, 68, 0.34);
++    --shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+   }
+ }
+ :root[data-theme="dark"] {
+-  --bg:
+-    radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.22) 0%, transparent 55%),
+-    radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
+-    linear-gradient(180deg, #0b1120 0%, #111827 100%);
+-  --surface: rgba(17, 24, 39, 0.80);
+-  --surface-solid: #1e293b;
+-  --border: rgba(255, 255, 255, 0.10);
+-  --border-input: rgba(255, 255, 255, 0.16);
+-  --text: #f1f5f9;
+-  --text-2: #cbd5e1;
+-  --muted: #94a3b8;
+-  --accent: #60a5fa;
+-  --accent-bg: rgba(96, 165, 250, 0.18);
+-  --ok: #4ade80;
+-  --ok-bg: rgba(34, 197, 94, 0.16);
+-  --danger: #fca5a5;
+-  --danger-bg: rgba(239, 68, 68, 0.18);
+-  --shadow: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
++  --bg: #111318;
++  --surface: #181b22;
++  --surface-subtle: #20242e;
++  --border: #282d38;
++  --border-input: #363c4a;
++  --text: #f3f4f6;
++  --text-2: #d1d5db;
++  --muted: #9ca3af;
++  --accent: #3b82f6;
++  --accent-hover: #2563eb;
++  --accent-bg: rgba(59, 130, 246, 0.16);
++  --ok: #10b981;
++  --ok-hover: #059669;
++  --ok-bg: rgba(16, 185, 129, 0.14);
++  --indigo: #6366f1;
++  --indigo-hover: #4f46e5;
++  --danger: #f87171;
++  --danger-bg: rgba(239, 68, 68, 0.14);
++  --danger-border: rgba(239, 68, 68, 0.34);
++  --shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+ }
+ * { box-sizing: border-box; }
+-html, body { margin: 0; padding: 0; min-height: 100vh; font-family: var(--font-ui); background: var(--bg); color: var(--text); }
+-.wrap { max-width: 920px; margin: 0 auto; padding: 22px 18px 44px; }
+-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
+-h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
++html, body { margin: 0; padding: 0; min-height: 100vh; font-family: var(--font-ui); background: var(--bg); color: var(--text); font-size: 13px; }
++.wrap { max-width: 900px; margin: 0 auto; padding: 20px 18px 40px; }
++header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
++h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; display: flex; align-items: center; gap: 9px; }
+ .nav { display: flex; align-items: center; gap: 8px; }
+-.pill-link { padding: 6px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--text-2); text-decoration: none; font-size: 12px; font-weight: 500; }
++.pill-link { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); color: var(--text-2); text-decoration: none; font-size: 12.5px; font-weight: 500; }
+ .pill-link:hover { border-color: var(--accent); color: var(--accent); }
+-.theme-seg { display: inline-flex; gap: 3px; padding: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; }
+-.theme-seg button { border: none; background: transparent; color: var(--muted); padding: 4px 10px; border-radius: 999px; font-family: var(--font-ui); font-size: 12px; font-weight: 500; cursor: pointer; }
+-.theme-seg button.active { background: var(--surface-solid); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+-
+-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 22px; box-shadow: var(--shadow); backdrop-filter: blur(18px); margin-bottom: 14px; }
+-.card h2 { margin: 0 0 12px; font-size: 14px; font-weight: 650; }
+-.choose-title { font-size: 17px; font-weight: 700; margin: 0 0 4px; }
+-.choose-sub { font-size: 13px; color: var(--muted); margin: 0 0 16px; }
++.pill-link svg { width: 14px; height: 14px; }
++.theme-seg { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 8px; }
++.theme-seg button { border: none; background: transparent; color: var(--muted); padding: 4px 10px; border-radius: 6px; font-family: var(--font-ui); font-size: 12px; font-weight: 500; cursor: pointer; }
++.theme-seg button.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
++
++.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; box-shadow: var(--shadow); margin-bottom: 12px; }
++.card h2 { margin: 0 0 10px; font-size: 14px; font-weight: 650; }
++.choose-title { font-size: 16px; font-weight: 700; margin: 0 0 4px; }
++.choose-sub { font-size: 12.5px; color: var(--muted); margin: 0 0 14px; }
+ .providers { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+ @media (max-width: 640px) { .providers { grid-template-columns: 1fr; } }
+-.prov-card { background: var(--surface-solid); border: 1.5px solid var(--border); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 10px; cursor: pointer; transition: border-color 0.15s, transform 0.12s; text-align: left; color: var(--text); font-family: var(--font-ui); }
+-.prov-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+-.prov-card.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
++.prov-card { background: var(--surface); border: 1.5px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 8px; cursor: pointer; transition: border-color 0.14s, background 0.14s; text-align: left; color: var(--text); font-family: var(--font-ui); }
++.prov-card:hover { border-color: var(--accent); background: var(--surface-subtle); }
++.prov-card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
+ .prov-top { display: flex; align-items: center; gap: 11px; }
+-.prov-ico { width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; background: var(--surface); border: 1px solid var(--border); }
+-.prov-ico svg { width: 26px; height: 26px; display: block; }
++.prov-ico { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; background: var(--surface-subtle); border: 1px solid var(--border); }
++.prov-ico svg { width: 24px; height: 24px; display: block; }
+ .prov-ico.github { color: #181717; }
+ @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .prov-ico.github { color: #f8fafc; } }
+ :root[data-theme="dark"] .prov-ico.github { color: #f8fafc; }
+-.prov-name { font-size: 15px; font-weight: 700; }
+-.prov-desc { font-size: 12px; color: var(--muted); line-height: 1.4; }
+-.gh-panel { margin-top: 14px; padding: 16px; border-radius: 14px; background: var(--surface-solid); border: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+-.gh-code { font-family: "Cascadia Mono", "Consolas", ui-monospace, monospace; font-size: 22px; font-weight: 800; letter-spacing: 0.12em; color: var(--text); padding: 6px 14px; border-radius: 10px; background: var(--accent-bg); border: 1px dashed var(--accent); user-select: all; }
++.prov-name { font-size: 14.5px; font-weight: 700; }
++.prov-desc { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
++.gh-panel { margin-top: 12px; padding: 14px; border-radius: 10px; background: var(--surface-subtle); border: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
++.gh-code { font-family: "Cascadia Mono", "Consolas", ui-monospace, monospace; font-size: 20px; font-weight: 700; letter-spacing: 0.12em; color: var(--text); padding: 6px 14px; border-radius: 8px; background: var(--surface); border: 1.5px dashed var(--accent); user-select: all; }
+ .gh-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+ 
+-.account-hero { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+-.account-id { display: flex; align-items: center; gap: 14px; min-width: 0; }
+-.avatar { width: 54px; height: 54px; border-radius: 50%; background: linear-gradient(135deg, #2563eb, #7c3aed); color: #fff; font-size: 22px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; box-shadow: 0 6px 16px rgba(37, 99, 235, 0.25); }
++.account-hero { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
++.account-id { display: flex; align-items: center; gap: 12px; min-width: 0; }
++.avatar { width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 19px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; border: 2px solid var(--border); }
+ .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+-.acct-name { font-size: 17px; font-weight: 700; }
+-.acct-sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+-.badge { padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--accent-bg); color: var(--accent); white-space: nowrap; }
++.acct-name { font-size: 16px; font-weight: 700; }
++.acct-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
++.badge { padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--accent-bg); color: var(--accent); white-space: nowrap; }
+ .badge.on { background: var(--ok-bg); color: var(--ok); }
+ .badge.off { background: var(--danger-bg); color: var(--danger); }
+ 
+-.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+-.stat { background: var(--surface-solid); border: 1px solid var(--border); border-radius: 12px; padding: 10px; text-align: center; }
++.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
++.stat { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; text-align: center; box-shadow: var(--shadow); }
+ .stat b { display: block; font-size: 19px; font-weight: 700; }
+-.stat span { font-size: 11px; color: var(--muted); }
+-.grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 14px; }
++.stat span { font-size: 11.5px; color: var(--muted); }
++.grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 12px; }
+ @media (max-width: 740px) { .grid { grid-template-columns: 1fr; } }
+ 
+ label.field { display: block; font-size: 12px; font-weight: 600; color: var(--text-2); margin: 0 0 6px; }
+-.input-row { display: flex; gap: 6px; }
+-input[type="text"], input[type="password"] { display: block; width: 100%; height: 38px; border: 1px solid var(--border-input); border-radius: 10px; padding: 0 12px; background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); font-size: 13px; outline: none; }
++.input-row { display: flex; gap: 8px; }
++input[type="text"], input[type="password"] { display: block; width: 100%; height: 36px; border: 1px solid var(--border-input); border-radius: 8px; padding: 0 11px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 13px; outline: none; }
+ .input-row input[type="text"], .input-row input[type="password"] { flex: 1; min-width: 0; }
+-input[type="text"]:focus, input[type="password"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
++input[type="text"]:focus, input[type="password"]:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
+ .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+ @media (max-width: 520px) { .opts { grid-template-columns: 1fr; } }
+-.opt { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface-solid); border: 1px solid var(--border); font-size: 12.5px; cursor: pointer; }
++.opt { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--surface-subtle); border: 1px solid var(--border); font-size: 12.5px; cursor: pointer; }
+ .opt input { margin: 0; accent-color: #2563eb; }
+ .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+-.btn { flex: 1; min-width: 120px; height: 38px; border-radius: 10px; border: 1px solid var(--border-input); background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); font-size: 13px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+-.btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+-.btn.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+-.btn.primary:hover:not(:disabled) { background: #1d4ed8; color: #fff; }
+-.btn.danger { color: var(--danger); border-color: rgba(220, 38, 38, 0.25); flex: 0 0 auto; padding: 0 14px; min-width: auto; }
+-.btn.ghost { flex: 0 0 auto; padding: 0 12px; min-width: auto; }
++.btn { flex: 1; min-width: 120px; height: 36px; border-radius: 8px; border: 1px solid var(--border-input); background: var(--surface-subtle); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 0 14px; transition: background 0.12s, border-color 0.12s; }
++.btn svg { width: 15px; height: 15px; flex-shrink: 0; }
++.btn:hover:not(:disabled) { border-color: var(--accent); }
++.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
++.btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
++.btn.indigo { background: var(--indigo); border-color: var(--indigo); color: #fff; }
++.btn.indigo:hover:not(:disabled) { background: var(--indigo-hover); border-color: var(--indigo-hover); }
++.btn.success { background: var(--ok); border-color: var(--ok); color: #fff; }
++.btn.success:hover:not(:disabled) { background: var(--ok-hover); border-color: var(--ok-hover); }
++.btn.danger { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); flex: 0 0 auto; min-width: auto; }
++.btn.danger:hover:not(:disabled) { background: var(--danger); border-color: var(--danger); color: #fff; }
++.btn.ghost { flex: 0 0 auto; min-width: auto; background: var(--surface); }
+ .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+-.status { margin-top: 12px; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; line-height: 1.45; border: 1px solid var(--border); background: var(--surface-solid); color: var(--text-2); }
+-.status.ok { background: var(--ok-bg); color: var(--ok); border-color: rgba(22, 163, 74, 0.25); }
+-.status.err { background: var(--danger-bg); color: var(--danger); border-color: rgba(220, 38, 38, 0.25); }
+-.ext-list { display: flex; flex-direction: column; gap: 7px; max-height: 260px; overflow-y: auto; }
+-.ext-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 11px; border-radius: 12px; background: var(--surface-solid); border: 1px solid var(--border); }
++.status { margin-top: 12px; padding: 9px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.45; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--text-2); }
++.status.ok { background: var(--ok-bg); color: var(--ok); border-color: rgba(5, 150, 105, 0.28); }
++.status.err { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border); }
++.ext-list { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
++.ext-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--surface-subtle); border: 1px solid var(--border); }
+ .ext-meta { min-width: 0; }
+-.ext-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.ext-name { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .ext-sub { font-size: 11px; color: var(--muted); }
+ .badges { display: flex; gap: 4px; flex-shrink: 0; }
+ .empty { text-align: center; color: var(--muted); font-size: 12.5px; padding: 18px 10px; }
+@@ -209,10 +221,10 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+ <body>
+ <div class="wrap">
+   <header>
+-    <h1>Tài khoản &amp; Đồng bộ</h1>
++    <h1><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9"/><polyline points="21 3 21 9 15 9"/></svg>Tài khoản &amp; Đồng bộ</h1>
+     <div class="nav">
+-      <a class="pill-link" href="chrome://crb-home/">Trang chủ</a>
+-      <a class="pill-link" href="chrome://crb-sessions/">Phiên</a>
++      <a class="pill-link" href="chrome://crb-home/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg>Trang chủ</a>
++      <a class="pill-link" href="chrome://crb-sessions/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="12" height="12" rx="2"/><path d="M9 16v3a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3"/></svg>Phiên</a>
+       <div class="theme-seg" role="group" aria-label="Chế độ giao diện">
+         <button type="button" data-theme="auto">Tự động</button>
+         <button type="button" data-theme="light">Sáng</button>
+@@ -224,7 +236,7 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+   <!-- SIGNED OUT: Choose ONE provider (Google OR GitHub) -->
+   <section id="view-signed-out" class="card">
+     <h2 class="choose-title">Chọn tài khoản đồng bộ</h2>
+-    <p class="choose-sub">Chỉ sử dụng 1 trong 2 phương thức để đồng bộ dữ liệu và tiện ích Chrome Web Store giữa các thiết bị.</p>
++    <p class="choose-sub">Chọn 1 phương thức để đồng bộ dữ liệu giữa các máy.</p>
+     <div class="providers">
+       <button type="button" class="prov-card" id="btn-choose-google">
+         <div class="prov-top">
+@@ -240,7 +252,7 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+           </div>
+           <div class="prov-name">Google Drive</div>
+         </div>
+-        <div class="prov-desc">Đăng nhập một chạm bằng tài khoản Gmail. Dữ liệu lưu trong vùng riêng tư trên Google Drive của bạn.</div>
++        <div class="prov-desc">Đăng nhập một chạm bằng tài khoản Google.</div>
+       </button>
+ 
+       <button type="button" class="prov-card" id="btn-choose-github">
+@@ -252,7 +264,7 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+           </div>
+           <div class="prov-name">GitHub</div>
+         </div>
+-        <div class="prov-desc">Tự mở trang đăng nhập GitHub chính thức. Dữ liệu lưu trong Gist riêng tư kèm tên và ảnh đại diện GitHub.</div>
++        <div class="prov-desc">Đăng nhập trực tiếp bằng tài khoản GitHub.</div>
+       </button>
+     </div>
+ 
+@@ -262,9 +274,9 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+         <div id="gh-user-code" class="gh-code">----</div>
+       </div>
+       <div class="gh-actions">
+-        <button type="button" class="btn primary ghost" id="btn-gh-copy" style="padding:0 14px;">Sao chép mã</button>
+-        <button type="button" class="btn ghost" id="btn-gh-reopen" style="padding:0 14px;">Mở trang GitHub</button>
+-        <button type="button" class="btn danger" id="btn-gh-cancel">Hủy</button>
++        <button type="button" class="btn primary" id="btn-gh-copy" style="flex:0 0 auto;min-width:auto;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Sao chép mã</button>
++        <button type="button" class="btn ghost" id="btn-gh-reopen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>Mở trang GitHub</button>
++        <button type="button" class="btn danger" id="btn-gh-cancel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>Hủy</button>
+       </div>
+     </div>
+     <div id="login-status" class="status hidden"></div>
+@@ -283,12 +295,22 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+       <span id="acct-badge" class="badge on">Đã đăng nhập</span>
+     </div>
+ 
+-    <div class="acct-sub" id="acct-policy" style="margin:-4px 0 12px;">Tự động đồng bộ ở lần mở đầu tiên mỗi ngày · Đã kèm mật khẩu proxy</div>
++    <div class="acct-sub" id="acct-policy" style="margin:-4px 0 12px;">Tự đồng bộ lần mở đầu mỗi ngày</div>
++
++    <div style="margin-bottom:12px;">
++      <label class="field" for="sync-pass">Mật khẩu bảo vệ dữ liệu</label>
++      <div class="input-row">
++        <input type="password" id="sync-pass" placeholder="Tối thiểu 6 ký tự" autocomplete="new-password" />
++        <button type="button" class="btn ghost" id="btn-eye"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>Hiện</button>
++        <button type="button" class="btn success" id="btn-save-pass" style="flex:0 0 auto;min-width:auto;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Lưu mật khẩu</button>
++      </div>
++      <div id="pass-hint" class="acct-sub" style="margin-top:5px;"></div>
++    </div>
+ 
+     <div class="actions">
+-      <button type="button" class="btn primary" id="btn-pull">Kéo về &amp; đồng bộ ngay</button>
+-      <button type="button" class="btn" id="btn-push">Sao lưu ngay</button>
+-      <button type="button" class="btn danger" id="btn-signout">Đăng xuất</button>
++      <button type="button" class="btn primary" id="btn-pull"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Kéo về &amp; đồng bộ ngay</button>
++      <button type="button" class="btn indigo" id="btn-push"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>Sao lưu ngay</button>
++      <button type="button" class="btn danger" id="btn-signout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>Đăng xuất</button>
+     </div>
+     <div id="sync-status" class="status hidden"></div>
+   </section>
+@@ -334,7 +356,7 @@ function showBox(id, text, kind) {
+   el.className = "status" + (kind ? " " + kind : "");
+ }
+ function setBusy(busy) {
+-  ["btn-choose-google", "btn-choose-github", "btn-pull", "btn-push", "btn-signout"]
++  ["btn-choose-google", "btn-choose-github", "btn-save-pass", "btn-pull", "btn-push", "btn-signout"]
+     .forEach((id) => { const el = document.getElementById(id); if (el) el.disabled = busy; });
+ }
+ function readOpts() {
+@@ -373,6 +395,17 @@ window.crbReceiveSyncState = (s) => {
+     } else {
+       av.textContent = label.trim().charAt(0).toUpperCase() || "U";
+     }
++    const passIp = document.getElementById("sync-pass");
++    const passHint = document.getElementById("pass-hint");
++    if (a.has_saved_passphrase) {
++      passIp.placeholder = "Đã lưu mật khẩu (nhập mới để đổi)";
++      passHint.textContent = "Đã lưu mật khẩu — sẵn sàng tự đồng bộ mỗi ngày.";
++      passHint.style.color = "var(--ok)";
++    } else {
++      passIp.placeholder = "Nhập mật khẩu (tối thiểu 6 ký tự)";
++      passHint.textContent = "Nhập mật khẩu để bảo vệ dữ liệu đồng bộ.";
++      passHint.style.color = "var(--muted)";
++    }
+     if (a.last_sync_message) {
+       const k = a.last_sync_status === "ok" ? "ok" : (a.last_sync_status === "idle" ? "" : "err");
+       showBox("sync-status", a.last_sync_message, k);
+@@ -456,7 +489,11 @@ window.crbSyncDone = (r) => {
+     showBox("sync-status", "Đã đăng nhập GitHub thành công.", "ok");
+   } else if (op === "signout") {
+     showBox("login-status", "Đã đăng xuất tài khoản đồng bộ.", "");
++  } else if (op === "save_pass") {
++    document.getElementById("sync-pass").value = "";
++    showBox("sync-status", "Đã lưu mật khẩu mã hóa trên máy này.", "ok");
+   } else if (op === "push") {
++    document.getElementById("sync-pass").value = "";
+     showBox("sync-status",
+             "Đã sao lưu: " + r.extensions_total + " tiện ích, " +
+             r.bookmarks_imported + " dấu trang, " + r.sessions_count + " phiên, " +
+@@ -506,15 +543,30 @@ document.getElementById("btn-gh-cancel").onclick = () => {
+   setBusy(false);
+   showBox("login-status", "Đã hủy đăng nhập GitHub.", "");
+ };
++document.getElementById("btn-eye").onclick = () => {
++  const ip = document.getElementById("sync-pass");
++  const isPw = ip.type === "password";
++  ip.type = isPw ? "text" : "password";
++  document.getElementById("btn-eye").lastChild.textContent = isPw ? "Ẩn" : "Hiện";
++};
++document.getElementById("btn-save-pass").onclick = () => {
++  const pw = document.getElementById("sync-pass").value;
++  if (pw.length < 6) {
++    showBox("sync-status", "Vui lòng nhập mật khẩu mã hóa (tối thiểu 6 ký tự).", "err");
++    return;
++  }
++  setBusy(true);
++  send("save_pass", { passphrase: pw });
++};
+ document.getElementById("btn-push").onclick = () => {
+   setBusy(true);
+   showBox("sync-status", "Đang sao lưu...", "");
+-  send("push", { passphrase: "", options: readOpts() });
++  send("push", { passphrase: document.getElementById("sync-pass").value, options: readOpts() });
+ };
+ document.getElementById("btn-pull").onclick = () => {
+   setBusy(true);
+   showBox("sync-status", "Đang kéo dữ liệu và đồng bộ...", "");
+-  send("pull", { passphrase: "", options: readOpts() });
++  send("pull", { passphrase: document.getElementById("sync-pass").value, options: readOpts() });
+ };
+ document.getElementById("btn-signout").onclick = () => {
+   setBusy(true);
+@@ -634,6 +686,7 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+       const GoogleDriveStatus g = GetGoogleDriveStatus(profile->GetPath());
+       a.Set("auto_sync_enabled", g.auto_sync_enabled);
+       a.Set("include_proxy_passwords", g.include_proxy_passwords);
++      a.Set("has_saved_passphrase", g.has_saved_passphrase);
+       a.Set("last_sync_status", g.last_sync_status);
+       a.Set("last_sync_message", g.last_sync_message);
+       if (g.has_avatar_file) {
+@@ -645,6 +698,7 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+       const GitHubSyncConfig gh = GetGitHubSyncConfig(profile->GetPath());
+       a.Set("auto_sync_enabled", gh.auto_sync_enabled);
+       a.Set("include_proxy_passwords", gh.include_proxy_passwords);
++      a.Set("has_saved_passphrase", gh.has_saved_passphrase);
+       a.Set("last_sync_status", gh.last_sync_status);
+       a.Set("last_sync_message", gh.last_sync_message);
+       if (gh.has_avatar_file) {
+@@ -762,24 +816,24 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+                          weak_factory_.GetWeakPtr(), profile));
+       return;
+     }
+-    if (action == "save_pref") {
++    if (action == "save_pass" || action == "save_pref") {
+       std::string err;
+       const ActiveSyncIdentity act = GetActiveSyncIdentity(profile->GetPath());
+       const std::string pass =
+           p.FindString("passphrase") ? *p.FindString("passphrase") : "";
+-      const bool auto_s = p.FindBool("auto_sync_enabled").value_or(false);
+-      const bool inc_p = p.FindBool("include_proxy_passwords").value_or(false);
+       bool ok = false;
+-      if (act.provider == "google") {
++      if (pass.size() < 6) {
++        err = "Vui lòng nhập mật khẩu mã hóa (tối thiểu 6 ký tự).";
++      } else if (act.provider == "google") {
+         ok = SaveGoogleDriveOAuthConfig(profile->GetPath(), "", "", false, pass,
+-                                        auto_s, inc_p, &err);
++                                        true, true, &err);
+       } else if (act.provider == "github") {
+-        ok = SaveGitHubSyncPrefs(profile->GetPath(), pass, auto_s, inc_p, &err);
++        ok = SaveGitHubSyncPrefs(profile->GetPath(), pass, true, true, &err);
+       }
+       SyncSummary s;
+       s.ok = ok;
+       s.error = err;
+-      OnDone("save_pref", std::move(s));
++      OnDone("save_pass", std::move(s));
+       return;
+     }
+     if (action == "push") {
+-- 
+2.55.0.windows.3
+
