@@ -445,9 +445,9 @@ body.crb-pip-body .crb-pip-btn.back:hover {
   border-color: rgba(253, 186, 116, 0.62);
 }
 
-/* Full overlay Playlist Modal with thumbnails & spacious rows */
+/* Overlay Playlist Modal scoped to video stage (never covers bottom controls) */
 body.crb-pip-body .crb-pip-modal {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 25;
   display: none;

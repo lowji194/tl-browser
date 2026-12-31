@@ -1,0 +1,235 @@
+{
+  "action": {
+    "default_icon": {
+      "16": "img/icon_16.png",
+      "32": "img/icon_32.png",
+      "64": "img/icon_64.png"
+    },
+    "default_popup": "popup.html"
+  },
+  "author": "Raymond Hill",
+  "background": {
+    "service_worker": "/js/background.js",
+    "type": "module"
+  },
+  "commands": {
+    "enter-zapper-mode": {
+      "description": "Chế độ ẩn phần tử nhanh"
+    },
+    "enter-picker-mode": {
+      "description": "Chế độ chọn phần tử chặn"
+    }
+  },
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "adguard-base",
+        "enabled": true,
+        "path": "/rulesets/main/adguard-base.json"
+      },
+      {
+        "id": "easylist",
+        "enabled": true,
+        "path": "/rulesets/main/easylist.json"
+      },
+      {
+        "id": "ublock-filters",
+        "enabled": true,
+        "path": "/rulesets/main/ublock-filters.json"
+      },
+      {
+        "id": "pgl",
+        "enabled": true,
+        "path": "/rulesets/main/pgl.json"
+      },
+      {
+        "id": "adguard-mobile",
+        "enabled": false,
+        "path": "/rulesets/main/adguard-mobile.json"
+      },
+      {
+        "id": "adguard-tracking",
+        "enabled": true,
+        "path": "/rulesets/main/adguard-tracking.json"
+      },
+      {
+        "id": "adguard-dns",
+        "enabled": true,
+        "path": "/rulesets/main/adguard-dns.json"
+      },
+      {
+        "id": "easyprivacy",
+        "enabled": true,
+        "path": "/rulesets/main/easyprivacy.json"
+      },
+      {
+        "id": "adguard-spyware-url",
+        "enabled": true,
+        "path": "/rulesets/main/adguard-spyware-url.json"
+      },
+      {
+        "id": "block-lan",
+        "enabled": false,
+        "path": "/rulesets/main/block-lan.json"
+      },
+      {
+        "id": "ublock-badware",
+        "enabled": true,
+        "path": "/rulesets/main/ublock-badware.json"
+      },
+      {
+        "id": "urlhaus-full",
+        "enabled": true,
+        "path": "/rulesets/main/urlhaus-full.json"
+      },
+      {
+        "id": "adguard-annoyances",
+        "enabled": false,
+        "path": "/rulesets/main/adguard-annoyances.json"
+      },
+      {
+        "id": "adguard-social",
+        "enabled": false,
+        "path": "/rulesets/main/adguard-social.json"
+      },
+      {
+        "id": "annoyances-cookies",
+        "enabled": false,
+        "path": "/rulesets/main/annoyances-cookies.json"
+      },
+      {
+        "id": "annoyances-overlays",
+        "enabled": false,
+        "path": "/rulesets/main/annoyances-overlays.json"
+      },
+      {
+        "id": "vie-vn-desktop",
+        "enabled": true,
+        "path": "/rulesets/main/vie-vn-desktop.json"
+      },
+      {
+        "id": "vie-1",
+        "enabled": true,
+        "path": "/rulesets/main/vie-1.json"
+      }
+    ]
+  },
+  "default_locale": "en",
+  "description": "Trình chặn nội dung hiệu quả. Chặn quảng cáo, trình theo dõi, công cụ khai thác tiền số và hơn thế nữa ngay sau khi cài đặt.",
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "incognito": "split",
+  "icons": {
+    "16": "img/icon_16.png",
+    "32": "img/icon_32.png",
+    "64": "img/icon_64.png",
+    "128": "img/icon_128.png"
+  },
+  "manifest_version": 3,
+  "minimum_chrome_version": "122.0",
+  "name": "Origin uBlock Pro",
+  "options_page": "dashboard.html",
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "declarativeNetRequest",
+    "offscreen",
+    "scripting",
+    "storage",
+    "unlimitedStorage",
+    "userScripts"
+  ],
+  "short_name": "Origin uBlock",
+  "storage": {
+    "managed_schema": "managed_storage.json"
+  },
+  "version": "2.1.5",
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "/strictblock.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ],
+      "use_dynamic_url": true
+    },
+    {
+      "resources": [
+        "/zapper-ui.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ],
+      "use_dynamic_url": true
+    },
+    {
+      "resources": [
+        "/picker-ui.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ],
+      "use_dynamic_url": true
+    },
+    {
+      "resources": [
+        "/unpicker-ui.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ],
+      "use_dynamic_url": true
+    },
+    {
+      "resources": [
+        "web_accessible_resources/noop.txt",
+        "web_accessible_resources/noop.css",
+        "web_accessible_resources/1x1.gif",
+        "web_accessible_resources/32x32.png",
+        "web_accessible_resources/2x2.png",
+        "web_accessible_resources/noop.js",
+        "web_accessible_resources/googlesyndication_adsbygoogle.js",
+        "web_accessible_resources/nofab.js",
+        "web_accessible_resources/google-ima.js",
+        "web_accessible_resources/googletagservices_gpt.js",
+        "web_accessible_resources/amazon_apstag.js",
+        "web_accessible_resources/prebid-ads.js",
+        "web_accessible_resources/google-analytics_analytics.js",
+        "web_accessible_resources/noop-vast2.xml",
+        "web_accessible_resources/noop-vast3.xml",
+        "web_accessible_resources/noop-vmap1.xml",
+        "web_accessible_resources/noop.json",
+        "web_accessible_resources/noop-vast4.xml",
+        "web_accessible_resources/noop.html",
+        "web_accessible_resources/noop-0.1s.mp3",
+        "web_accessible_resources/noop-1s.mp4",
+        "web_accessible_resources/fingerprint2.js",
+        "web_accessible_resources/sensors-analytics.js",
+        "web_accessible_resources/adthrive_abd.js",
+        "web_accessible_resources/empty",
+        "web_accessible_resources/3x2.png",
+        "web_accessible_resources/amazon_ads.js",
+        "web_accessible_resources/hd-main.js",
+        "web_accessible_resources/popads.js",
+        "web_accessible_resources/doubleclick_instream_ad_status.js",
+        "web_accessible_resources/google-analytics_cx_api.js",
+        "web_accessible_resources/scorecardresearch_beacon.js",
+        "web_accessible_resources/google-analytics_ga.js",
+        "web_accessible_resources/outbrain-widget.js",
+        "web_accessible_resources/fingerprint3.js",
+        "web_accessible_resources/nobab2.js",
+        "web_accessible_resources/nitropay_ads.js",
+        "web_accessible_resources/chartbeat.js",
+        "web_accessible_resources/freestar_pubfig.js"
+      ],
+      "matches": [
+        "<all_urls>"
+      ],
+      "use_dynamic_url": true
+    }
+  ],
+  "version_name": "2.1.5",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoUs85VQL35cEYzmKFikoHyQamWvX7Cb6Elg8cUOTOQiKO2iFE0YJ4j79Vtsnm0v0oANFnrHSMFn7hClMJZt/AwJQ1HbacKtTYcgwKVNPx1oRV9Uz8WbU6wZzt42QC4KbYSJ1Fd5xlbW5ugMwTvvBu+qeemUwHCPDuIDvuD4qwpnJEnYUaQ+GwTrzCtfO03VSJyUtQz/f9UJg/7kE7xRaoGSmUtZ8PNfhP0DsdKyFqAJStXR7EM5vJIroq/QVFsMZggLHsRsYW34MkXD/4Ra/hsFHpsQCFG9TTnh+uMivUhUohi8VfWGAakHB+GSu77h0YMuQlfGxWfrAhvgA0HNRDQIDAQAB"
+}

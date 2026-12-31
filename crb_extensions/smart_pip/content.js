@@ -482,6 +482,16 @@
           <span id="rpm-status-text"></span>
         </div>
         <div class="rpm-toast" id="rpm-toast" role="status" aria-live="polite"></div>
+        <div class="rpm-pip-drawer" id="rpm-pip-drawer" hidden>
+          <div class="rpm-pip-drawer-head">
+            <h3 class="rpm-pip-drawer-title" id="rpm-pip-drawer-title">Chọn tập</h3>
+            <button type="button" class="rpm-btn rpm-btn-icon" id="rpm-pip-drawer-close" title="Đóng danh sách tập">${ICONS.close}</button>
+          </div>
+          <div class="rpm-pip-drawer-body">
+            <div class="rpm-range-row" id="rpm-pip-range-row"></div>
+            <div class="rpm-ep-grid" id="rpm-pip-ep-grid"></div>
+          </div>
+        </div>
       </div>
       <div class="rpm-controls" id="rpm-controls">
         <div class="rpm-progress-row">
@@ -520,16 +530,6 @@
         </div>
       </div>
       <div class="rpm-pip-resize-grip" id="rpm-pip-grip" title="Kéo để giãn cửa sổ PiP đúng tỉ lệ video" aria-label="Kéo đổi cỡ cửa sổ PiP đúng tỉ lệ">${ICONS.grip}</div>
-      <div class="rpm-pip-drawer" id="rpm-pip-drawer" hidden>
-        <div class="rpm-pip-drawer-head">
-          <h3 class="rpm-pip-drawer-title" id="rpm-pip-drawer-title">Chọn tập</h3>
-          <button type="button" class="rpm-btn rpm-btn-icon" id="rpm-pip-drawer-close" title="Đóng danh sách tập">${ICONS.close}</button>
-        </div>
-        <div class="rpm-pip-drawer-body">
-          <div class="rpm-range-row" id="rpm-pip-range-row"></div>
-          <div class="rpm-ep-grid" id="rpm-pip-ep-grid"></div>
-        </div>
-      </div>
     `;
 
     overlay.querySelector("#rpm-stage-col").appendChild(shell);
@@ -683,6 +683,7 @@
     dom.btnEpList.addEventListener("click", () => {
       const opening = dom.pipDrawer.hidden;
       dom.pipDrawer.hidden = !opening;
+      dom.btnEpList.classList.toggle("is-active", opening);
       if (opening) {
         state.currentRange = Math.floor(state.currentIndex / RANGE_SIZE);
         renderEpisodeLists();
@@ -692,6 +693,7 @@
     });
     dom.pipDrawerClose.addEventListener("click", () => {
       dom.pipDrawer.hidden = true;
+      dom.btnEpList.classList.remove("is-active");
     });
 
     dom.selRate.addEventListener("change", () => {
@@ -901,7 +903,10 @@
       fitPipWindow("width", true);
       showToast("Đã căn khít tỉ lệ video");
     } else if (e.code === "Escape") {
-      if (!dom.pipDrawer.hidden) dom.pipDrawer.hidden = true;
+      if (!dom.pipDrawer.hidden) {
+        dom.pipDrawer.hidden = true;
+        dom.btnEpList.classList.remove("is-active");
+      }
     }
   }
 
@@ -1156,7 +1161,10 @@
         btn.addEventListener("click", () => {
           const idx = Number(btn.dataset.idx);
           playEpisode(idx, { resumeTime: 0 });
-          if (closeDrawerOnPick) dom.pipDrawer.hidden = true;
+          if (closeDrawerOnPick) {
+            dom.pipDrawer.hidden = true;
+            dom.btnEpList.classList.remove("is-active");
+          }
         });
       });
     };
@@ -1503,6 +1511,7 @@
     if (!dom) return;
     clearTimeout(state.pipResizeTimer);
     dom.pipDrawer.hidden = true;
+    dom.btnEpList.classList.remove("is-active");
     dom.pipPlaceholder.classList.remove("is-active");
     dom.stageCol.appendChild(dom.shell);
     state.pipWindow = null;

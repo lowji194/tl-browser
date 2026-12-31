@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1 user-scalable=yes">
+<meta name="color-scheme" content="light dark" />
+<title data-i18n="strictblockTitle"></title>
+<link rel="stylesheet" href="css/default.css">
+<link rel="stylesheet" href="css/common.css">
+<link rel="stylesheet" href="css/fa-icons.css">
+<link rel="stylesheet" href="css/strictblock.css">
+<link rel="shortcut icon" type="image/png" href="img/icon_64.png"/>
+</head>
+<body class="loading">
+<main id="rootContainer">
+    <header id="sbHeader">
+        <div class="sb-brand">
+            <img src="img/ublock.svg" alt="Origin uBlock Pro">
+            <div>
+                <strong>Origin uBlock Pro</strong>
+                <small data-i18n="originTagline"></small>
+            </div>
+        </div>
+        <span class="sb-badge" data-i18n="strictblockBadge"></span>
+    </header>
+
+    <section class="sb-card sb-hero">
+        <div class="sb-hero-head">
+            <div id="warningSign" aria-hidden="true">
+                <span class="fa-icon">exclamation-triangle</span>
+            </div>
+            <div class="sb-hero-copy">
+                <h1 data-i18n="strictblockTitle"></h1>
+                <p data-i18n="strictblockSentence1"></p>
+            </div>
+        </div>
+
+        <div id="theURL" class="collapsed">
+            <p class="code"><span>&nbsp;</span><span id="toggleParse" class="hidden" title="URL parameters"><span class="fa-icon">zoom-in</span><span class="fa-icon">zoom-out</span></span></p>
+            <ul id="parsed"></ul>
+        </div>
+
+        <div id="reason" class="sb-notice sb-notice-info" hidden></div>
+        <div id="urlskip" class="sb-notice sb-notice-warn" hidden></div>
+    </section>
+
+    <section id="choiceGrid" aria-label="Options">
+        <article id="choiceAllowCard" class="sb-card sb-choice sb-choice-allow">
+            <div class="sb-choice-tag" data-i18n="strictblockChoice1Tag"></div>
+            <h2 data-i18n="strictblockAllowTitle"></h2>
+            <p class="sb-choice-desc" data-i18n="strictblockAllowDesc"></p>
+
+            <label class="sb-check-row" for="disableWarning">
+                <span class="input checkbox">
+                    <input type="checkbox" id="disableWarning" checked>
+                    <svg viewBox="0 0 24 24"><path d="M1.73,12.91 8.1,19.28 22.79,4.59"/></svg>
+                </span>
+                <span data-i18n="strictblockDontWarn"></span>
+            </label>
+
+            <p id="allowOutcomeHint" class="sb-outcome" data-i18n="strictblockOutcomePermanent"></p>
+
+            <div class="sb-choice-actions">
+                <button id="proceed" class="preferred sb-btn-allow" data-i18n="strictblockProceed" type="button"></button>
+            </div>
+        </article>
+
+        <article id="choiceBlockCard" class="sb-card sb-choice sb-choice-block">
+            <div class="sb-choice-tag sb-choice-tag-safe" data-i18n="strictblockChoice2Tag"></div>
+            <h2 data-i18n="strictblockBlockTitle"></h2>
+            <p class="sb-choice-desc" data-i18n="strictblockBlockDesc"></p>
+
+            <p class="sb-outcome" data-i18n="strictblockBlockOutcome"></p>
+
+            <div class="sb-choice-actions">
+                <button id="blockStay" class="sb-btn-block" data-i18n="strictblockBlockBtn" type="button"></button>
+            </div>
+        </article>
+    </section>
+
+    <section id="reopenGuide" class="sb-card sb-guide" hidden>
+        <div class="sb-guide-banner" data-i18n="strictblockBlockedConfirmed"></div>
+        <h3 data-i18n="strictblockGuideTitle"></h3>
+        <ol class="sb-guide-steps">
+            <li data-i18n="strictblockGuideStep1"></li>
+            <li data-i18n="strictblockGuideStep2"></li>
+            <li data-i18n="strictblockGuideStep3"></li>
+        </ol>
+        <div id="actionContainer">
+            <button id="openSettings" class="sb-btn-secondary" data-i18n="strictblockOpenSettings" type="button"></button>
+            <button id="back" class="sb-btn-secondary" data-i18n="strictblockBack" type="button"></button>
+            <button id="bye" class="sb-btn-secondary" data-i18n="strictblockClose" type="button"></button>
+        </div>
+    </section>
+</main>
+
+<script src="js/theme.js" type="module"></script>
+<script src="js/fa-icons.js" type="module"></script>
+<script src="js/i18n.js" type="module"></script>
+<script src="js/strictblock.js" type="module"></script>
+</body>
+</html>

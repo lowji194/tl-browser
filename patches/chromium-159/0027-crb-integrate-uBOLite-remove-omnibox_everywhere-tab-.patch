@@ -1,0 +1,2696 @@
+From 68a38abec3be25a14ecd5765585ceebbd8292da3 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 22:23:39 +0700
+Subject: [PATCH] crb: integrate uBOLite, remove omnibox_everywhere & tab
+ groups, upgrade multi-proxy & session proxy UI
+
+---
+ .../crb_containers/container_opener.cc        |  22 +
+ .../crb_containers/container_registry.cc      | 249 +++++
+ .../crb_containers/container_registry.h       |  35 +
+ .../browser/crb_containers/ext_manager_ui.cc  |   6 +-
+ chrome/browser/crb_containers/m5_shield_ui.cc |  16 +-
+ chrome/browser/crb_containers/m5_store.cc     |  73 +-
+ .../crb_containers/proxy_auth_bridge.cc       | 170 ++++
+ .../crb_containers/proxy_auth_bridge.h        |  24 +-
+ .../crb_containers/proxy_crypto_win.cc        |  98 +-
+ chrome/browser/crb_containers/proxy_ui.cc     | 206 ++++-
+ .../crb_containers/proxy_webui_assets.h       | 850 ++++++++++++++----
+ chrome/browser/crb_containers/sessions_ui.cc  |  21 +-
+ .../crb_containers/sessions_webui_assets.h    | 129 ++-
+ .../allowlist.cc                              |   3 +-
+ chrome/browser/extensions/component_loader.cc |   2 +-
+ .../extensions/extensions_menu_view_model.cc  |   3 +-
+ .../omnibox_everywhere_controller.cc          |  14 +-
+ .../omnibox_everywhere_prefs.cc               |   4 +-
+ .../ui/omnibox/omnibox_next_features.cc       |  16 +-
+ chrome/browser/ui/toolbar/app_menu_model.cc   |  13 +-
+ .../views/app_menu/action_app_menu_manager.cc |  14 +-
+ 21 files changed, 1604 insertions(+), 364 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/container_opener.cc b/chrome/browser/crb_containers/container_opener.cc
+index 7ba67ac8d1..413e2f22f3 100644
+--- a/chrome/browser/crb_containers/container_opener.cc
++++ b/chrome/browser/crb_containers/container_opener.cc
+@@ -432,9 +432,31 @@ base::DictValue BuildDashboardState(BrowserWindowInterface* browser) {
+   const ProxyPolicy pp = GetProxyPolicy(profile_path);
+   base::DictValue ppd;
+   ppd.Set("mode", pp.mode);
++  ppd.Set("active_proxy_id", pp.active_proxy_id);
+   ppd.Set("proxy_configured", !pp.proxy_server.empty());
+   ppd.Set("proxy_server", pp.proxy_server);
+   ppd.Set("proxy_badge", pp.proxy_badge);
++  base::ListValue plist;
++  for (const auto& item : pp.proxy_list) {
++    base::DictValue pd;
++    pd.Set("id", item.id);
++    pd.Set("label", item.label);
++    pd.Set("scheme", item.scheme);
++    pd.Set("host", item.host);
++    pd.Set("port", item.port);
++    pd.Set("proxy_server", item.proxy_server);
++    pd.Set("proxy_badge", item.proxy_badge);
++    pd.Set("has_auth", !item.proxy_username.empty());
++    pd.Set("username", item.proxy_username);
++    pd.Set("status", item.status);
++    pd.Set("exit_ip", item.exit_ip);
++    pd.Set("country", item.country);
++    pd.Set("latency_ms", item.latency_ms);
++    pd.Set("checked_at_ms", static_cast<double>(item.checked_at_ms));
++    pd.Set("active", item.id == pp.active_proxy_id && pp.mode != "direct");
++    plist.Append(std::move(pd));
++  }
++  ppd.Set("proxy_list", std::move(plist));
+   base::ListValue d_list;
+   for (const auto& d : pp.direct_exceptions) {
+     d_list.Append(d);
+diff --git a/chrome/browser/crb_containers/container_registry.cc b/chrome/browser/crb_containers/container_registry.cc
+index 84394a50a3..d38311f007 100644
+--- a/chrome/browser/crb_containers/container_registry.cc
++++ b/chrome/browser/crb_containers/container_registry.cc
+@@ -304,6 +304,9 @@ ProfileStore LoadFromDiskLocked(const base::FilePath& profile_path) {
+     if (const auto* v = pp->FindString("mode")) {
+       store.proxy_policy.mode = *v;
+     }
++    if (const auto* v = pp->FindString("active_proxy_id")) {
++      store.proxy_policy.active_proxy_id = *v;
++    }
+     if (const auto* v = pp->FindString("proxy_server")) {
+       store.proxy_policy.proxy_server = *v;
+     }
+@@ -316,6 +319,53 @@ ProfileStore LoadFromDiskLocked(const base::FilePath& profile_path) {
+     if (const auto* v = pp->FindString("proxy_badge")) {
+       store.proxy_policy.proxy_badge = *v;
+     }
++    if (const auto* parr = pp->FindList("proxy_list")) {
++      for (const auto& entry : *parr) {
++        if (!entry.is_dict()) continue;
++        const auto& pd = entry.GetDict();
++        SavedProxyItem item;
++        if (const auto* v = pd.FindString("id")) item.id = *v;
++        if (const auto* v = pd.FindString("label")) item.label = *v;
++        if (const auto* v = pd.FindString("scheme")) item.scheme = *v;
++        if (const auto* v = pd.FindString("host")) item.host = *v;
++        item.port = pd.FindInt("port").value_or(0);
++        if (const auto* v = pd.FindString("proxy_server")) item.proxy_server = *v;
++        if (const auto* v = pd.FindString("proxy_username")) {
++          item.proxy_username = *v;
++        }
++        if (const auto* v = pd.FindString("proxy_password_dpapi")) {
++          item.proxy_password_dpapi = *v;
++        }
++        if (const auto* v = pd.FindString("proxy_badge")) item.proxy_badge = *v;
++        if (const auto* v = pd.FindString("status")) item.status = *v;
++        if (const auto* v = pd.FindString("exit_ip")) item.exit_ip = *v;
++        if (const auto* v = pd.FindString("country")) item.country = *v;
++        item.latency_ms = pd.FindInt("latency_ms").value_or(-1);
++        item.checked_at_ms =
++            static_cast<int64_t>(pd.FindDouble("checked_at_ms").value_or(0));
++        if (!item.id.empty() && !item.proxy_server.empty()) {
++          store.proxy_policy.proxy_list.push_back(std::move(item));
++        }
++      }
++    }
++    // Auto-migrate legacy single proxy into proxy_list.
++    if (store.proxy_policy.proxy_list.empty() &&
++        !store.proxy_policy.proxy_server.empty()) {
++      ParsedProxy parsed_legacy =
++          ParseProxyInput(store.proxy_policy.proxy_server);
++      SavedProxyItem legacy;
++      legacy.id = "px_legacy";
++      legacy.scheme = parsed_legacy.valid ? parsed_legacy.scheme : "http";
++      legacy.host = parsed_legacy.valid ? parsed_legacy.host
++                                        : store.proxy_policy.proxy_server;
++      legacy.port = parsed_legacy.valid ? parsed_legacy.port : 0;
++      legacy.proxy_server = store.proxy_policy.proxy_server;
++      legacy.proxy_username = store.proxy_policy.proxy_username;
++      legacy.proxy_password_dpapi = store.proxy_policy.proxy_password_dpapi;
++      legacy.proxy_badge = store.proxy_policy.proxy_badge;
++      store.proxy_policy.active_proxy_id = legacy.id;
++      store.proxy_policy.proxy_list.push_back(std::move(legacy));
++    }
+     if (const auto* arr = pp->FindList("direct_exceptions")) {
+       for (const auto& item : *arr) {
+         if (item.is_string() && !item.GetString().empty()) {
+@@ -431,6 +481,9 @@ void SaveToDiskLocked(const base::FilePath& profile_path,
+ 
+   base::DictValue ppd;
+   ppd.Set("mode", store.proxy_policy.mode);
++  if (!store.proxy_policy.active_proxy_id.empty()) {
++    ppd.Set("active_proxy_id", store.proxy_policy.active_proxy_id);
++  }
+   if (!store.proxy_policy.proxy_server.empty()) {
+     ppd.Set("proxy_server", store.proxy_policy.proxy_server);
+     ppd.Set("proxy_badge", store.proxy_policy.proxy_badge);
+@@ -441,6 +494,30 @@ void SaveToDiskLocked(const base::FilePath& profile_path,
+       ppd.Set("proxy_password_dpapi", store.proxy_policy.proxy_password_dpapi);
+     }
+   }
++  base::ListValue plist;
++  for (const auto& item : store.proxy_policy.proxy_list) {
++    base::DictValue pd;
++    pd.Set("id", item.id);
++    if (!item.label.empty()) pd.Set("label", item.label);
++    pd.Set("scheme", item.scheme);
++    pd.Set("host", item.host);
++    pd.Set("port", item.port);
++    pd.Set("proxy_server", item.proxy_server);
++    pd.Set("proxy_badge", item.proxy_badge);
++    if (!item.proxy_username.empty()) {
++      pd.Set("proxy_username", item.proxy_username);
++    }
++    if (!item.proxy_password_dpapi.empty()) {
++      pd.Set("proxy_password_dpapi", item.proxy_password_dpapi);
++    }
++    pd.Set("status", item.status);
++    if (!item.exit_ip.empty()) pd.Set("exit_ip", item.exit_ip);
++    if (!item.country.empty()) pd.Set("country", item.country);
++    pd.Set("latency_ms", item.latency_ms);
++    pd.Set("checked_at_ms", static_cast<double>(item.checked_at_ms));
++    plist.Append(std::move(pd));
++  }
++  ppd.Set("proxy_list", std::move(plist));
+   base::ListValue d_list;
+   for (const auto& d : store.proxy_policy.direct_exceptions) {
+     d_list.Append(d);
+@@ -952,6 +1029,178 @@ bool SetContainerProxy(const base::FilePath& profile_path,
+   return ok;
+ }
+ 
++SavedProxyItem AddOrUpdateSavedProxy(const base::FilePath& profile_path,
++                                     const std::string& raw_proxy,
++                                     const std::string& label,
++                                     bool activate) {
++  SavedProxyItem result;
++  ParsedProxy parsed = ParseProxyInput(raw_proxy);
++  if (!parsed.valid) {
++    return result;
++  }
++  {
++    base::AutoLock auto_lock(GetRegistryLock());
++    auto& store = EnsureLoadedLocked(profile_path);
++    auto& p = store.proxy_policy;
++    SavedProxyItem* target = nullptr;
++    for (auto& existing : p.proxy_list) {
++      if (existing.proxy_server == parsed.canonical_server &&
++          existing.proxy_username == parsed.username) {
++        target = &existing;
++        break;
++      }
++    }
++    const std::string clean_label(
++        base::TrimWhitespaceASCII(label, base::TRIM_ALL));
++    if (!target) {
++      SavedProxyItem item;
++      item.id = "px" + base::NumberToString(NowMs()) + "_" +
++                base::NumberToString(p.proxy_list.size() + 1);
++      item.label = clean_label;
++      item.scheme = parsed.scheme;
++      item.host = parsed.host;
++      item.port = parsed.port;
++      item.proxy_server = parsed.canonical_server;
++      item.proxy_username = parsed.username;
++      item.proxy_password_dpapi =
++          parsed.password.empty() ? std::string()
++                                  : EncryptSecretDpapi(parsed.password);
++      item.proxy_badge = parsed.masked_badge;
++      p.proxy_list.push_back(std::move(item));
++      target = &p.proxy_list.back();
++    } else {
++      if (!clean_label.empty()) {
++        target->label = clean_label;
++      }
++      target->scheme = parsed.scheme;
++      target->host = parsed.host;
++      target->port = parsed.port;
++      target->proxy_badge = parsed.masked_badge;
++      if (!parsed.password.empty()) {
++        target->proxy_password_dpapi = EncryptSecretDpapi(parsed.password);
++      }
++      target->status = "unknown";
++      target->exit_ip.clear();
++      target->country.clear();
++      target->latency_ms = -1;
++    }
++    if (activate) {
++      p.active_proxy_id = target->id;
++      p.proxy_server = target->proxy_server;
++      p.proxy_username = target->proxy_username;
++      p.proxy_password_dpapi = target->proxy_password_dpapi;
++      p.proxy_badge = target->proxy_badge;
++      if (p.mode == "direct") {
++        p.mode = "proxy";
++      }
++    }
++    result = *target;
++    SaveToDiskLocked(profile_path, store);
++  }
++  NotifyObservers(profile_path);
++  return result;
++}
++
++bool ActivateSavedProxy(const base::FilePath& profile_path,
++                        const std::string& id) {
++  bool ok = false;
++  {
++    base::AutoLock auto_lock(GetRegistryLock());
++    auto& store = EnsureLoadedLocked(profile_path);
++    auto& p = store.proxy_policy;
++    for (const auto& item : p.proxy_list) {
++      if (item.id == id) {
++        p.active_proxy_id = item.id;
++        p.proxy_server = item.proxy_server;
++        p.proxy_username = item.proxy_username;
++        p.proxy_password_dpapi = item.proxy_password_dpapi;
++        p.proxy_badge = item.proxy_badge;
++        if (p.mode == "direct") {
++          p.mode = "proxy";
++        }
++        SaveToDiskLocked(profile_path, store);
++        ok = true;
++        break;
++      }
++    }
++  }
++  if (ok) {
++    NotifyObservers(profile_path);
++  }
++  return ok;
++}
++
++bool DeleteSavedProxy(const base::FilePath& profile_path,
++                      const std::string& id) {
++  bool deleted = false;
++  {
++    base::AutoLock auto_lock(GetRegistryLock());
++    auto& store = EnsureLoadedLocked(profile_path);
++    auto& p = store.proxy_policy;
++    const size_t before = p.proxy_list.size();
++    std::erase_if(p.proxy_list,
++                  [&](const SavedProxyItem& item) { return item.id == id; });
++    if (p.proxy_list.size() != before) {
++      if (p.active_proxy_id == id) {
++        p.active_proxy_id.clear();
++        p.proxy_server.clear();
++        p.proxy_username.clear();
++        p.proxy_password_dpapi.clear();
++        p.proxy_badge.clear();
++        if (p.mode == "proxy") {
++          p.mode = "direct";
++        }
++      }
++      SaveToDiskLocked(profile_path, store);
++      deleted = true;
++    }
++  }
++  if (deleted) {
++    NotifyObservers(profile_path);
++  }
++  return deleted;
++}
++
++void UpdateSavedProxyProbe(const base::FilePath& profile_path,
++                           const std::string& id,
++                           const std::string& status,
++                           const std::string& exit_ip,
++                           const std::string& country,
++                           int latency_ms) {
++  bool updated = false;
++  {
++    base::AutoLock auto_lock(GetRegistryLock());
++    auto& store = EnsureLoadedLocked(profile_path);
++    for (auto& item : store.proxy_policy.proxy_list) {
++      if (item.id == id) {
++        item.status = status;
++        item.exit_ip = exit_ip;
++        item.country = country;
++        item.latency_ms = latency_ms;
++        item.checked_at_ms = NowMs();
++        SaveToDiskLocked(profile_path, store);
++        updated = true;
++        break;
++      }
++    }
++  }
++  if (updated) {
++    NotifyObservers(profile_path);
++  }
++}
++
++std::optional<SavedProxyItem> FindSavedProxy(const base::FilePath& profile_path,
++                                             const std::string& id) {
++  base::AutoLock auto_lock(GetRegistryLock());
++  const auto& list = EnsureLoadedLocked(profile_path).proxy_policy.proxy_list;
++  for (const auto& item : list) {
++    if (item.id == id) {
++      return item;
++    }
++  }
++  return std::nullopt;
++}
++
+ std::string GetDirectBypassListString(const base::FilePath& profile_path) {
+   base::AutoLock auto_lock(GetRegistryLock());
+   const auto& list = EnsureLoadedLocked(profile_path).proxy_policy.direct_exceptions;
+diff --git a/chrome/browser/crb_containers/container_registry.h b/chrome/browser/crb_containers/container_registry.h
+index 4e75bf6eb2..d68db6c37a 100644
+--- a/chrome/browser/crb_containers/container_registry.h
++++ b/chrome/browser/crb_containers/container_registry.h
+@@ -70,8 +70,27 @@ struct WorkflowSpec {
+   std::string last_log;
+ };
+ 
++struct SavedProxyItem {
++  std::string id;
++  std::string label;
++  std::string scheme = "http";
++  std::string host;
++  int port = 0;
++  std::string proxy_server;
++  std::string proxy_username;
++  std::string proxy_password_dpapi;
++  std::string proxy_badge;
++  std::string status = "unknown";  // "unknown" | "live" | "dead"
++  std::string exit_ip;
++  std::string country;
++  int latency_ms = -1;
++  int64_t checked_at_ms = 0;
++};
++
+ struct ProxyPolicy {
+   std::string mode = "direct";  // "direct" | "proxy" | "auto_switch"
++  std::string active_proxy_id;
++  std::vector<SavedProxyItem> proxy_list;
+   std::string proxy_server;
+   std::string proxy_username;
+   std::string proxy_password_dpapi;
+@@ -172,6 +191,22 @@ void SaveProxyPolicy(const base::FilePath& profile_path,
+ bool SetContainerProxy(const base::FilePath& profile_path,
+                        const std::string& container_id,
+                        const std::string& raw_proxy);
++SavedProxyItem AddOrUpdateSavedProxy(const base::FilePath& profile_path,
++                                     const std::string& raw_proxy,
++                                     const std::string& label,
++                                     bool activate);
++bool ActivateSavedProxy(const base::FilePath& profile_path,
++                        const std::string& id);
++bool DeleteSavedProxy(const base::FilePath& profile_path,
++                      const std::string& id);
++void UpdateSavedProxyProbe(const base::FilePath& profile_path,
++                           const std::string& id,
++                           const std::string& status,
++                           const std::string& exit_ip,
++                           const std::string& country,
++                           int latency_ms);
++std::optional<SavedProxyItem> FindSavedProxy(const base::FilePath& profile_path,
++                                             const std::string& id);
+ std::string GetDirectBypassListString(const base::FilePath& profile_path);
+ 
+ // Settings ("Cài đặt").
+diff --git a/chrome/browser/crb_containers/ext_manager_ui.cc b/chrome/browser/crb_containers/ext_manager_ui.cc
+index 3cf422e243..d5a838631d 100644
+--- a/chrome/browser/crb_containers/ext_manager_ui.cc
++++ b/chrome/browser/crb_containers/ext_manager_ui.cc
+@@ -454,8 +454,10 @@ class ExtManagerMessageHandler : public content::WebUIMessageHandler {
+       std::vector<const extensions::Extension*> sorted;
+       for (const auto& ext : all) {
+         if (!ext) continue;
+-        const bool is_crb_dl = ext->id() == "kfcgagcfelbicgdbdgjbgfdoahajccbb";
+-        if (!is_crb_dl &&
++        const bool is_crb_visible =
++            ext->id() == "kfcgagcfelbicgdbdgjbgfdoahajccbb" ||
++            ext->id() == "lodjcgificjaphiejbnnpbgcelackefm";
++        if (!is_crb_visible &&
+             !extensions::ui_util::ShouldDisplayInExtensionSettings(*ext)) {
+           continue;
+         }
+diff --git a/chrome/browser/crb_containers/m5_shield_ui.cc b/chrome/browser/crb_containers/m5_shield_ui.cc
+index e2caa691a6..a0d7ad844a 100644
+--- a/chrome/browser/crb_containers/m5_shield_ui.cc
++++ b/chrome/browser/crb_containers/m5_shield_ui.cc
+@@ -50,10 +50,10 @@ inline constexpr char kShieldHtml[] = R"HTML(<!doctype html>
+ 
+     <div class="card card-green">
+       <div class="sec-title">Chặn quảng cáo &amp; Theo dõi</div>
+-      <label class="row">
+-        <div><strong>Bật chặn quảng cáo</strong><small>Giữ ổn định đăng nhập và thanh toán</small></div>
+-        <span class="switch"><input type="checkbox" id="chk-shield"><span class="slider"></span></span>
+-      </label>
++      <div class="row">
++        <div><strong>Bộ lọc quảng cáo tích hợp</strong><small>Chặn quảng cáo, theo dõi và mã độc (EasyList, AdGuard, Việt Nam)</small></div>
++        <a class="primary-link" href="chrome-extension://lodjcgificjaphiejbnnpbgcelackefm/dashboard.html" target="_blank" rel="noopener">Mở bộ lọc</a>
++      </div>
+       <label class="row">
+         <div><strong>Chặn Facebook Pixel</strong><small>Ngăn mã theo dõi hành vi từ Facebook trên web ngoài</small></div>
+         <span class="switch"><input type="checkbox" data-flag="block_fb_pixel"><span class="slider"></span></span>
+@@ -155,9 +155,9 @@ body { margin: 0; min-height: 100vh; font-family: var(--font-ui); font-size: 13p
+ .add-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+ input[type="text"] { height: 34px; border: 1px solid var(--border-input); border-radius: 8px; padding: 0 11px; background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; outline: none; }
+ input[type="text"]:focus { border-color: var(--accent); }
+-.primary, .danger-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border: none; border-radius: 8px; font-family: var(--font-ui); font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+-.primary { background: var(--accent); color: #fff; }
+-.primary:hover { background: var(--accent-hover); }
++.primary, .danger-btn, .primary-link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border: none; border-radius: 8px; font-family: var(--font-ui); font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; text-decoration: none; }
++.primary, .primary-link { background: var(--accent); color: #fff; }
++.primary:hover, .primary-link:hover { background: var(--accent-hover); }
+ .danger-btn { background: #dc2626; color: #fff; }
+ .danger-btn:hover { background: #b91c1c; }
+ .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+@@ -187,7 +187,6 @@ function renderChips(elId, list, cls, action, key) {
+ window.crbReceiveShieldState = (s) => {
+   if (!s) return;
+   applyTheme(s.theme || "auto");
+-  document.getElementById("chk-shield").checked = Boolean(s.enabled);
+   document.getElementById("blocked-count").textContent = String(s.blocked_total || 0);
+   const flags = s.flags || {};
+   for (const chk of document.querySelectorAll("[data-flag]")) {
+@@ -197,7 +196,6 @@ window.crbReceiveShieldState = (s) => {
+   renderChips("wl-chips", s.whitelist || [], "", "whitelist", "allow");
+   renderChips("bl-chips", s.custom_blocked || [], "blocked", "block_domain", "block");
+ };
+-document.getElementById("chk-shield").onchange = (e) => send("toggle", { enabled: e.target.checked });
+ for (const chk of document.querySelectorAll("[data-flag]")) {
+   chk.onchange = (e) => send("set_flag", { key: chk.getAttribute("data-flag"), enabled: e.target.checked });
+ }
+diff --git a/chrome/browser/crb_containers/m5_store.cc b/chrome/browser/crb_containers/m5_store.cc
+index d7a9880001..6eab1da5d6 100644
+--- a/chrome/browser/crb_containers/m5_store.cc
++++ b/chrome/browser/crb_containers/m5_store.cc
+@@ -29,51 +29,6 @@ namespace {
+ constexpr char kM5FileName[] = "crb_m5.json";
+ constexpr char kExtProfilesFileName[] = "crb_ext_profiles.json";
+ 
+-constexpr std::array<const char*, 42> kBlockedDomains = {
+-    "doubleclick.net",
+-    "googlesyndication.com",
+-    "googleadservices.com",
+-    "adservice.google.com",
+-    "adservice.google.com.vn",
+-    "google-analytics.com",
+-    "adnxs.com",
+-    "rubiconproject.com",
+-    "pubmatic.com",
+-    "openx.net",
+-    "criteo.com",
+-    "criteo.net",
+-    "taboola.com",
+-    "outbrain.com",
+-    "mgid.com",
+-    "revcontent.com",
+-    "popads.net",
+-    "popcash.net",
+-    "propellerads.com",
+-    "exoclick.com",
+-    "adsterra.com",
+-    "monetag.com",
+-    "adcash.com",
+-    "evadav.com",
+-    "moatads.com",
+-    "scorecardresearch.com",
+-    "quantserve.com",
+-    "hotjar.com",
+-    "clarity.ms",
+-    "mouseflow.com",
+-    "histats.com",
+-    "statcounter.com",
+-    "amplitude.com",
+-    "mixpanel.com",
+-    "segment.io",
+-    "appsflyer.com",
+-    "amazon-adsystem.com",
+-    "analytics.tiktok.com",
+-    "admicro.vn",
+-    "ants.vn",
+-    "eclick.vn",
+-    "adtimaserver.vn",
+-};
+-
+ std::string CleanHost(std::string_view input) {
+   std::string h =
+       base::ToLowerASCII(base::TrimWhitespaceASCII(input, base::TRIM_ALL));
+@@ -541,29 +496,11 @@ bool ShouldBlockAdRequest(const base::FilePath& profile_path,
+     }
+   }
+ 
+-  // Standard ad/tracker list.
+-  if (!cfg.shield_enabled) {
+-    return false;
+-  }
+-  bool matched = false;
+-  for (const char* dom : kBlockedDomains) {
+-    if (HostMatchesSuffix(req_host, dom)) {
+-      matched = true;
+-      break;
+-    }
+-  }
+-  if (!matched) {
+-    return false;
+-  }
+-  if (!clean_page.empty()) {
+-    for (const auto& w : cfg.shield_whitelist) {
+-      if (HostMatchesSuffix(clean_page, w)) {
+-        return false;
+-      }
+-    }
+-  }
+-  cache.blocked_counters[profile_path]++;
+-  return true;
++  // Built-in uBlock Origin Lite handles full EasyList/AdGuard/VN ad & tracker
++  // filtering via declarativeNetRequest. Shield keeps social privacy beacons,
++  // Facebook Pixel, GPC/DNT, and custom blocked domains.
++  (void)cfg.shield_enabled;
++  return false;
+ }
+ 
+ bool ShouldSendGpcDnt(const base::FilePath& profile_path) {
+diff --git a/chrome/browser/crb_containers/proxy_auth_bridge.cc b/chrome/browser/crb_containers/proxy_auth_bridge.cc
+index 2068ee1ef4..8b758395e7 100644
+--- a/chrome/browser/crb_containers/proxy_auth_bridge.cc
++++ b/chrome/browser/crb_containers/proxy_auth_bridge.cc
+@@ -23,9 +23,11 @@
+ #include "base/compiler_specific.h"
+ #include "base/no_destructor.h"
+ #include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/stringprintf.h"
+ #include "base/synchronization/lock.h"
++#include "base/time/time.h"
+ 
+ namespace crb_containers {
+ 
+@@ -519,6 +521,174 @@ std::string ResolveAuthenticatedProxyEndpoint(
+   return endpoint;
+ }
+ 
++ProbeProxyResult ProbeProxyDirect(const std::string& canonical_server,
++                                  const std::string& username,
++                                  const std::string& password_plaintext) {
++  ProbeProxyResult out;
++  if (canonical_server.empty()) {
++    out.error = "Proxy trống";
++    return out;
++  }
++  EnsureWinsock();
++  std::string scheme, host;
++  int port = 0;
++  ParseSchemeHostPort(canonical_server, &scheme, &host, &port);
++  if (host.empty() || port <= 0) {
++    out.error = "Địa chỉ không hợp lệ";
++    return out;
++  }
++
++  const base::TimeTicks started = base::TimeTicks::Now();
++  SOCKET sock = ConnectUpstreamTcp(host, port);
++  if (sock == INVALID_SOCKET) {
++    out.error = "Không kết nối được máy chủ proxy";
++    return out;
++  }
++  SetSocketTimeoutMs(sock, 8000);
++
++  if (scheme == "socks5") {
++    const bool has_auth = !username.empty() || !password_plaintext.empty();
++    const uint8_t greet[4] = {0x05, static_cast<uint8_t>(has_auth ? 2 : 1),
++                              0x00, 0x02};
++    uint8_t choice[2] = {};
++    if (!SendAll(sock, greet, has_auth ? 4 : 3) ||
++        !RecvExact(sock, choice, 2) || choice[0] != 0x05) {
++      closesocket(sock);
++      out.error = "SOCKS5 handshake lỗi";
++      return out;
++    }
++    if (choice[1] == 0x02) {
++      if (username.size() > 255 || password_plaintext.size() > 255) {
++        closesocket(sock);
++        out.error = "Tài khoản quá dài";
++        return out;
++      }
++      std::vector<uint8_t> auth;
++      auth.reserve(3 + username.size() + password_plaintext.size());
++      auth.push_back(0x01);
++      auth.push_back(static_cast<uint8_t>(username.size()));
++      auth.insert(auth.end(), username.begin(), username.end());
++      auth.push_back(static_cast<uint8_t>(password_plaintext.size()));
++      auth.insert(auth.end(), password_plaintext.begin(),
++                  password_plaintext.end());
++      uint8_t aresp[2] = {};
++      if (!SendAll(sock, auth.data(), auth.size()) ||
++          !RecvExact(sock, aresp, 2) || aresp[1] != 0x00) {
++        closesocket(sock);
++        out.error = "Sai tài khoản/mật khẩu proxy";
++        return out;
++      }
++    } else if (choice[1] != 0x00) {
++      closesocket(sock);
++      out.error = "SOCKS5 từ chối phương thức xác thực";
++      return out;
++    }
++    // CONNECT cloudflare.com:80 via domain name (ATYP 0x03).
++    const std::string target = "cloudflare.com";
++    std::vector<uint8_t> req;
++    req.reserve(7 + target.size());
++    req.push_back(0x05);
++    req.push_back(0x01);  // CONNECT
++    req.push_back(0x00);  // RSV
++    req.push_back(0x03);  // DOMAINNAME
++    req.push_back(static_cast<uint8_t>(target.size()));
++    req.insert(req.end(), target.begin(), target.end());
++    req.push_back(0x00);
++    req.push_back(80);
++    uint8_t crep[4] = {};
++    if (!SendAll(sock, req.data(), req.size()) || !RecvExact(sock, crep, 4) ||
++        crep[1] != 0x00) {
++      closesocket(sock);
++      out.error = "SOCKS5 không mở được kết nối";
++      return out;
++    }
++    // Drain bound address.
++    if (crep[3] == 0x01) {
++      uint8_t skip[6];
++      RecvExact(sock, skip, 6);
++    } else if (crep[3] == 0x03) {
++      uint8_t len = 0;
++      if (RecvExact(sock, &len, 1)) {
++        std::vector<uint8_t> skip(len + 2);
++        RecvExact(sock, skip.data(), skip.size());
++      }
++    } else if (crep[3] == 0x04) {
++      uint8_t skip[18];
++      RecvExact(sock, skip, 18);
++    }
++    const char kGet[] =
++        "GET /cdn-cgi/trace HTTP/1.1\r\n"
++        "Host: cloudflare.com\r\n"
++        "Connection: close\r\n\r\n";
++    if (!SendAll(sock, reinterpret_cast<const uint8_t*>(kGet),
++                 sizeof(kGet) - 1)) {
++      closesocket(sock);
++      out.error = "Gửi yêu cầu kiểm tra lỗi";
++      return out;
++    }
++  } else {
++    // HTTP proxy absolute-URI GET with optional Proxy-Authorization.
++    std::string req =
++        "GET http://cloudflare.com/cdn-cgi/trace HTTP/1.1\r\n"
++        "Host: cloudflare.com\r\n"
++        "Proxy-Connection: close\r\n"
++        "Connection: close\r\n";
++    if (!username.empty() || !password_plaintext.empty()) {
++      req += "Proxy-Authorization: Basic " +
++             base::Base64Encode(username + ":" + password_plaintext) + "\r\n";
++    }
++    req += "\r\n";
++    if (!SendAll(sock, reinterpret_cast<const uint8_t*>(req.data()),
++                 req.size())) {
++      closesocket(sock);
++      out.error = "Gửi yêu cầu HTTP lỗi";
++      return out;
++    }
++  }
++
++  std::string resp;
++  char buf[4096];
++  while (resp.size() < 16384) {
++    const int n = recv(sock, buf, sizeof(buf), 0);
++    if (n <= 0) break;
++    resp.append(buf, static_cast<size_t>(n));
++  }
++  closesocket(sock);
++
++  if (resp.empty()) {
++    out.error = "Proxy không phản hồi";
++    return out;
++  }
++  if (resp.find("407") != std::string::npos &&
++      base::StartsWith(resp, "HTTP/1.")) {
++    if (resp.substr(0, 15).find("407") != std::string::npos) {
++      out.error = "Sai tài khoản/mật khẩu (407)";
++      return out;
++    }
++  }
++  const size_t body_pos = resp.find("\r\n\r\n");
++  const std::string body =
++      body_pos == std::string::npos ? resp : resp.substr(body_pos + 4);
++  for (const auto& line :
++       base::SplitString(body, "\n", base::TRIM_WHITESPACE,
++                         base::SPLIT_WANT_NONEMPTY)) {
++    const size_t eq = line.find('=');
++    if (eq == std::string::npos) continue;
++    const std::string k = line.substr(0, eq);
++    const std::string v = line.substr(eq + 1);
++    if (k == "ip") out.exit_ip = v;
++    else if (k == "loc") out.country = v;
++  }
++  if (out.exit_ip.empty()) {
++    out.error = "Phản hồi không hợp lệ";
++    return out;
++  }
++  out.live = true;
++  out.latency_ms =
++      static_cast<int>((base::TimeTicks::Now() - started).InMilliseconds());
++  return out;
++}
++
+ void ShutdownAllProxyBridges() {
+   base::AutoLock lock(GetBridgeLock());
+   GetBridgeMap().clear();
+diff --git a/chrome/browser/crb_containers/proxy_auth_bridge.h b/chrome/browser/crb_containers/proxy_auth_bridge.h
+index bd2e089728..194579c796 100644
+--- a/chrome/browser/crb_containers/proxy_auth_bridge.h
++++ b/chrome/browser/crb_containers/proxy_auth_bridge.h
+@@ -9,21 +9,31 @@
+ 
+ namespace crb_containers {
+ 
++struct ProbeProxyResult {
++  bool live = false;
++  std::string exit_ip;
++  std::string country;
++  int latency_ms = -1;
++  std::string error;
++};
++
+ // Resolves a proxy configuration into a local loopback endpoint URL when
+ // credentials are present, so Chromium can authenticate transparently against
+ // BOTH HTTP/HTTPS proxies (Basic Proxy-Authorization) AND SOCKS5 proxies
+-// (RFC 1929 username/password, which Chromium's net/SOCKS5ClientSocket does
+-// not implement natively).
+-//
+-// Passwords are only ever held in memory inside the loopback bridge bound to
+-// 127.0.0.1:0; non-loopback peers are rejected.
+-//
+-// If username and password are empty, returns |canonical_server| unchanged.
++// (RFC 1929 username/password).
+ std::string ResolveAuthenticatedProxyEndpoint(
+     const std::string& canonical_server,
+     const std::string& username,
+     const std::string& password_plaintext);
+ 
++// Directly tests a proxy server (HTTP or SOCKS5, with optional auth) by
++// requesting http://cloudflare.com/cdn-cgi/trace through it, returning live
++// status, public exit IP, country code, and latency in milliseconds.
++// Safe to call from a background worker thread.
++ProbeProxyResult ProbeProxyDirect(const std::string& canonical_server,
++                                  const std::string& username,
++                                  const std::string& password_plaintext);
++
+ // Shuts down all cached loopback bridge listeners (optional cleanup).
+ void ShutdownAllProxyBridges();
+ 
+diff --git a/chrome/browser/crb_containers/proxy_crypto_win.cc b/chrome/browser/crb_containers/proxy_crypto_win.cc
+index db761e6b27..e8091360d0 100644
+--- a/chrome/browser/crb_containers/proxy_crypto_win.cc
++++ b/chrome/browser/crb_containers/proxy_crypto_win.cc
+@@ -34,15 +34,52 @@ ParsedProxy ParseProxyInput(const std::string& raw_input) {
+     return out;
+   }
+ 
++  // Optional trailing "|label".
++  std::string label;
++  if (const size_t pipe = s.find('|'); pipe != std::string::npos) {
++    label = std::string(base::TrimWhitespaceASCII(s.substr(pipe + 1), base::TRIM_ALL));
++    s = std::string(base::TrimWhitespaceASCII(s.substr(0, pipe), base::TRIM_ALL));
++  }
++
++  // Default to HTTP; switch to SOCKS5 whenever "socks5" prefix is present.
+   std::string scheme = "http";
+   const size_t sep = s.find("://");
+   if (sep != std::string::npos) {
+-    scheme = base::ToLowerASCII(s.substr(0, sep));
++    const std::string cand = base::ToLowerASCII(s.substr(0, sep));
++    if (cand == "socks" || cand == "socks5" || cand == "socks5h") {
++      scheme = "socks5";
++    } else if (cand == "socks4") {
++      scheme = "socks4";
++    } else if (cand == "https") {
++      scheme = "https";
++    } else if (cand == "http") {
++      scheme = "http";
++    } else {
++      return out;
++    }
+     s = s.substr(sep + 3);
+-  }
+-  if (scheme != "http" && scheme != "https" && scheme != "socks4" &&
+-      scheme != "socks5") {
+-    return out;
++  } else {
++    const std::string lower = base::ToLowerASCII(s);
++    if (base::StartsWith(lower, "socks5 ") ||
++        base::StartsWith(lower, "socks5:") ||
++        base::StartsWith(lower, "socks5h ") ||
++        base::StartsWith(lower, "socks5h:")) {
++      scheme = "socks5";
++      const size_t skip = base::StartsWith(lower, "socks5h") ? 8 : 7;
++      s = std::string(base::TrimWhitespaceASCII(s.substr(skip), base::TRIM_ALL));
++    } else if (base::StartsWith(lower, "http ") ||
++               base::StartsWith(lower, "http:")) {
++      scheme = "http";
++      s = std::string(base::TrimWhitespaceASCII(s.substr(5), base::TRIM_ALL));
++    } else if (base::StartsWith(lower, "https ") ||
++               base::StartsWith(lower, "https:")) {
++      scheme = "https";
++      s = std::string(base::TrimWhitespaceASCII(s.substr(6), base::TRIM_ALL));
++    } else if (base::StartsWith(lower, "socks4 ") ||
++               base::StartsWith(lower, "socks4:")) {
++      scheme = "socks4";
++      s = std::string(base::TrimWhitespaceASCII(s.substr(7), base::TRIM_ALL));
++    }
+   }
+ 
+   // Strip trailing path if any.
+@@ -51,7 +88,7 @@ ParsedProxy ParseProxyInput(const std::string& raw_input) {
+     s = s.substr(0, slash);
+   }
+ 
+-  // Form 1: user:pass@host:port
++  // Form 1: user:pass@host:port (including [ipv6]:port)
+   const size_t at = s.rfind('@');
+   if (at != std::string::npos) {
+     const std::string auth = s.substr(0, at);
+@@ -63,16 +100,47 @@ ParsedProxy ParseProxyInput(const std::string& raw_input) {
+     } else {
+       out.username = auth;
+     }
+-    const size_t colon_hp = hostport.rfind(':');
+-    if (colon_hp == std::string::npos) {
++    if (!hostport.empty() && hostport.front() == '[') {
++      const size_t close = hostport.find(']');
++      if (close == std::string::npos || close + 1 >= hostport.size() ||
++          hostport[close + 1] != ':') {
++        return out;
++      }
++      out.host = hostport.substr(1, close - 1);
++      if (!base::StringToInt(hostport.substr(close + 2), &out.port)) {
++        return out;
++      }
++    } else {
++      const size_t colon_hp = hostport.rfind(':');
++      if (colon_hp == std::string::npos) {
++        return out;
++      }
++      out.host = hostport.substr(0, colon_hp);
++      if (!base::StringToInt(hostport.substr(colon_hp + 1), &out.port)) {
++        return out;
++      }
++    }
++  } else if (!s.empty() && s.front() == '[') {
++    // Form 2: [ipv6]:port[:user:pass]
++    const size_t close = s.find(']');
++    if (close == std::string::npos || close + 1 >= s.size() ||
++        s[close + 1] != ':') {
+       return out;
+     }
+-    out.host = hostport.substr(0, colon_hp);
+-    if (!base::StringToInt(hostport.substr(colon_hp + 1), &out.port)) {
++    out.host = s.substr(1, close - 1);
++    std::vector<std::string> parts = base::SplitString(
++        s.substr(close + 2), ":", base::TRIM_WHITESPACE, base::SPLIT_WANT_ALL);
++    if (parts.empty() || !base::StringToInt(parts[0], &out.port)) {
+       return out;
+     }
++    if (parts.size() >= 3) {
++      out.username = parts[1];
++      std::string pw = parts[2];
++      for (size_t i = 3; i < parts.size(); ++i) pw += ":" + parts[i];
++      out.password = pw;
++    }
+   } else {
+-    // Form 2: host:port or host:port:user:pass
++    // Form 3: host:port or host:port:user:pass
+     std::vector<std::string> parts = base::SplitString(
+         s, ":", base::TRIM_WHITESPACE, base::SPLIT_WANT_ALL);
+     if (parts.size() == 2) {
+@@ -86,7 +154,6 @@ ParsedProxy ParseProxyInput(const std::string& raw_input) {
+         return out;
+       }
+       out.username = parts[2];
+-      // Re-join remaining parts in case password itself contains ':'.
+       std::string pw = parts[3];
+       for (size_t i = 4; i < parts.size(); ++i) {
+         pw += ":" + parts[i];
+@@ -103,9 +170,10 @@ ParsedProxy ParseProxyInput(const std::string& raw_input) {
+ 
+   out.valid = true;
+   out.scheme = scheme;
+-  out.canonical_server =
+-      base::StringPrintf("%s://%s:%d", scheme.c_str(), out.host.c_str(),
+-                         out.port);
++  const std::string host_fmt =
++      out.host.find(':') != std::string::npos ? "[" + out.host + "]" : out.host;
++  out.canonical_server = base::StringPrintf("%s://%s:%d", scheme.c_str(),
++                                            host_fmt.c_str(), out.port);
+   out.masked_badge = base::StringPrintf(
+       "%s · %s:%d%s", UpperScheme(scheme).c_str(), out.host.c_str(), out.port,
+       out.username.empty() ? "" : " (Auth)");
+diff --git a/chrome/browser/crb_containers/proxy_ui.cc b/chrome/browser/crb_containers/proxy_ui.cc
+index 9df3305de9..9ce38a1206 100644
+--- a/chrome/browser/crb_containers/proxy_ui.cc
++++ b/chrome/browser/crb_containers/proxy_ui.cc
+@@ -14,11 +14,15 @@
+ #include "base/json/json_reader.h"
+ #include "base/memory/ref_counted_memory.h"
+ #include "base/memory/weak_ptr.h"
++#include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
++#include "base/task/thread_pool.h"
+ #include "base/time/time.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
++#include "chrome/browser/crb_containers/proxy_auth_bridge.h"
++#include "chrome/browser/crb_containers/proxy_crypto_win.h"
+ #include "chrome/browser/crb_containers/proxy_webui_assets.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -135,6 +139,123 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+       PushState();
+       return;
+     }
++    if (action == "set_mode") {
++      const std::string mode =
++          payload.FindString("mode") ? *payload.FindString("mode") : "direct";
++      ProxyPolicy cur = GetProxyPolicy(pp);
++      if (mode != "direct" && cur.active_proxy_id.empty() &&
++          !cur.proxy_list.empty()) {
++        ActivateSavedProxy(pp, cur.proxy_list.front().id);
++        cur = GetProxyPolicy(pp);
++      }
++      if (mode != "direct" && cur.proxy_server.empty()) {
++        Toast("Hãy thêm hoặc chọn một proxy trước");
++        PushState();
++        return;
++      }
++      SaveProxyPolicy(pp, mode, "", /*update_proxy=*/false,
++                      cur.direct_exceptions, cur.proxy_exceptions);
++      ApplyMainProfileProxyPolicy(profile);
++      StartIpCheck(profile);
++      Toast(mode == "direct"
++                ? "Đã chuyển sang Mạng gốc"
++                : (mode == "auto_switch" ? "Đã bật Tự động chuyển"
++                                         : "Đã bật dùng Proxy"));
++      PushState();
++      return;
++    }
++    if (action == "add_proxy") {
++      std::string raw =
++          payload.FindString("raw_proxy") ? *payload.FindString("raw_proxy")
++                                          : "";
++      if (raw.empty()) {
++        const std::string scheme =
++            payload.FindString("scheme") ? *payload.FindString("scheme") : "http";
++        const std::string host =
++            payload.FindString("host") ? *payload.FindString("host") : "";
++        const std::string port =
++            payload.FindString("port") ? *payload.FindString("port") : "";
++        const std::string user =
++            payload.FindString("username") ? *payload.FindString("username") : "";
++        const std::string pass =
++            payload.FindString("password") ? *payload.FindString("password") : "";
++        if (!host.empty() && !port.empty()) {
++          if (!user.empty()) {
++            raw = scheme + "://" + user + ":" + pass + "@" + host + ":" + port;
++          } else {
++            raw = scheme + "://" + host + ":" + port;
++          }
++        }
++      }
++      const std::string label =
++          payload.FindString("label") ? *payload.FindString("label") : "";
++      const bool activate = payload.FindBool("activate").value_or(false);
++      ParsedProxy check = ParseProxyInput(raw);
++      if (!check.valid) {
++        Toast("Định dạng proxy không hợp lệ");
++        return;
++      }
++      SavedProxyItem added = AddOrUpdateSavedProxy(pp, raw, label, activate);
++      if (added.id.empty()) {
++        Toast("Không thể lưu proxy");
++        return;
++      }
++      if (activate) {
++        ApplyMainProfileProxyPolicy(profile);
++        StartIpCheck(profile);
++        Toast("Đã thêm và kích hoạt proxy");
++      } else {
++        Toast("Đã thêm proxy vào danh sách");
++      }
++      PushState();
++      ProbeSingleProxy(profile, added.id, /*is_batch=*/false);
++      return;
++    }
++    if (action == "activate_proxy") {
++      if (const auto* id = payload.FindString("id")) {
++        if (ActivateSavedProxy(pp, *id)) {
++          ApplyMainProfileProxyPolicy(profile);
++          StartIpCheck(profile);
++          Toast("Đã chuyển sang proxy mới");
++        }
++      }
++      PushState();
++      return;
++    }
++    if (action == "delete_proxy") {
++      if (const auto* id = payload.FindString("id")) {
++        const ProxyPolicy before = GetProxyPolicy(pp);
++        const bool was_active = (before.active_proxy_id == *id);
++        if (DeleteSavedProxy(pp, *id)) {
++          ApplyMainProfileProxyPolicy(profile);
++          if (was_active) {
++            StartIpCheck(profile);
++          }
++          Toast("Đã xóa proxy");
++        }
++      }
++      PushState();
++      return;
++    }
++    if (action == "check_proxy") {
++      if (const auto* id = payload.FindString("id")) {
++        ProbeSingleProxy(profile, *id, /*is_batch=*/false);
++      }
++      return;
++    }
++    if (action == "check_all_proxies") {
++      const ProxyPolicy cur = GetProxyPolicy(pp);
++      if (cur.proxy_list.empty()) {
++        Toast("Chưa có proxy nào để kiểm tra");
++        return;
++      }
++      batch_total_ = static_cast<int>(cur.proxy_list.size());
++      batch_done_ = 0;
++      for (const auto& item : cur.proxy_list) {
++        ProbeSingleProxy(profile, item.id, /*is_batch=*/true);
++      }
++      return;
++    }
+     if (action == "save_proxy_policy") {
+       const std::string mode =
+           payload.FindString("mode") ? *payload.FindString("mode") : "direct";
+@@ -155,7 +276,7 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+       }
+       SaveProxyPolicy(pp, mode, raw_proxy, update_proxy, direct_ex, proxy_ex);
+       ApplyMainProfileProxyPolicy(profile);
+-      Toast("Đã áp dụng cấu hình Proxy");
++      Toast("Đã lưu danh sách ngoại lệ");
+       PushState();
+       return;
+     }
+@@ -163,6 +284,10 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+       if (const auto* id = payload.FindString("id")) {
+         const std::string raw_proxy =
+             payload.FindString("proxy") ? *payload.FindString("proxy") : "";
++        if (!raw_proxy.empty() && !ParseProxyInput(raw_proxy).valid) {
++          Toast("Định dạng proxy không hợp lệ");
++          return;
++        }
+         SetContainerProxy(pp, *id, raw_proxy);
+         Toast(raw_proxy.empty() ? "Đã gỡ proxy của phiên"
+                                 : "Đã lưu proxy cho phiên");
+@@ -175,12 +300,70 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+       return;
+     }
+   }
++
++  void ProbeSingleProxy(Profile* profile,
++                        const std::string& id,
++                        bool is_batch) {
++    if (!profile) {
++      return;
++    }
++    const base::FilePath pp = profile->GetPath();
++    auto item = FindSavedProxy(pp, id);
++    if (!item) {
++      if (is_batch) {
++        OnBatchItemDone();
++      }
++      return;
++    }
++    const std::string canonical = item->proxy_server;
++    const std::string user = item->proxy_username;
++    const std::string pass = DecryptSecretDpapi(item->proxy_password_dpapi);
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++        base::BindOnce(&ProbeProxyDirect, canonical, user, pass),
++        base::BindOnce(&ProxyMessageHandler::OnProbeDone,
++                       weak_factory_.GetWeakPtr(), pp, id, is_batch));
++  }
++
++  void OnProbeDone(const base::FilePath& profile_path,
++                   const std::string& id,
++                   bool is_batch,
++                   ProbeProxyResult res) {
++    UpdateSavedProxyProbe(profile_path, id, res.live ? "live" : "dead",
++                          res.exit_ip, res.country, res.latency_ms);
++    if (IsJavascriptAllowed()) {
++      base::DictValue d;
++      d.Set("id", id);
++      d.Set("live", res.live);
++      d.Set("exit_ip", res.exit_ip);
++      d.Set("country", res.country);
++      d.Set("latency_ms", res.latency_ms);
++      d.Set("error", res.error);
++      CallJavascriptFunction("window.crbReceiveProxyProbe",
++                             base::Value(std::move(d)));
++    }
++    if (is_batch) {
++      OnBatchItemDone();
++    } else if (!res.live && !res.error.empty()) {
++      Toast(res.error);
++    }
++  }
++
++  void OnBatchItemDone() {
++    batch_done_++;
++    if (batch_done_ >= batch_total_ && batch_total_ > 0) {
++      Toast("Đã kiểm tra " + std::to_string(batch_total_) + " proxy.");
++      batch_total_ = 0;
++      batch_done_ = 0;
++    }
++  }
++
+   void StartIpCheck(Profile* profile) {
+     if (!profile || !profile->GetDefaultStoragePartition()) {
+       return;
+     }
+     auto req = std::make_unique<network::ResourceRequest>();
+-    req->url = GURL("https://api.ipify.org?format=json");
++    req->url = GURL("https://cloudflare.com/cdn-cgi/trace");
+     req->method = "GET";
+     req->credentials_mode = network::mojom::CredentialsMode::kOmit;
+ 
+@@ -188,8 +371,8 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+         net::DefineNetworkTrafficAnnotation("crb_proxy_ip_check", R"(
+           semantics {
+             sender: "Proxy Manager"
+-            description: "Checks the active public IP address and latency."
+-            trigger: "User clicks the Check IP button in chrome://crb-proxy/."
++            description: "Checks the active public IP address, country, and latency."
++            trigger: "User opens chrome://crb-proxy/, switches proxy, or clicks Refresh IP."
+             data: "None."
+             destination: OTHER
+           }
+@@ -222,11 +405,13 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+       res.Set("error", "Không kết nối được qua cấu hình hiện tại.");
+     } else {
+       std::string ip;
+-      auto parsed = base::JSONReader::Read(*body,
+-                                           base::JSON_PARSE_CHROMIUM_EXTENSIONS);
+-      if (parsed && parsed->is_dict()) {
+-        if (const auto* s = parsed->GetDict().FindString("ip")) {
+-          ip = *s;
++      std::string country;
++      for (std::string_view line : base::SplitStringPiece(
++               *body, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++        if (base::StartsWith(line, "ip=")) {
++          ip = std::string(line.substr(3));
++        } else if (base::StartsWith(line, "loc=")) {
++          country = std::string(line.substr(4));
+         }
+       }
+       if (ip.empty()) {
+@@ -235,6 +420,7 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+       } else {
+         res.Set("ok", true);
+         res.Set("ip", ip);
++        res.Set("country", country);
+         res.Set("latency_ms", static_cast<int>(ms));
+       }
+     }
+@@ -243,6 +429,8 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+     }
+   }
+ 
++  int batch_total_ = 0;
++  int batch_done_ = 0;
+   std::unique_ptr<network::SimpleURLLoader> ip_loader_;
+   base::WeakPtrFactory<ProxyMessageHandler> weak_factory_{this};
+ };
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index 8d9a1eddeb..32598b533e 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -21,7 +21,10 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+         <div class="brand-icon" id="brand-icon" aria-hidden="true">
+           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>
+         </div>
+-        <span class="brand-name">Quản lý Proxy</span>
++        <div class="brand-meta">
++          <span class="brand-name">Quản lý Proxy</span>
++          <span id="brand-sub" class="brand-sub">Chưa chọn proxy</span>
++        </div>
+       </div>
+       <span id="header-status" class="status-pill direct">Mạng gốc</span>
+     </header>
+@@ -44,33 +47,84 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+     <main class="content">
+       <!-- TAB 1: PROXY CHÍNH -->
+       <section id="panel-main" class="panel active">
+-        <div class="surface-box form-compact">
+-          <strong class="sec-title">Proxy chính</strong>
+-          <div class="mode-cards">
+-            <button type="button" class="mode-btn" data-mode="direct">
+-              <span class="mode-ring red"></span>
+-              <span>Mạng gốc</span>
+-            </button>
+-            <button type="button" class="mode-btn" data-mode="proxy">
+-              <span class="mode-ring green"></span>
+-              <span>Dùng proxy</span>
++        <div class="surface-box ip-card">
++          <div class="ip-top">
++            <div class="ip-pill" id="ip-pill">
++              <span class="ip-label">IP công khai:</span>
++              <strong id="ip-value">--</strong>
++            </div>
++            <button type="button" id="px-btn-refresh-ip" class="ghost-btn sm icon-text-btn">
++              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
++              <span>Làm mới IP</span>
+             </button>
+-            <button type="button" class="mode-btn" data-mode="auto_switch">
+-              <span class="mode-ring purple"></span>
+-              <span>Tự động</span>
++          </div>
++          <div class="ip-active-row">
++            <span id="ip-active-label" class="muted-sm">Đang kết nối:</span>
++            <span id="ip-active-chip" class="active-host-chip direct">
++              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/></svg>
++              <span id="ip-active-text">Mạng gốc</span>
++            </span>
++          </div>
++        </div>
++
++        <div class="quick-bar">
++          <button type="button" id="btn-mode-direct" class="mode-quick-btn">
++            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>
++            <span>Trực tiếp (Tắt)</span>
++          </button>
++          <button type="button" id="btn-mode-auto" class="mode-quick-btn">
++            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.59 8.59 15.42 15.42"/><path d="M18 6v4h-4"/></svg>
++            <span>Tự động chuyển</span>
++          </button>
++          <button type="button" id="btn-toggle-add" class="blue-btn">
++            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
++            <span>Thêm Proxy</span>
++          </button>
++        </div>
++
++        <!-- COLLAPSIBLE ADD PROXY CARD -->
++        <div id="add-card" class="surface-box add-card hidden">
++          <div class="add-card-head">
++            <strong class="sec-title">Thêm máy chủ Proxy</strong>
++            <button type="button" id="btn-close-add" class="icon-btn" aria-label="Đóng">
++              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+             </button>
+           </div>
++          <input id="add-quick" type="text" placeholder="Dán nhanh: ip:port:user:pass hoặc user:pass@host:port" autocomplete="off">
++          <div class="add-grid-top">
++            <select id="add-scheme" aria-label="Giao thức">
++              <option value="http">HTTP</option>
++              <option value="https">HTTPS</option>
++              <option value="socks5">SOCKS5</option>
++            </select>
++            <input id="add-host" type="text" placeholder="Địa chỉ máy chủ / IP" autocomplete="off">
++            <input id="add-port" type="text" placeholder="Cổng" autocomplete="off">
++          </div>
++          <div class="add-grid-bot">
++            <input id="add-label" type="text" placeholder="Nhãn (tùy chọn)" autocomplete="off">
++            <input id="add-user" type="text" placeholder="Tài khoản" autocomplete="off">
++            <input id="add-pass" type="password" placeholder="Mật khẩu" autocomplete="new-password">
++          </div>
++          <div id="add-parse-note" class="parse-note hidden"></div>
++          <div class="add-actions">
++            <button type="button" id="btn-add-only" class="ghost-btn sm">Thêm vào danh sách</button>
++            <button type="button" id="btn-add-activate" class="blue-btn sm">Thêm &amp; Kích hoạt</button>
++          </div>
++        </div>
+ 
+-          <label class="field">
+-            <span>Máy chủ Proxy (HTTP / HTTPS / SOCKS5)</span>
+-            <input id="px-main-server" type="text" placeholder="ip:port:user:pass hoặc socks5://ip:port:user:pass" autocomplete="off">
+-            <span id="px-main-current" class="muted-sm hidden"></span>
+-          </label>
+-          <div class="btn-row">
+-            <button type="button" id="px-btn-save" class="primary-btn">Lưu &amp; Áp dụng</button>
+-            <button type="button" id="px-btn-check" class="ghost-btn">Kiểm tra IP</button>
++        <!-- FILTER + CHECK ALL + LIST -->
++        <div class="surface-box list-card">
++          <div class="filter-row">
++            <div class="search-wrap">
++              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
++              <input id="px-filter" type="text" placeholder="Lọc theo nhãn, máy chủ hoặc trạng thái..." autocomplete="off">
++            </div>
++            <button type="button" id="btn-check-all" class="ghost-btn sm icon-text-btn">
++              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
++              <span>Kiểm tra tất cả</span>
++            </button>
+           </div>
+-          <div id="px-check-result" class="check-result hidden"></div>
++          <div id="px-list" class="px-list"></div>
+         </div>
+       </section>
+ 
+@@ -102,12 +156,29 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+       <!-- TAB 3: PROXY CÁC PHIÊN -->
+       <section id="panel-sessions" class="panel">
+         <div class="surface-box">
+-          <p class="muted">Gắn hoặc gỡ proxy riêng cho từng phiên.</p>
++          <p class="muted">Mỗi phiên đăng nhập dùng tối đa 1 proxy riêng.</p>
+         </div>
+         <div id="px-sessions-list" class="px-sessions-list"></div>
+       </section>
+     </main>
+   </div>
++
++  <!-- MODAL CHI TIẾT PROXY -->
++  <div id="detail-overlay" class="modal-overlay hidden">
++    <div class="modal-card">
++      <div class="add-card-head">
++        <strong class="sec-title">Chi tiết Proxy</strong>
++        <button type="button" id="btn-detail-close" class="icon-btn" aria-label="Đóng">
++          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
++        </button>
++      </div>
++      <div id="detail-body" class="detail-body"></div>
++      <div class="add-actions">
++        <button type="button" id="btn-detail-ok" class="ghost-btn sm">Đóng</button>
++      </div>
++    </div>
++  </div>
++
+   <div id="toast" class="toast hidden"></div>
+   <script src="app.js"></script>
+ </body>
+@@ -120,77 +191,100 @@ inline constexpr char kProxyCss[] = R"CSS(
+   --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+   --font-emoji: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+-  --bg-grad: #f5f6f8;
++  --bg: #f4f6f9;
+   --surface: #ffffff;
+-  --surface-solid: #ffffff;
+-  --surface-subtle: #eef0f4;
+-  --border: #e2e5ea;
+-  --border-input: #cbd2db;
++  --surface-subtle: #f1f5f9;
++  --border: #e2e8f0;
++  --border-input: #cbd5e1;
+   --border-hover: #94a3b8;
+-  --text: #111827;
+-  --text-secondary: #374151;
+-  --muted: #6b7280;
+-  --accent: #2563eb;
+-  --accent-text: #1d4ed8;
+-  --accent-soft: #eff6ff;
+-  --accent-ring: rgba(37, 99, 235, 0.16);
++  --text: #0f172a;
++  --text-secondary: #334155;
++  --muted: #64748b;
++  --blue: #2563eb;
++  --blue-hover: #1d4ed8;
++  --blue-soft: #eff6ff;
++  --blue-ring: rgba(37, 99, 235, 0.16);
+   --green: #059669;
+   --green-hover: #047857;
+-  --shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.04);
+-  --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.05);
+-  --shadow-md: 0 6px 18px rgba(17, 24, 39, 0.08);
+-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
++  --green-soft: #ecfdf5;
++  --green-border: #a7f3d0;
++  --green-text: #047857;
++  --red-soft: #fef2f2;
++  --red-border: #fecaca;
++  --red-text: #b91c1c;
++  --purple-soft: #f5f3ff;
++  --purple-border: #ddd6fe;
++  --purple-text: #6d28d9;
++  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
++  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
++  --shadow-md: 0 10px 26px rgba(15, 23, 42, 0.12);
+ }
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme="light"]) {
+-    --bg-grad: #111318;
++    --bg: #111318;
+     --surface: #181b22;
+-    --surface-solid: #181b22;
+     --surface-subtle: #20242e;
+-    --border: #282d38;
+-    --border-input: #363c4a;
++    --border: #282e3b;
++    --border-input: #363e4f;
+     --border-hover: #4b5563;
+-    --text: #f3f4f6;
+-    --text-secondary: #d1d5db;
+-    --muted: #9ca3af;
+-    --accent: #3b82f6;
+-    --accent-text: #93c5fd;
+-    --accent-soft: rgba(59, 130, 246, 0.16);
+-    --accent-ring: rgba(59, 130, 246, 0.28);
++    --text: #f1f5f9;
++    --text-secondary: #cbd5e1;
++    --muted: #94a3b8;
++    --blue: #3b82f6;
++    --blue-hover: #2563eb;
++    --blue-soft: rgba(59, 130, 246, 0.15);
++    --blue-ring: rgba(59, 130, 246, 0.28);
+     --green: #10b981;
+     --green-hover: #059669;
++    --green-soft: rgba(16, 185, 129, 0.13);
++    --green-border: rgba(16, 185, 129, 0.35);
++    --green-text: #6ee7b7;
++    --red-soft: rgba(239, 68, 68, 0.13);
++    --red-border: rgba(239, 68, 68, 0.34);
++    --red-text: #fca5a5;
++    --purple-soft: rgba(139, 92, 246, 0.14);
++    --purple-border: rgba(139, 92, 246, 0.35);
++    --purple-text: #c4b5fd;
+     --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+-    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.32);
+-    --shadow-md: 0 8px 22px rgba(0, 0, 0, 0.45);
++    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
++    --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.52);
+   }
+ }
+ :root[data-theme="dark"] {
+-  --bg-grad: #111318;
++  --bg: #111318;
+   --surface: #181b22;
+-  --surface-solid: #181b22;
+   --surface-subtle: #20242e;
+-  --border: #282d38;
+-  --border-input: #363c4a;
++  --border: #282e3b;
++  --border-input: #363e4f;
+   --border-hover: #4b5563;
+-  --text: #f3f4f6;
++  --text: #f1f5f9;
+   --text-secondary: #cbd5e1;
+   --muted: #94a3b8;
+-  --accent: #3b82f6;
+-  --accent-text: #93c5fd;
+-  --accent-soft: rgba(59, 130, 246, 0.18);
+-  --accent-ring: rgba(59, 130, 246, 0.28);
+-  --green: #16a34a;
+-  --green-hover: #15803d;
++  --blue: #3b82f6;
++  --blue-hover: #2563eb;
++  --blue-soft: rgba(59, 130, 246, 0.15);
++  --blue-ring: rgba(59, 130, 246, 0.28);
++  --green: #10b981;
++  --green-hover: #059669;
++  --green-soft: rgba(16, 185, 129, 0.13);
++  --green-border: rgba(16, 185, 129, 0.35);
++  --green-text: #6ee7b7;
++  --red-soft: rgba(239, 68, 68, 0.13);
++  --red-border: rgba(239, 68, 68, 0.34);
++  --red-text: #fca5a5;
++  --purple-soft: rgba(139, 92, 246, 0.14);
++  --purple-border: rgba(139, 92, 246, 0.35);
++  --purple-text: #c4b5fd;
+   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.32);
+-  --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.45);
++  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
++  --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.52);
+ }
+ 
+ * { box-sizing: border-box; }
+ html, body {
+   margin: 0; padding: 0; width: 100%; min-height: 100vh;
+-  font-family: var(--font-ui); font-size: 13px; line-height: 1.42;
+-  color: var(--text); background: var(--bg-grad);
++  font-family: var(--font-ui); font-size: 13px; line-height: 1.4;
++  color: var(--text); background: var(--bg);
+   -webkit-font-smoothing: antialiased;
+ }
+ body { display: flex; justify-content: center; align-items: flex-start; }
+@@ -198,129 +292,227 @@ body { display: flex; justify-content: center; align-items: flex-start; }
+ .emoji-font { font-family: var(--font-emoji); }
+ ::-webkit-scrollbar { width: 6px; }
+ ::-webkit-scrollbar-track { background: transparent; }
+-::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.28); border-radius: 999px; }
++::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.3); border-radius: 999px; }
+ 
+-.shell { width: 416px; max-width: 100vw; height: 600px; max-height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-grad); }
+-.topbar { display: flex; align-items: center; justify-content: space-between; padding: 11px 14px; background: var(--surface-solid); border-bottom: 1px solid var(--border); }
+-.brand { display: flex; align-items: center; gap: 9px; }
++.shell { width: 440px; max-width: 100vw; height: 610px; max-height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
++.topbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--border); }
++.brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
++.brand-meta { display: flex; flex-direction: column; min-width: 0; }
+ .brand-icon {
+-  width: 28px; height: 28px; border-radius: 9px; color: #fff;
+-  background: linear-gradient(135deg, #64748b 0%, #475569 100%);
+-  display: inline-flex; align-items: center; justify-content: center;
+-  box-shadow: var(--shadow-xs); transition: background 180ms var(--ease);
++  width: 30px; height: 30px; border-radius: 9px; color: #fff; flex-shrink: 0;
++  background: #64748b; display: inline-flex; align-items: center; justify-content: center;
+ }
+-.brand-icon.proxy { background: linear-gradient(135deg, #10b981 0%, #059669 100%); }
+-.brand-icon.auto_switch { background: linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%); }
+-.brand-icon.direct { background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); }
+-.brand-name { font-family: var(--font-display); font-weight: 600; font-size: 15px; letter-spacing: -0.02em; }
++.brand-icon.proxy { background: #10b981; }
++.brand-icon.auto_switch { background: #8b5cf6; }
++.brand-icon.direct { background: #64748b; }
++.brand-name { font-family: var(--font-display); font-weight: 700; font-size: 14px; letter-spacing: -0.01em; line-height: 1.15; }
++.brand-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+ 
+ .tabs {
+   display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+-  margin: 0 12px 10px; padding: 4px;
+-  background: rgba(255, 255, 255, 0.55); border: 1px solid var(--border); border-radius: 12px;
++  margin: 10px 12px 8px; padding: 3px;
++  background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 10px;
+ }
+-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tabs { background: rgba(15, 23, 42, 0.35); } }
+-:root[data-theme="dark"] .tabs { background: rgba(15, 23, 42, 0.35); }
+ .tab-btn {
+   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+-  height: 32px; border: none; background: transparent; color: var(--muted);
+-  border-radius: 9px; font-family: var(--font-ui); font-size: 12.5px; font-weight: 500;
+-  cursor: pointer; transition: all 150ms var(--ease);
++  height: 30px; border: none; background: transparent; color: var(--muted);
++  border-radius: 8px; font-family: var(--font-ui); font-size: 12.5px; font-weight: 500;
++  cursor: pointer;
+ }
+-.tab-btn.active { background: var(--surface-solid); color: var(--accent-text); font-weight: 600; box-shadow: var(--shadow-sm); }
++.tab-btn.active { background: var(--surface); color: var(--blue); font-weight: 600; box-shadow: var(--shadow-xs); }
+ 
+ .content { flex: 1; overflow-y: auto; padding: 0 12px 14px; display: flex; flex-direction: column; }
+ .panel { display: none; }
+-.panel.active { display: flex; flex-direction: column; gap: 10px; }
++.panel.active { display: flex; flex-direction: column; gap: 9px; }
+ 
+ .surface-box {
+   background: var(--surface);
+-  border: 1px solid var(--border); border-radius: 15px; padding: 12px; box-shadow: var(--shadow-sm);
++  border: 1px solid var(--border); border-radius: 12px; padding: 10px 11px; box-shadow: var(--shadow-xs);
+ }
+-.form-compact { display: flex; flex-direction: column; gap: 10px; }
+-.sec-title { margin: 0; font-family: var(--font-display); font-size: 13px; font-weight: 600; }
++.form-compact { display: flex; flex-direction: column; gap: 9px; }
++.sec-title { font-family: var(--font-display); font-size: 13px; font-weight: 600; color: var(--text); }
+ .muted { font-size: 11.5px; color: var(--muted); margin: 0; }
+-.muted-sm { font-size: 11px; color: var(--muted); font-weight: 400; }
+-
+-.mode-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+-.mode-btn {
+-  width: 100%; height: 36px; border: 1.5px solid var(--border-input); background: var(--surface-solid);
+-  border-radius: 10px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+-  cursor: pointer; color: var(--text); font-family: var(--font-ui); font-size: 12.5px; font-weight: 600;
+-  white-space: nowrap; transition: all 130ms var(--ease);
+-}
+-.mode-btn:hover { border-color: var(--border-hover); }
+-.mode-btn.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent-ring); }
+-.btn-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+-.check-result {
+-  font-size: 11.5px; padding: 7px 10px; border-radius: 9px;
+-  border: 1px solid var(--border); background: var(--surface-subtle); color: var(--text-secondary);
+-}
+-.check-result.ok { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
+-.check-result.err { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+-.mode-ring { width: 12px; height: 12px; border-radius: 50%; border: 3px solid #94a3b8; flex-shrink: 0; }
+-.mode-ring.red { border-color: #ef4444; }
+-.mode-ring.green { border-color: #10b981; }
+-.mode-ring.purple { border-color: #8b5cf6; }
+-.legend-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); margin-top: 6px; }
+-
+-.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+-input[type="text"] {
+-  width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--border-input);
+-  border-radius: 10px; background: var(--surface-solid); color: var(--text);
+-  font-family: var(--font-ui); font-size: 12.5px; outline: none; box-shadow: var(--shadow-xs);
+-  transition: all 140ms var(--ease);
+-}
+-input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
++.muted-sm { font-size: 11.5px; color: var(--muted); }
++
++/* IP Card */
++.ip-card { display: flex; flex-direction: column; gap: 8px; }
++.ip-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
++.ip-pill {
++  display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px;
++  border-radius: 8px; background: var(--surface-subtle); border: 1px solid var(--border);
++  font-size: 12px;
++}
++.ip-label { color: var(--muted); font-weight: 500; }
++#ip-value { color: var(--green-text); font-weight: 700; }
++.ip-active-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
++.active-host-chip {
++  display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px;
++  border-radius: 999px; font-size: 11.5px; font-weight: 600;
++  border: 1px solid var(--green-border); background: var(--green-soft); color: var(--green-text);
++}
++.active-host-chip.direct { border-color: var(--border); background: var(--surface-subtle); color: var(--muted); }
++.active-host-chip.auto_switch { border-color: var(--purple-border); background: var(--purple-soft); color: var(--purple-text); }
++
++/* Quick Bar */
++.quick-bar { display: flex; align-items: center; gap: 6px; }
++.mode-quick-btn {
++  display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px;
++  border: 1px solid var(--border-input); border-radius: 9px; background: var(--surface);
++  color: var(--text-secondary); font-family: var(--font-ui); font-size: 12px; font-weight: 500;
++  cursor: pointer; white-space: nowrap;
++}
++.mode-quick-btn:hover { border-color: var(--border-hover); }
++.mode-quick-btn.active.direct { border-color: #94a3b8; background: var(--surface-subtle); color: var(--text); font-weight: 600; }
++.mode-quick-btn.active.auto_switch { border-color: var(--purple-border); background: var(--purple-soft); color: var(--purple-text); font-weight: 600; }
++
++.blue-btn {
++  margin-left: auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
++  height: 32px; padding: 0 12px; border: none; border-radius: 9px;
++  background: var(--blue); color: #fff; font-family: var(--font-ui);
++  font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
++}
++.blue-btn:hover { background: var(--blue-hover); }
++.blue-btn.sm { height: 32px; margin-left: 0; padding: 0 13px; }
+ 
+ .primary-btn {
+   display: inline-flex; align-items: center; justify-content: center;
+-  height: 36px; padding: 0 14px; border: none; border-radius: 10px;
++  height: 34px; padding: 0 14px; border: none; border-radius: 9px;
+   background: var(--green); color: #fff; font-family: var(--font-ui);
+   font-weight: 600; font-size: 12.5px; cursor: pointer;
+-  box-shadow: 0 2px 6px rgba(22, 121, 75, 0.24);
+ }
+ .primary-btn.full { width: 100%; }
+-.primary-btn.sm { height: 30px; padding: 0 10px; font-size: 12px; border-radius: 9px; }
++.primary-btn.sm { height: 30px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
+ .primary-btn:hover { background: var(--green-hover); }
+ 
+ .ghost-btn {
+   display: inline-flex; align-items: center; justify-content: center;
+-  height: 36px; padding: 0 12px; border: 1px solid var(--border-input);
+-  border-radius: 10px; background: var(--surface-solid); color: var(--text-secondary);
+-  font-family: var(--font-ui); font-weight: 500; font-size: 12.5px; cursor: pointer;
++  height: 34px; padding: 0 11px; border: 1px solid var(--border-input);
++  border-radius: 9px; background: var(--surface); color: var(--text-secondary);
++  font-family: var(--font-ui); font-weight: 500; font-size: 12px; cursor: pointer; white-space: nowrap;
++}
++.ghost-btn:hover { border-color: var(--border-hover); color: var(--text); }
++.ghost-btn.sm { height: 30px; padding: 0 9px; font-size: 12px; border-radius: 8px; }
++.ghost-btn:disabled { opacity: 0.45; cursor: not-allowed; }
++.icon-text-btn { gap: 5px; }
++
++.icon-btn {
++  width: 26px; height: 26px; border: none; border-radius: 7px; background: transparent;
++  color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
++}
++.icon-btn:hover { background: var(--surface-subtle); color: var(--text); }
++.icon-btn.danger:hover { background: var(--red-soft); color: var(--red-text); }
++
++/* Add Card */
++.add-card { display: flex; flex-direction: column; gap: 8px; }
++.add-card-head { display: flex; align-items: center; justify-content: space-between; }
++.add-grid-top { display: grid; grid-template-columns: 88px 1fr 74px; gap: 6px; }
++.add-grid-bot { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
++.add-actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 2px; }
++.parse-note { font-size: 11px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--muted); }
++.parse-note.ok { color: var(--green-text); background: var(--green-soft); border-color: var(--green-border); }
++.parse-note.err { color: var(--red-text); background: var(--red-soft); border-color: var(--red-border); }
++
++input[type="text"], input[type="password"], select {
++  width: 100%; height: 33px; padding: 0 10px; border: 1px solid var(--border-input);
++  border-radius: 8px; background: var(--surface); color: var(--text);
++  font-family: var(--font-ui); font-size: 12px; outline: none;
+ }
+-.ghost-btn.sm { height: 30px; padding: 0 10px; font-size: 12px; border-radius: 9px; }
+-.ghost-btn:disabled { opacity: 0.4; cursor: not-allowed; }
++input[type="text"]:focus, input[type="password"]:focus, select:focus {
++  border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-ring);
++}
++select { cursor: pointer; font-weight: 600; }
++
++/* Filter + List */
++.list-card { display: flex; flex-direction: column; gap: 8px; padding: 9px; }
++.filter-row { display: flex; align-items: center; gap: 6px; }
++.search-wrap { position: relative; flex: 1; }
++.search-wrap svg { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
++.search-wrap input { padding-left: 28px; height: 30px; font-size: 12px; }
++
++.px-list { display: flex; flex-direction: column; gap: 4px; }
++.px-empty { text-align: center; padding: 20px 10px; color: var(--muted); font-size: 12px; }
++.px-row {
++  display: flex; align-items: center; gap: 8px; padding: 9px 10px;
++  border-radius: 10px; border: 1px solid transparent; cursor: pointer;
++  transition: background 120ms ease, border-color 120ms ease;
++}
++.px-row:hover { background: var(--surface-subtle); }
++.px-row.active { background: var(--green-soft); border-color: var(--green-border); }
++.px-dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; flex-shrink: 0; }
++.px-dot.live { background: #10b981; }
++.px-dot.dead { background: #ef4444; }
++.px-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
++.px-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
++.px-title { font-weight: 600; font-size: 12.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.px-meta-row { display: flex; align-items: center; gap: 6px; }
++.scheme-badge {
++  font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 5px;
++  background: var(--surface-subtle); border: 1px solid var(--border); color: var(--text-secondary);
++}
++.scheme-badge.socks5 { color: var(--purple-text); background: var(--purple-soft); border-color: var(--purple-border); }
++.auth-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; color: var(--muted); }
++.active-pill {
++  font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
++  border: 1px solid var(--green-border); background: var(--surface); color: var(--green-text); flex-shrink: 0;
++}
++.probe-pill {
++  display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600;
++  padding: 2px 8px; border-radius: 999px; white-space: nowrap; flex-shrink: 0;
++  border: 1px solid var(--border); background: var(--surface-subtle); color: var(--muted);
++}
++.probe-pill.live { color: var(--green-text); background: var(--surface); border-color: var(--green-border); }
++.probe-pill.dead { color: var(--red-text); background: var(--red-soft); border-color: var(--red-border); }
++.px-actions { display: flex; align-items: center; gap: 1px; flex-shrink: 0; }
+ 
+-.ex-add-row { display: grid; grid-template-columns: 1fr 40px; gap: 6px; }
+-.ex-add-row .ghost-btn.sm { height: 36px; font-size: 17px; }
++/* Exceptions & Sessions */
++.ex-add-row { display: grid; grid-template-columns: 1fr 38px; gap: 6px; }
++.ex-add-row .ghost-btn.sm { height: 33px; font-size: 17px; }
+ .chip-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+ .ex-chip {
+   display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px;
+   border-radius: 999px; font-size: 11.5px; font-weight: 500; border: 1px solid var(--border-input);
+ }
+-.ex-chip.direct { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
+-.ex-chip.proxy { background: #f3e8ff; border-color: #d8b4fe; color: #7e22ce; }
++.ex-chip.direct { background: var(--green-soft); border-color: var(--green-border); color: var(--green-text); }
++.ex-chip.proxy { background: var(--purple-soft); border-color: var(--purple-border); color: var(--purple-text); }
+ .ex-chip button { border: none; background: transparent; color: inherit; cursor: pointer; padding: 0; font-size: 12px; opacity: 0.7; }
+ .ex-chip button:hover { opacity: 1; }
+ 
+ .px-sessions-list { display: flex; flex-direction: column; gap: 8px; }
+ .px-sess-row {
+-  background: var(--surface-solid); border: 1px solid var(--border);
+-  border-radius: 12px; padding: 10px 11px; display: flex; flex-direction: column; gap: 7px;
+-  box-shadow: var(--shadow-xs);
++  background: var(--surface); border: 1px solid var(--border);
++  border-radius: 11px; padding: 9px 10px; display: flex; flex-direction: column; gap: 7px;
+ }
+-.px-sess-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; }
++.px-sess-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 600; }
+ .px-sess-edit { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; }
+-.px-sess-edit input { height: 30px; font-size: 12px; }
++.px-sess-edit input { height: 30px; font-size: 11.5px; }
+ 
+-.status-pill { font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--muted); }
+-.status-pill.direct { color: #b91c1c; background: #fee2e2; border-color: #fca5a5; }
+-.status-pill.proxy { color: #15803d; background: #dcfce7; border-color: #86efac; }
+-.status-pill.auto_switch { color: #7e22ce; background: #f3e8ff; border-color: #d8b4fe; }
++.status-pill { font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--muted); white-space: nowrap; }
++.status-pill.direct { color: var(--red-text); background: var(--red-soft); border-color: var(--red-border); }
++.status-pill.proxy { color: var(--green-text); background: var(--green-soft); border-color: var(--green-border); }
++.status-pill.auto_switch { color: var(--purple-text); background: var(--purple-soft); border-color: var(--purple-border); }
+ 
+-.toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 500; box-shadow: var(--shadow-md); z-index: 60; }
++/* Detail Modal */
++.modal-overlay {
++  position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
++  display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50;
++}
++.modal-card {
++  width: 100%; max-width: 340px; background: var(--surface); border: 1px solid var(--border);
++  border-radius: 13px; padding: 14px; box-shadow: var(--shadow-md); display: flex; flex-direction: column; gap: 10px;
++}
++.detail-body { display: flex; flex-direction: column; gap: 6px; }
++.detail-kv { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; padding: 5px 0; border-bottom: 1px solid var(--border); }
++.detail-kv span { color: var(--muted); }
++.detail-kv strong { color: var(--text); text-align: right; word-break: break-all; }
++
++.spin { animation: crb-spin 0.9s linear infinite; }
++@keyframes crb-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
++
++.toast {
++  position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
++  background: #0f172a; color: #fff; padding: 7px 14px; border-radius: 999px;
++  font-size: 12px; font-weight: 500; box-shadow: var(--shadow-md); z-index: 60; white-space: nowrap;
++}
+ )CSS";
+ 
+ inline constexpr char kProxyJs[] = R"JS(
+@@ -328,11 +520,15 @@ const DEFAULT_ID_EMOJI = { personal: "🔵", shop1: "🟢", shop2: "🔶", work:
+ const LEGACY_ICON_MAP = { circle: "🔵", diamond: "🔷", shield: "🔵", star: "⭐", square: "🟣" };
+ const MODE_LABELS = { direct: "Mạng gốc", proxy: "Đang dùng proxy", auto_switch: "Tự động chuyển" };
+ 
+-let state = { containers: [], proxy_policy: { mode: "direct", direct_exceptions: [], proxy_exceptions: [] } };
+-let draftMode = "direct";
++let state = { containers: [], proxy_policy: { mode: "direct", active_proxy_id: "", proxy_list: [], direct_exceptions: [], proxy_exceptions: [] } };
+ let draftDirectEx = [];
+ let draftProxyEx = [];
++let checkingIds = new Set();
++let lastIpInfo = null;
+ 
++function esc(str) {
++  return String(str == null ? "" : str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
++}
+ function normalizeEmoji(raw, id) {
+   if (!raw || LEGACY_ICON_MAP[raw]) return DEFAULT_ID_EMOJI[id] || LEGACY_ICON_MAP[raw] || "🔵";
+   return raw;
+@@ -347,13 +543,74 @@ function showToast(msg) {
+   const el = document.getElementById("toast");
+   el.textContent = msg; el.classList.remove("hidden");
+   clearTimeout(showToast._t);
+-  showToast._t = setTimeout(() => el.classList.add("hidden"), 2000);
++  showToast._t = setTimeout(() => el.classList.add("hidden"), 2300);
+ }
+ 
+-function renderModeButtons() {
+-  document.querySelectorAll(".mode-btn").forEach((b) => {
+-    b.classList.toggle("active", b.dataset.mode === draftMode);
+-  });
++// Live parser matching proxy_crypto_win.cc rules:
++// - defaults to HTTP when no "socks5" prefix is present
++// - supports ip:port:user:pass, user:pass@host:port, socks5://..., socks5:..., socks5 ...
++function parseProxyClient(rawInput) {
++  let s = (rawInput || "").trim();
++  if (!s) return null;
++  let label = "";
++  const pipe = s.indexOf("|");
++  if (pipe >= 0) {
++    label = s.slice(pipe + 1).trim();
++    s = s.slice(0, pipe).trim();
++  }
++  let scheme = "http";
++  const sep = s.indexOf("://");
++  if (sep >= 0) {
++    const c = s.slice(0, sep).toLowerCase();
++    if (c === "socks5" || c === "socks5h" || c === "socks") scheme = "socks5";
++    else if (c === "socks4") scheme = "socks4";
++    else if (c === "https") scheme = "https";
++    else if (c === "http") scheme = "http";
++    else return { valid: false };
++    s = s.slice(sep + 3);
++  } else {
++    const low = s.toLowerCase();
++    if (low.startsWith("socks5h ") || low.startsWith("socks5h:")) { scheme = "socks5"; s = s.slice(8).trim(); }
++    else if (low.startsWith("socks5 ") || low.startsWith("socks5:")) { scheme = "socks5"; s = s.slice(7).trim(); }
++    else if (low.startsWith("socks4 ") || low.startsWith("socks4:")) { scheme = "socks4"; s = s.slice(7).trim(); }
++    else if (low.startsWith("https ") || low.startsWith("https:")) { scheme = "https"; s = s.slice(6).trim(); }
++    else if (low.startsWith("http ") || low.startsWith("http:")) { scheme = "http"; s = s.slice(5).trim(); }
++  }
++  const slash = s.indexOf("/");
++  if (slash >= 0) s = s.slice(0, slash);
++  let host = "", port = "", user = "", pass = "";
++  const at = s.lastIndexOf("@");
++  if (at >= 0) {
++    const auth = s.slice(0, at);
++    const hp = s.slice(at + 1);
++    const c = auth.indexOf(":");
++    if (c >= 0) { user = auth.slice(0, c); pass = auth.slice(c + 1); }
++    else user = auth;
++    if (hp.startsWith("[")) {
++      const close = hp.indexOf("]");
++      if (close < 0 || hp[close + 1] !== ":") return { valid: false };
++      host = hp.slice(1, close); port = hp.slice(close + 2);
++    } else {
++      const ch = hp.lastIndexOf(":");
++      if (ch < 0) return { valid: false };
++      host = hp.slice(0, ch); port = hp.slice(ch + 1);
++    }
++  } else if (s.startsWith("[")) {
++    const close = s.indexOf("]");
++    if (close < 0 || s[close + 1] !== ":") return { valid: false };
++    host = s.slice(1, close);
++    const parts = s.slice(close + 2).split(":");
++    port = parts[0] || "";
++    if (parts.length >= 3) { user = parts[1]; pass = parts.slice(2).join(":"); }
++  } else {
++    const parts = s.split(":");
++    if (parts.length === 2) { host = parts[0]; port = parts[1]; }
++    else if (parts.length >= 4) { host = parts[0]; port = parts[1]; user = parts[2]; pass = parts.slice(3).join(":"); }
++    else return { valid: false };
++  }
++  const pnum = parseInt(port, 10);
++  if (!host || !Number.isFinite(pnum) || pnum < 1 || pnum > 65535) return { valid: false };
++  return { valid: true, scheme, host, port: String(pnum), user, pass, label };
+ }
+ 
+ function renderExceptionChips() {
+@@ -372,37 +629,158 @@ function renderExceptionChips() {
+   mk("px-only-chips", draftProxyEx, "proxy");
+ }
+ 
++function openDetail(item) {
++  const body = document.getElementById("detail-body");
++  const rows = [
++    ["Nhãn", item.label || "—"],
++    ["Giao thức", (item.scheme || "http").toUpperCase()],
++    ["Máy chủ", `${item.host || ""}:${item.port || ""}`],
++    ["Tài khoản", item.has_auth ? (item.username || "Đã cấu hình") : "Không"],
++    ["Trạng thái", item.status === "live" ? "Hoạt động" : (item.status === "dead" ? "Lỗi kết nối" : "Chưa kiểm tra")],
++    ["IP ra", item.exit_ip || "—"],
++    ["Quốc gia", item.country || "—"],
++    ["Độ trễ", item.latency_ms >= 0 ? `${item.latency_ms} ms` : "—"],
++  ];
++  body.innerHTML = rows.map(([k, v]) => `<div class="detail-kv"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join("");
++  document.getElementById("detail-overlay").classList.remove("hidden");
++}
++
++function renderProxyList() {
++  const pp = state.proxy_policy || {};
++  const list = pp.proxy_list || [];
++  const q = (document.getElementById("px-filter").value || "").trim().toLowerCase();
++  const wrap = document.getElementById("px-list");
++  wrap.innerHTML = "";
++  const filtered = list.filter((it) => {
++    if (!q) return true;
++    const hay = [it.label, it.host, String(it.port), it.scheme, it.status, it.country, it.exit_ip].join(" ").toLowerCase();
++    return hay.includes(q);
++  });
++  if (!filtered.length) {
++    wrap.innerHTML = `<div class="px-empty">${list.length ? "Không tìm thấy proxy phù hợp." : "Chưa có proxy nào. Nhấn <b>+ Thêm Proxy</b> để bắt đầu."}</div>`;
++    return;
++  }
++  const activeId = pp.active_proxy_id || "";
++  const mode = pp.mode || "direct";
++  for (const item of filtered) {
++    const isActive = mode !== "direct" && item.id === activeId;
++    const isChecking = checkingIds.has(item.id);
++    const row = document.createElement("div");
++    row.className = "px-row" + (isActive ? " active" : "");
++    row.onclick = () => { if (!isActive) send("activate_proxy", { id: item.id }); };
++
++    const dot = document.createElement("span");
++    dot.className = "px-dot " + (item.status === "live" ? "live" : (item.status === "dead" ? "dead" : ""));
++    row.appendChild(dot);
++
++    const info = document.createElement("div");
++    info.className = "px-info";
++    const titleText = item.label ? `${item.label} (${item.host}:${item.port})` : `${item.host}:${item.port}`;
++    const titleRow = document.createElement("div");
++    titleRow.className = "px-title-row";
++    titleRow.innerHTML = `<span class="px-title" title="${esc(titleText)}">${esc(titleText)}</span>` +
++      (isActive ? '<span class="active-pill">✓ Đang dùng</span>' : "");
++    info.appendChild(titleRow);
++
++    const metaRow = document.createElement("div");
++    metaRow.className = "px-meta-row";
++    const sc = (item.scheme || "http").toLowerCase();
++    metaRow.innerHTML = `<span class="scheme-badge ${sc === "socks5" ? "socks5" : ""}">${esc(sc.toUpperCase())}</span>` +
++      (item.has_auth ? '<span class="auth-badge"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Auth</span>' : "");
++    info.appendChild(metaRow);
++    row.appendChild(info);
++
++    const pill = document.createElement("span");
++    if (isChecking) {
++      pill.className = "probe-pill";
++      pill.textContent = "Đang đo...";
++    } else if (item.status === "live") {
++      pill.className = "probe-pill live";
++      const parts = ["Live"];
++      if (item.country) parts.push(item.country);
++      if (item.latency_ms >= 0) parts.push(`${item.latency_ms}ms`);
++      pill.textContent = "✓ " + parts.join(" · ");
++    } else if (item.status === "dead") {
++      pill.className = "probe-pill dead";
++      pill.textContent = "Lỗi";
++    } else {
++      pill.className = "probe-pill";
++      pill.textContent = "Chưa đo";
++    }
++    row.appendChild(pill);
++
++    const actions = document.createElement("div");
++    actions.className = "px-actions";
++    actions.onclick = (e) => e.stopPropagation();
++
++    const btnCheck = document.createElement("button");
++    btnCheck.type = "button"; btnCheck.className = "icon-btn"; btnCheck.title = "Kiểm tra";
++    btnCheck.innerHTML = `<svg class="${isChecking ? "spin" : ""}" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>`;
++    btnCheck.onclick = () => { checkingIds.add(item.id); renderProxyList(); send("check_proxy", { id: item.id }); };
++
++    const btnEye = document.createElement("button");
++    btnEye.type = "button"; btnEye.className = "icon-btn"; btnEye.title = "Chi tiết";
++    btnEye.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
++    btnEye.onclick = () => openDetail(item);
++
++    const btnDel = document.createElement("button");
++    btnDel.type = "button"; btnDel.className = "icon-btn danger"; btnDel.title = "Xóa";
++    btnDel.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>';
++    btnDel.onclick = () => send("delete_proxy", { id: item.id });
++
++    actions.appendChild(btnCheck); actions.appendChild(btnEye); actions.appendChild(btnDel);
++    row.appendChild(actions);
++    wrap.appendChild(row);
++  }
++}
++
+ function render() {
+   const th = state.theme || "auto";
+   if (th === "light" || th === "dark") document.documentElement.setAttribute("data-theme", th);
+   else document.documentElement.removeAttribute("data-theme");
+-  const pp = state.proxy_policy || { mode: "direct", direct_exceptions: [], proxy_exceptions: [] };
+-  draftMode = pp.mode || "direct";
++
++  const pp = state.proxy_policy || { mode: "direct", active_proxy_id: "", proxy_list: [], direct_exceptions: [], proxy_exceptions: [] };
+   draftDirectEx = [...(pp.direct_exceptions || [])];
+   draftProxyEx = [...(pp.proxy_exceptions || [])];
+ 
+-  const visualMode = (draftMode !== "direct" && pp.proxy_configured) ? draftMode : "direct";
++  const visualMode = (pp.mode !== "direct" && pp.proxy_configured) ? pp.mode : "direct";
+   document.getElementById("brand-icon").className = "brand-icon " + visualMode;
+   const pill = document.getElementById("header-status");
+   pill.className = "status-pill " + visualMode;
+   pill.textContent = MODE_LABELS[visualMode] || "Mạng gốc";
+ 
+-  const cur = document.getElementById("px-main-current");
+-  if (pp.proxy_configured) { cur.textContent = "Đang gắn: " + pp.proxy_badge + " (để trống giữ nguyên, '-' để gỡ)"; cur.classList.remove("hidden"); }
+-  else cur.classList.add("hidden");
++  const activeItem = (pp.proxy_list || []).find((x) => x.id === pp.active_proxy_id);
++  const sub = document.getElementById("brand-sub");
++  const chip = document.getElementById("ip-active-chip");
++  const chipText = document.getElementById("ip-active-text");
++  chip.className = "active-host-chip " + visualMode;
++  if (visualMode !== "direct" && activeItem) {
++    const hostPort = `${activeItem.host}:${activeItem.port}`;
++    sub.textContent = activeItem.label ? `${activeItem.label} · ${hostPort}` : hostPort;
++    chipText.textContent = hostPort;
++  } else if (visualMode !== "direct" && pp.proxy_badge) {
++    sub.textContent = pp.proxy_badge;
++    chipText.textContent = pp.proxy_badge;
++  } else {
++    sub.textContent = "Kết nối trực tiếp";
++    chipText.textContent = "Mạng gốc";
++  }
++
++  document.getElementById("btn-mode-direct").className = "mode-quick-btn" + (visualMode === "direct" ? " active direct" : "");
++  document.getElementById("btn-mode-auto").className = "mode-quick-btn" + (visualMode === "auto_switch" ? " active auto_switch" : "");
+ 
+-  renderModeButtons();
++  renderProxyList();
+   renderExceptionChips();
+ 
+-  const list = document.getElementById("px-sessions-list");
+-  list.innerHTML = "";
++  const slist = document.getElementById("px-sessions-list");
++  slist.innerHTML = "";
+   for (const c of state.containers || []) {
+     const row = document.createElement("div"); row.className = "px-sess-row";
+     const top = document.createElement("div"); top.className = "px-sess-top";
+-    top.innerHTML = `<span><span class="emoji-font">${normalizeEmoji(c.icon, c.id)}</span> ${c.name}</span><span class="status-pill ${c.proxy_configured ? "proxy" : "direct"}">${c.proxy_configured ? shortProxyLabel(c) : "Mạng gốc"}</span>`;
++    top.innerHTML = `<span><span class="emoji-font">${normalizeEmoji(c.icon, c.id)}</span> ${esc(c.name)}</span><span class="status-pill ${c.proxy_configured ? "proxy" : "direct"}">${esc(c.proxy_configured ? shortProxyLabel(c) : "Mạng gốc")}</span>`;
+     row.appendChild(top);
+     const edit = document.createElement("div"); edit.className = "px-sess-edit";
+-    const inp = document.createElement("input"); inp.type = "text"; inp.placeholder = "host:port hoặc socks5://user:pass@host:port";
++    const inp = document.createElement("input"); inp.type = "text"; inp.placeholder = "ip:port:user:pass hoặc socks5://...";
+     const save = document.createElement("button"); save.type = "button"; save.className = "primary-btn sm"; save.textContent = "Lưu";
+     save.onclick = () => { if (inp.value.trim()) { send("set_session_proxy", { id: c.id, proxy: inp.value.trim() }); inp.value = ""; } };
+     const clr = document.createElement("button"); clr.type = "button"; clr.className = "ghost-btn sm"; clr.textContent = "Gỡ";
+@@ -410,27 +788,39 @@ function render() {
+     clr.onclick = () => send("set_session_proxy", { id: c.id, proxy: "" });
+     edit.appendChild(inp); edit.appendChild(save); edit.appendChild(clr);
+     row.appendChild(edit);
+-    list.appendChild(row);
++    slist.appendChild(row);
+   }
+ }
+ 
+ window.crbReceiveProxyState = (next) => { state = next || state; render(); };
+ window.crbToast = (msg) => showToast(msg);
+ window.crbReceiveIpCheck = (res) => {
+-  const box = document.getElementById("px-check-result");
+-  const btn = document.getElementById("px-btn-check");
+-  if (btn) { btn.disabled = false; btn.textContent = "Kiểm tra IP"; }
+-  if (!box || !res) return;
+-  box.classList.remove("hidden", "ok", "err");
+-  if (res.ok) {
+-    box.classList.add("ok");
+-    box.textContent = `IP hiện tại: ${res.ip} · ${res.latency_ms} ms`;
+-  } else {
+-    box.classList.add("err");
+-    box.textContent = res.error || "Không kiểm tra được kết nối.";
++  const val = document.getElementById("ip-value");
++  const btn = document.getElementById("px-btn-refresh-ip");
++  btn.disabled = false;
++  if (!res || !res.ok) {
++    val.textContent = "Lỗi kết nối";
++    val.style.color = "var(--red-text)";
++    return;
+   }
++  lastIpInfo = res;
++  val.style.color = "var(--green-text)";
++  val.textContent = res.country ? `${res.ip} (${res.country})` : res.ip;
++};
++window.crbReceiveProxyProbe = (res) => {
++  if (!res || !res.id) return;
++  checkingIds.delete(res.id);
++  const it = (state.proxy_policy?.proxy_list || []).find((x) => x.id === res.id);
++  if (it) {
++    it.status = res.live ? "live" : "dead";
++    it.exit_ip = res.exit_ip || "";
++    it.country = res.country || "";
++    it.latency_ms = res.latency_ms;
++  }
++  renderProxyList();
+ };
+ 
++// Tabs
+ for (const btn of document.querySelectorAll(".tab-btn")) {
+   btn.onclick = () => {
+     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+@@ -439,29 +829,100 @@ for (const btn of document.querySelectorAll(".tab-btn")) {
+     document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
+   };
+ }
+-for (const btn of document.querySelectorAll(".mode-btn")) {
+-  btn.onclick = () => { draftMode = btn.dataset.mode; renderModeButtons(); };
++
++// Add Card
++function clearAddForm() {
++  document.getElementById("add-quick").value = "";
++  document.getElementById("add-scheme").value = "http";
++  document.getElementById("add-host").value = "";
++  document.getElementById("add-port").value = "";
++  document.getElementById("add-label").value = "";
++  document.getElementById("add-user").value = "";
++  document.getElementById("add-pass").value = "";
++  document.getElementById("add-parse-note").classList.add("hidden");
+ }
+-function savePolicy() {
+-  const raw = (document.getElementById("px-main-server").value || "").trim();
++document.getElementById("btn-toggle-add").onclick = () => {
++  const card = document.getElementById("add-card");
++  card.classList.toggle("hidden");
++  if (!card.classList.contains("hidden")) document.getElementById("add-quick").focus();
++};
++document.getElementById("btn-close-add").onclick = () => document.getElementById("add-card").classList.add("hidden");
++document.getElementById("add-quick").oninput = (e) => {
++  const raw = e.target.value;
++  const note = document.getElementById("add-parse-note");
++  if (!raw.trim()) { note.classList.add("hidden"); return; }
++  const p = parseProxyClient(raw);
++  note.className = "parse-note";
++  if (p && p.valid) {
++    document.getElementById("add-scheme").value = p.scheme === "socks4" ? "socks5" : p.scheme;
++    document.getElementById("add-host").value = p.host;
++    document.getElementById("add-port").value = p.port;
++    document.getElementById("add-user").value = p.user;
++    document.getElementById("add-pass").value = p.pass;
++    if (p.label) document.getElementById("add-label").value = p.label;
++    note.classList.add("ok");
++    note.textContent = `Nhận diện: ${p.scheme.toUpperCase()} · ${p.host}:${p.port}${p.user ? " (có tài khoản)" : ""}`;
++  } else {
++    note.classList.add("err");
++    note.textContent = "Định dạng chưa hợp lệ (ip:port:user:pass hoặc user:pass@host:port).";
++  }
++  note.classList.remove("hidden");
++};
++
++function submitAdd(activate) {
++  const scheme = document.getElementById("add-scheme").value || "http";
++  const host = (document.getElementById("add-host").value || "").trim();
++  const port = (document.getElementById("add-port").value || "").trim();
++  const label = (document.getElementById("add-label").value || "").trim();
++  const username = (document.getElementById("add-user").value || "").trim();
++  const password = document.getElementById("add-pass").value || "";
++  if (!host || !port) {
++    const raw = (document.getElementById("add-quick").value || "").trim();
++    const p = parseProxyClient(raw);
++    if (!p || !p.valid) { showToast("Hãy nhập địa chỉ và cổng proxy hợp lệ"); return; }
++    send("add_proxy", { raw_proxy: raw, label: label || p.label, activate });
++  } else {
++    send("add_proxy", { scheme, host, port, username, password, label, activate });
++  }
++  clearAddForm();
++  document.getElementById("add-card").classList.add("hidden");
++}
++document.getElementById("btn-add-only").onclick = () => submitAdd(false);
++document.getElementById("btn-add-activate").onclick = () => submitAdd(true);
++
++// Quick Mode Buttons
++document.getElementById("btn-mode-direct").onclick = () => send("set_mode", { mode: "direct" });
++document.getElementById("btn-mode-auto").onclick = () => send("set_mode", { mode: "auto_switch" });
++
++// Filter + Check All + Refresh IP
++document.getElementById("px-filter").oninput = renderProxyList;
++document.getElementById("btn-check-all").onclick = () => {
++  const list = state.proxy_policy?.proxy_list || [];
++  if (!list.length) { showToast("Chưa có proxy nào"); return; }
++  list.forEach((it) => checkingIds.add(it.id));
++  renderProxyList();
++  send("check_all_proxies");
++};
++document.getElementById("px-btn-refresh-ip").onclick = () => {
++  const btn = document.getElementById("px-btn-refresh-ip");
++  btn.disabled = true;
++  document.getElementById("ip-value").textContent = "Đang đo...";
++  send("check_proxy_ip");
++};
++
++// Detail modal
++document.getElementById("btn-detail-close").onclick = () => document.getElementById("detail-overlay").classList.add("hidden");
++document.getElementById("btn-detail-ok").onclick = () => document.getElementById("detail-overlay").classList.add("hidden");
++
++// Exceptions
++document.getElementById("px-ex-save").onclick = () => {
+   send("save_proxy_policy", {
+-    mode: draftMode,
+-    proxy: raw === "-" ? "" : raw,
+-    update_proxy: raw.length > 0,
++    mode: state.proxy_policy?.mode || "direct",
++    proxy: "",
++    update_proxy: false,
+     direct_exceptions: draftDirectEx,
+     proxy_exceptions: draftProxyEx,
+   });
+-  document.getElementById("px-main-server").value = "";
+-}
+-document.getElementById("px-btn-save").onclick = savePolicy;
+-document.getElementById("px-ex-save").onclick = savePolicy;
+-document.getElementById("px-btn-check").onclick = () => {
+-  const btn = document.getElementById("px-btn-check");
+-  const box = document.getElementById("px-check-result");
+-  btn.disabled = true; btn.textContent = "Đang kiểm tra...";
+-  box.classList.remove("hidden", "ok", "err");
+-  box.textContent = "Đang đo IP và độ trễ...";
+-  send("check_proxy_ip", { target: "main" });
+ };
+ document.getElementById("px-direct-add").onclick = () => {
+   const v = (document.getElementById("px-direct-inp").value || "").trim().toLowerCase();
+@@ -475,6 +936,7 @@ document.getElementById("px-only-add").onclick = () => {
+ };
+ 
+ send("get_state");
++send("check_proxy_ip");
+ )JS";
+ 
+ }  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/sessions_ui.cc b/chrome/browser/crb_containers/sessions_ui.cc
+index d7efd4fb67..3428f0dc1a 100644
+--- a/chrome/browser/crb_containers/sessions_ui.cc
++++ b/chrome/browser/crb_containers/sessions_ui.cc
+@@ -19,6 +19,7 @@
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/container_tab_data.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
++#include "chrome/browser/crb_containers/proxy_crypto_win.h"
+ #include "chrome/browser/crb_containers/sessions_webui_assets.h"
+ #include "chrome/browser/crb_containers/workflow_runner.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -154,6 +155,12 @@ class SessionsMessageHandler : public content::WebUIMessageHandler,
+       return;
+     }
+     if (action == "create") {
++      const std::string raw_proxy =
++          payload.FindString("proxy") ? *payload.FindString("proxy") : "";
++      if (!raw_proxy.empty() && !ParseProxyInput(raw_proxy).valid) {
++        Toast("Định dạng proxy không hợp lệ");
++        return;
++      }
+       CreateContainer(
+           pp, payload.FindString("name") ? *payload.FindString("name") : "",
+           payload.FindString("badge") ? *payload.FindString("badge") : "",
+@@ -161,7 +168,7 @@ class SessionsMessageHandler : public content::WebUIMessageHandler,
+           payload.FindString("icon") ? *payload.FindString("icon") : "circle",
+           payload.FindString("color") ? *payload.FindString("color") : "",
+           payload.FindString("notes") ? *payload.FindString("notes") : "",
+-          payload.FindString("proxy") ? *payload.FindString("proxy") : "",
++          raw_proxy,
+           payload.FindBool("in_memory").value_or(false),
+           payload.FindBool("ai_allowed").value_or(false));
+       Toast("Đã tạo phiên mới");
+@@ -170,6 +177,15 @@ class SessionsMessageHandler : public content::WebUIMessageHandler,
+     }
+     if (action == "update") {
+       if (const auto* id = payload.FindString("id")) {
++        const std::string raw_proxy =
++            payload.FindString("proxy") ? *payload.FindString("proxy") : "";
++        const bool update_proxy =
++            payload.FindBool("update_proxy").value_or(false);
++        if (update_proxy && !raw_proxy.empty() &&
++            !ParseProxyInput(raw_proxy).valid) {
++          Toast("Định dạng proxy không hợp lệ");
++          return;
++        }
+         const bool ok = UpdateContainer(
+             pp, *id,
+             payload.FindString("name") ? *payload.FindString("name") : "",
+@@ -178,8 +194,7 @@ class SessionsMessageHandler : public content::WebUIMessageHandler,
+             payload.FindString("icon") ? *payload.FindString("icon") : "",
+             payload.FindString("color") ? *payload.FindString("color") : "",
+             payload.FindString("notes") ? *payload.FindString("notes") : "",
+-            payload.FindString("proxy") ? *payload.FindString("proxy") : "",
+-            payload.FindBool("update_proxy").value_or(false),
++            raw_proxy, update_proxy,
+             payload.FindBool("ai_allowed").value_or(false),
+             payload.FindBool("locked").value_or(false));
+         if (ok && browser && browser->GetTabStripModel()) {
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index 4bcc48f565..a9b07ef0b5 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -262,11 +262,19 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+         </div>
+       </div>
+ 
++      <div class="field">
++        <div class="field-label-row">
++          <span>Proxy riêng (tùy chọn)</span>
++          <button type="button" id="btn-clear-session-proxy" class="link-btn danger-link hidden">Gỡ proxy</button>
++        </div>
++        <input id="f-proxy" type="text" placeholder="ip:port:user:pass hoặc user:pass@host:port" autocomplete="off">
++        <div id="f-proxy-preview" class="proxy-hint hidden"></div>
++      </div>
++
+       <label class="temp-check">
+         <input type="checkbox" id="f-incognito">
+         <span>Phiên tạm (tự xóa khi đóng hết tab)</span>
+       </label>
+-      <div class="muted-sm">Cấu hình proxy của phiên được quản lý tập trung tại nút <b>Quản lý Proxy</b> trên thanh công cụ.</div>
+ 
+       <div class="modal-actions">
+         <button type="button" id="btn-modal-cancel" class="ghost-btn">Hủy</button>
+@@ -617,6 +625,16 @@ input:not([type="checkbox"]):not([type="color"]):not([type="hidden"]):not([type=
+ .session-name { font-weight: 500; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .session-row.is-active .session-name { font-weight: 600; }
+ .proxy-pill { font-size: 10px; font-weight: 600; color: #b45309; background: #fef3c7; border: 1px solid #fde68a; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
++.proxy-hint { font-size: 11px; color: var(--muted); padding: 4px 8px; border-radius: 8px; background: var(--surface-subtle); border: 1px solid var(--border); }
++.proxy-hint.ok { color: #047857; background: #ecfdf5; border-color: #a7f3d0; }
++.proxy-hint.err { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
++.danger-link { color: #dc2626 !important; }
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .proxy-hint.ok { color: #6ee7b7; background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.3); }
++  :root:not([data-theme="light"]) .proxy-hint.err { color: #fca5a5; background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.3); }
++}
++:root[data-theme="dark"] .proxy-hint.ok { color: #6ee7b7; background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.3); }
++:root[data-theme="dark"] .proxy-hint.err { color: #fca5a5; background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.3); }
+ .tab-count-pill { font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--accent-text); background: var(--accent-soft); padding: 0 6px; height: 18px; line-height: 18px; border-radius: 999px; white-space: nowrap; }
+ 
+ .row-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+@@ -1055,6 +1073,89 @@ function renderPickers() {
+   if (!document.getElementById("emoji-drawer").classList.contains("hidden")) renderEmojiDrawer();
+ }
+ 
++let clearSessionProxy = false;
++let editingSpecProxyBadge = "";
++
++function parseSessionProxyClient(raw) {
++  let s = (raw || "").trim();
++  if (!s) return null;
++  if (s.includes("|")) s = s.split("|")[0].trim();
++  let scheme = "http";
++  const sep = s.indexOf("://");
++  if (sep >= 0) {
++    const c = s.slice(0, sep).toLowerCase();
++    if (c === "socks5" || c === "socks5h" || c === "socks") scheme = "socks5";
++    else if (c === "socks4") scheme = "socks4";
++    else if (c === "https") scheme = "https";
++    else if (c === "http") scheme = "http";
++    else return { valid: false };
++    s = s.slice(sep + 3);
++  } else {
++    const low = s.toLowerCase();
++    if (low.startsWith("socks5h ") || low.startsWith("socks5h:")) { scheme = "socks5"; s = s.slice(8).trim(); }
++    else if (low.startsWith("socks5 ") || low.startsWith("socks5:")) { scheme = "socks5"; s = s.slice(7).trim(); }
++    else if (low.startsWith("socks4 ") || low.startsWith("socks4:")) { scheme = "socks4"; s = s.slice(7).trim(); }
++    else if (low.startsWith("https ") || low.startsWith("https:")) { scheme = "https"; s = s.slice(6).trim(); }
++    else if (low.startsWith("http ") || low.startsWith("http:")) { scheme = "http"; s = s.slice(5).trim(); }
++  }
++  const slash = s.indexOf("/");
++  if (slash >= 0) s = s.slice(0, slash);
++  let host = "", port = 0, user = "";
++  const at = s.lastIndexOf("@");
++  if (at >= 0) {
++    const auth = s.slice(0, at);
++    const hp = s.slice(at + 1);
++    const c = auth.indexOf(":");
++    user = c >= 0 ? auth.slice(0, c) : auth;
++    const ch = hp.lastIndexOf(":");
++    if (ch < 0) return { valid: false };
++    host = hp.slice(0, ch).replace(/^\[|\]$/g, "");
++    port = parseInt(hp.slice(ch + 1), 10);
++  } else {
++    const parts = s.split(":");
++    if (parts.length === 2 || parts.length >= 4) {
++      host = parts[0];
++      port = parseInt(parts[1], 10);
++      if (parts.length >= 4) user = parts[2];
++    } else return { valid: false };
++  }
++  if (!host || !Number.isFinite(port) || port < 1 || port > 65535) return { valid: false };
++  return { valid: true, scheme, host, port, hasAuth: Boolean(user) };
++}
++
++function updateSessionProxyPreview() {
++  const inp = document.getElementById("f-proxy");
++  const pv = document.getElementById("f-proxy-preview");
++  const clr = document.getElementById("btn-clear-session-proxy");
++  const val = (inp.value || "").trim();
++  pv.className = "proxy-hint";
++  if (val) {
++    clearSessionProxy = false;
++    const p = parseSessionProxyClient(val);
++    if (p && p.valid) {
++      pv.classList.add("ok");
++      pv.textContent = `${p.scheme.toUpperCase()} · ${p.host}:${p.port}${p.hasAuth ? " (Auth)" : ""}`;
++    } else {
++      pv.classList.add("err");
++      pv.textContent = "Định dạng chưa đúng. Hỗ trợ: ip:port:user:pass, user:pass@host:port, socks5://...";
++    }
++    pv.classList.remove("hidden");
++    clr.classList.remove("hidden");
++  } else if (clearSessionProxy) {
++    pv.textContent = "Sẽ gỡ proxy sau khi lưu thay đổi.";
++    pv.classList.remove("hidden");
++    clr.classList.add("hidden");
++  } else if (editingSpecProxyBadge) {
++    pv.classList.add("ok");
++    pv.textContent = "Đang gắn: " + editingSpecProxyBadge;
++    pv.classList.remove("hidden");
++    clr.classList.remove("hidden");
++  } else {
++    pv.classList.add("hidden");
++    clr.classList.add("hidden");
++  }
++}
++
+ function openModal(spec) {
+   document.getElementById("modal-title").textContent = spec ? "Chỉnh sửa phiên" : "Tạo phiên đăng nhập";
+   document.getElementById("btn-modal-submit").textContent = spec ? "Lưu thay đổi" : "+ Tạo phiên";
+@@ -1062,6 +1163,10 @@ function openModal(spec) {
+   document.getElementById("f-name").value = spec ? spec.name : "";
+   document.getElementById("f-domain").value = spec ? (spec.domain || "") : (state.active_host || "");
+   document.getElementById("f-incognito").checked = spec ? Boolean(spec.in_memory) : false;
++  clearSessionProxy = false;
++  editingSpecProxyBadge = (spec && spec.proxy_configured) ? (spec.proxy_badge || "Proxy") : "";
++  document.getElementById("f-proxy").value = "";
++  updateSessionProxyPreview();
+   selectedColor = spec ? spec.color : PRESET_COLORS[state.containers.length % PRESET_COLORS.length];
+   selectedIcon = spec ? normalizeEmoji(spec.icon, spec.id) : QUICK_EMOJIS[state.containers.length % QUICK_EMOJIS.length];
+   document.getElementById("f-custom-emoji").value = QUICK_EMOJIS.includes(selectedIcon) ? "" : selectedIcon;
+@@ -1453,6 +1558,16 @@ document.getElementById("f-custom-emoji").oninput = (e) => {
+   if (val) { selectedIcon = val; document.getElementById("emoji-preview").textContent = selectedIcon; renderPickers(); }
+ };
+ document.getElementById("f-name").oninput = updateNameCounter;
++document.getElementById("f-proxy").oninput = updateSessionProxyPreview;
++document.getElementById("btn-clear-session-proxy").onclick = () => {
++  const inp = document.getElementById("f-proxy");
++  if ((inp.value || "").trim()) {
++    inp.value = "";
++  } else if (editingSpecProxyBadge) {
++    clearSessionProxy = true;
++  }
++  updateSessionProxyPreview();
++};
+ document.getElementById("inp-search").oninput = renderSessions;
+ document.getElementById("chk-site-only").onchange = renderSessions;
+ document.getElementById("btn-lang").onclick = () => send("save_settings", { ...state.settings, language: (state.settings?.language || "vi") === "vi" ? "en" : "vi" });
+@@ -1461,11 +1576,21 @@ document.getElementById("form-session").onsubmit = (e) => {
+   e.preventDefault();
+   const id = document.getElementById("f-id").value;
+   const name = document.getElementById("f-name").value.trim();
++  const rawProxy = (document.getElementById("f-proxy").value || "").trim();
++  if (rawProxy) {
++    const parsed = parseSessionProxyClient(rawProxy);
++    if (!parsed || !parsed.valid) {
++      showToast("Định dạng proxy không hợp lệ");
++      return;
++    }
++  }
+   const existing = (state.containers || []).find((x) => x.id === id);
+   send(id ? "update" : "create", {
+     id, name, badge: existing ? existing.badge : autoBadgeFromName(name),
+     domain: document.getElementById("f-domain").value.trim(), icon: selectedIcon, color: selectedColor,
+-    notes: "", proxy: "", update_proxy: false,
++    notes: "",
++    proxy: clearSessionProxy ? "" : rawProxy,
++    update_proxy: id ? (clearSessionProxy || rawProxy.length > 0) : (rawProxy.length > 0),
+     in_memory: document.getElementById("f-incognito").checked,
+     ai_allowed: existing ? Boolean(existing.ai_allowed) : false,
+     locked: existing ? Boolean(existing.locked) : false,
+diff --git a/chrome/browser/extensions/component_extensions_allowlist/allowlist.cc b/chrome/browser/extensions/component_extensions_allowlist/allowlist.cc
+index cdc75fe349..65a40bdaa3 100644
+--- a/chrome/browser/extensions/component_extensions_allowlist/allowlist.cc
++++ b/chrome/browser/extensions/component_extensions_allowlist/allowlist.cc
+@@ -70,9 +70,10 @@ bool IsComponentExtensionAllowlisted(const std::string& extension_id) {
+ #if !BUILDFLAG(IS_ANDROID)
+       extension_misc::kIndigoExtensionId,
+       extension_misc::kDictationConnectorExtensionId,
+-      // CRBrowser built-in StreamFlow & Smart PiP extensions.
++      // CRBrowser built-in StreamFlow, Smart PiP & uBlock Origin Lite extensions.
+       "kfcgagcfelbicgdbdgjbgfdoahajccbb",
+       "jbajpihigbaenghnojldjbiemhhbjdbb",
++      "lodjcgificjaphiejbnnpbgcelackefm",
+ #endif  // !BUILDFLAG(IS_ANDROID)
+   });
+ 
+diff --git a/chrome/browser/extensions/component_loader.cc b/chrome/browser/extensions/component_loader.cc
+index 76db7a8e28..36beecdf00 100644
+--- a/chrome/browser/extensions/component_loader.cc
++++ b/chrome/browser/extensions/component_loader.cc
+@@ -830,7 +830,7 @@ void ComponentLoader::AddDefaultComponentExtensionsWithBackgroundPages(
+           std::vector<std::pair<std::string, base::FilePath>> found;
+           base::FilePath exe_dir;
+           if (!base::PathService::Get(base::DIR_EXE, &exe_dir)) return found;
+-          const char* kCrbBuiltins[] = {"streamflow", "smart_pip"};
++          const char* kCrbBuiltins[] = {"streamflow", "smart_pip", "ubol"};
+           for (const char* name : kCrbBuiltins) {
+             base::FilePath ext_dir =
+                 exe_dir.AppendASCII("crb_extensions").AppendASCII(name);
+diff --git a/chrome/browser/ui/extensions/extensions_menu_view_model.cc b/chrome/browser/ui/extensions/extensions_menu_view_model.cc
+index 9c761ac7cc..c1f5b53ef9 100644
+--- a/chrome/browser/ui/extensions/extensions_menu_view_model.cc
++++ b/chrome/browser/ui/extensions/extensions_menu_view_model.cc
+@@ -48,7 +48,8 @@ using SitePermissionsHelper = extensions::SitePermissionsHelper;
+ bool IsCrbBuiltinExtension(const extensions::Extension& extension) {
+   return extension.location() == extensions::mojom::ManifestLocation::kComponent &&
+          (extension.id() == "kfcgagcfelbicgdbdgjbgfdoahajccbb" ||
+-          extension.id() == "jbajpihigbaenghnojldjbiemhhbjdbb");
++          extension.id() == "jbajpihigbaenghnojldjbiemhhbjdbb" ||
++          extension.id() == "lodjcgificjaphiejbnnpbgcelackefm");
+ }
+ 
+ // Returns true if the action name for `a` comes before the action name for `b`
+diff --git a/chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_controller.cc b/chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_controller.cc
+index c1d7e153bd..941aa099d2 100644
+--- a/chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_controller.cc
++++ b/chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_controller.cc
+@@ -470,19 +470,11 @@ void OmniboxEverywhereController::OnInvoke(InvocationSource source,
+       break;
+   }
+ 
+-  // Enable background mode/launch on startup the first time this is invoked.
++  // CRBrowser: keep OmniboxEverywhere background mode & launch-on-startup off.
+   if (g_browser_process && g_browser_process->local_state()) {
+     PrefService* local_state = g_browser_process->local_state();
+-    const PrefService::Preference* bg_mode_pref =
+-        local_state->FindPreference(prefs::kOmniboxEverywhereBackgroundMode);
+-    if (bg_mode_pref && bg_mode_pref->IsDefaultValue()) {
+-      local_state->SetBoolean(prefs::kOmniboxEverywhereBackgroundMode, true);
+-    }
+-    const PrefService::Preference* launch_on_startup_pref =
+-        local_state->FindPreference(prefs::kOmniboxEverywhereLaunchOnStartup);
+-    if (launch_on_startup_pref && launch_on_startup_pref->IsDefaultValue()) {
+-      local_state->SetBoolean(prefs::kOmniboxEverywhereLaunchOnStartup, true);
+-    }
++    local_state->SetBoolean(prefs::kOmniboxEverywhereBackgroundMode, false);
++    local_state->SetBoolean(prefs::kOmniboxEverywhereLaunchOnStartup, false);
+   }
+ 
+   base::UmaHistogramEnumeration("OmniboxEverywhere.InvocationSource", source);
+diff --git a/chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_prefs.cc b/chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_prefs.cc
+index 9396eb2379..927102396a 100644
+--- a/chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_prefs.cc
++++ b/chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_prefs.cc
+@@ -40,9 +40,9 @@ bool IsEphemeralModelEnabled() {
+ }
+ 
+ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
+-  registry->RegisterBooleanPref(kHotkeyEnabled, true);
++  registry->RegisterBooleanPref(kHotkeyEnabled, false);
+   registry->RegisterStringPref(kOmniboxEverywhereHotkey, "");
+-  registry->RegisterBooleanPref(kOmniboxEverywhereEnabled, true);
++  registry->RegisterBooleanPref(kOmniboxEverywhereEnabled, false);
+   registry->RegisterBooleanPref(kOmniboxEverywhereBackgroundMode, false);
+   registry->RegisterBooleanPref(kOmniboxEverywhereLaunchOnStartup, false);
+ #if BUILDFLAG(IS_MAC)
+diff --git a/chrome/browser/ui/omnibox/omnibox_next_features.cc b/chrome/browser/ui/omnibox/omnibox_next_features.cc
+index 615cfe3bd7..3eec5e80cb 100644
+--- a/chrome/browser/ui/omnibox/omnibox_next_features.cc
++++ b/chrome/browser/ui/omnibox/omnibox_next_features.cc
+@@ -109,7 +109,7 @@ const base::FeatureParam<bool> kHideClassicContextButton{
+ // g.com/aimode, e.g. instead of opening the AI Mode popup
+ // (`omnibox::internal::kWebUIOmniboxAimPopup`).
+ BASE_FEATURE(kAiModeEntryPointAlwaysNavigates, DISABLED);
+-BASE_FEATURE(kOmniboxEverywhereFre, ENABLED);
++BASE_FEATURE(kOmniboxEverywhereFre, DISABLED);
+ // Controls the maximum number of impressions for Stage 1 (Intro Modal) of the
+ // Omnibox Everywhere First Run Experience.
+ const base::FeatureParam<int> kOmniboxEverywhereFreMaxIntroImpressionsParam{
+@@ -437,20 +437,8 @@ bool ShouldCreateAimPopupPresenter(Profile* profile) {
+ }
+ 
+ bool IsOmniboxEverywhereEligible(Profile* profile) {
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+-  if (!profile || profile->IsOffTheRecord()) {
+-    return false;
+-  }
+-
+-  if (!base::FeatureList::IsEnabled(kOmniboxEverywhere)) {
+-    return false;
+-  }
+-
+-  return search::DefaultSearchProviderIsGoogle(
+-      TemplateURLServiceFactory::GetForProfile(profile));
+-#else
++  (void)profile;
+   return false;
+-#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ }
+ 
+ bool IsOmniboxEverywhereEnabled(Profile* profile) {
+diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
+index 92b104aed3..5033875a40 100644
+--- a/chrome/browser/ui/toolbar/app_menu_model.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model.cc
+@@ -2377,18 +2377,7 @@ void AppMenuModel::Build() {
+         kBookmarksMenuItem);
+   }
+ 
+-  if (browser_->GetProfile()->IsRegularProfile()) {
+-    auto saved_tab_groups_model = std::make_unique<ui::SimpleMenuModel>(this);
+-    sub_menus_.push_back(std::move(saved_tab_groups_model));
+-    AddSubMenuWithStringIdAndVectorIcon(
+-        this, kSavedTabGroupsMenuPlaceholder, IDS_SAVED_TAB_GROUPS_MENU,
+-        sub_menus_.back().get(),
+-        features::IsRoundedIconsEnabled() ? kGridViewIcon
+-                                          : kSavedTabGroupBarEverythingOldIcon);
+-    SetElementIdentifierAt(
+-        GetIndexOfCommandId(kSavedTabGroupsMenuPlaceholder).value(),
+-        kTabGroupsMenuItem);
+-  }
++  // CRBrowser: "Nhóm thẻ" (SavedTabGroups) removed from app menu.
+ 
+   // Extensions and Skills sub menu.
+   auto* skills_and_extensions_action = actions::ActionManager::Get().FindAction(
+diff --git a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+index 10007e5de2..006f8ea59b 100644
+--- a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
++++ b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+@@ -977,19 +977,7 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+               {.element_id = AppMenuModel::kBookmarksMenuItem});
+         }
+ 
+-        if (profile->IsRegularProfile()) {
+-          section.AddDynamicSubmenu(
+-              kActionSavedTabGroupsSubmenu,
+-              base::BindRepeating(&TabGroupDynamicMenu::BuildTabGroupsAction,
+-                                  tab_groups_menu_->GetWeakPtr()),
+-              [](AppMenuBuilder& sub) {
+-                sub.AddAction(
+-                    kActionCreateNewTabGroup,
+-                    {.element_id =
+-                         tab_groups::STGEverythingMenu::kCreateNewTabGroup});
+-              },
+-              {.element_id = AppMenuModel::kTabGroupsMenuItem});
+-        }
++        // CRBrowser: "Nhóm thẻ" (SavedTabGroups) removed from app menu.
+ 
+         section.AddSubmenu(
+             kActionSkillsAndExtensionsSubmenu,
+-- 
+2.55.0.windows.3
+

@@ -1,0 +1,430 @@
+[
+ {
+  "id": "adguard-base",
+  "name": "AdGuard Base Filter",
+  "group": "default",
+  "enabled": true,
+  "homeURL": "https://github.com/AdguardTeam/AdguardFilters#adguard-filters",
+  "filters": {
+   "total": 80071,
+   "accepted": 79345,
+   "rejected": 154
+  },
+  "rules": {
+   "total": 11988,
+   "plain": 11808,
+   "regex": 180,
+   "strictblock": 128,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 13600,
+   "specific": 23589
+  },
+  "popups": 3135
+ },
+ {
+  "id": "easylist",
+  "name": "EasyList (Adblock Plus)",
+  "group": "default",
+  "enabled": true,
+  "homeURL": "https://easylist.to/",
+  "filters": {
+   "total": 53771,
+   "accepted": 53616,
+   "rejected": 151
+  },
+  "rules": {
+   "total": 3775,
+   "plain": 3756,
+   "regex": 19,
+   "strictblock": 21,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 12328,
+   "specific": 8363
+  },
+  "popups": 2816
+ },
+ {
+  "id": "ublock-filters",
+  "name": "uBlock Filters – Ads & Unbreak",
+  "group": "default",
+  "enabled": true,
+  "homeURL": "https://github.com/uBlockOrigin/uAssets",
+  "filters": {
+   "total": 10767,
+   "accepted": 10737,
+   "rejected": 3
+  },
+  "rules": {
+   "total": 5843,
+   "plain": 5631,
+   "regex": 212,
+   "strictblock": 50,
+   "urlskip": 241,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 676,
+   "specific": 5111
+  },
+  "popups": 169
+ },
+ {
+  "id": "pgl",
+  "name": "Peter Lowe – Ads, trackers, and more",
+  "group": "default",
+  "enabled": true,
+  "homeURL": "https://pgl.yoyo.org/adservers/",
+  "filters": {
+   "total": 3557,
+   "accepted": 3477,
+   "rejected": 80
+  },
+  "rules": {
+   "total": 1,
+   "plain": 1,
+   "regex": 0,
+   "strictblock": 1,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 0,
+   "specific": 0
+  }
+ },
+ {
+  "id": "adguard-mobile",
+  "name": "AdGuard Mobile Ads",
+  "group": "ads",
+  "enabled": false,
+  "tags": "mobile",
+  "homeURL": "https://github.com/AdguardTeam/AdguardFilters#adguard-filters",
+  "filters": {
+   "total": 1588,
+   "accepted": 1584,
+   "rejected": 4
+  },
+  "rules": {
+   "total": 572,
+   "plain": 563,
+   "regex": 9,
+   "strictblock": 2,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 71,
+   "specific": 4748
+  },
+  "popups": 1
+ },
+ {
+  "id": "adguard-tracking",
+  "name": "AdGuard Tracking Protection",
+  "group": "privacy",
+  "enabled": true,
+  "homeURL": "https://github.com/AdguardTeam/AdguardFilters#adguard-filters",
+  "filters": {
+   "total": 465584,
+   "accepted": 465393,
+   "rejected": 14
+  },
+  "rules": {
+   "total": 8303,
+   "plain": 8281,
+   "regex": 22,
+   "strictblock": 4,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 23,
+   "specific": 280
+  },
+  "popups": 37
+ },
+ {
+  "id": "adguard-dns",
+  "name": "AdGuard DNS Filter (Analytics & Telemetry)",
+  "group": "privacy",
+  "enabled": true,
+  "homeURL": "https://github.com/AdguardTeam/AdGuardSDNSFilter",
+  "filters": {
+   "total": 194800,
+   "accepted": 194764,
+   "rejected": 35
+  },
+  "rules": {
+   "total": 872,
+   "plain": 850,
+   "regex": 22,
+   "strictblock": 5,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 0,
+   "specific": 0
+  }
+ },
+ {
+  "id": "easyprivacy",
+  "name": "EasyPrivacy",
+  "group": "privacy",
+  "enabled": true,
+  "homeURL": "https://easylist.to/",
+  "filters": {
+   "total": 56835,
+   "accepted": 56800,
+   "rejected": 31
+  },
+  "rules": {
+   "total": 9245,
+   "plain": 9238,
+   "regex": 7,
+   "strictblock": 1,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 2,
+   "specific": 4
+  }
+ },
+ {
+  "id": "adguard-spyware-url",
+  "name": "AdGuard URL Tracking Protection",
+  "group": "privacy",
+  "enabled": true,
+  "homeURL": "https://github.com/uBlockOrigin/uAssets",
+  "filters": {
+   "total": 2752,
+   "accepted": 2746,
+   "rejected": 0
+  },
+  "rules": {
+   "total": 2184,
+   "plain": 2184,
+   "regex": 0,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 0,
+   "specific": 3
+  }
+ },
+ {
+  "id": "block-lan",
+  "name": "Block Outsider Intrusion into LAN",
+  "group": "privacy",
+  "enabled": false,
+  "homeURL": "https://github.com/uBlockOrigin/uAssets",
+  "filters": {
+   "total": 93,
+   "accepted": 93,
+   "rejected": 0
+  },
+  "rules": {
+   "total": 20,
+   "plain": 12,
+   "regex": 8,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 0,
+   "specific": 0
+  }
+ },
+ {
+  "id": "ublock-badware",
+  "name": "uBlock – Badware risks",
+  "group": "malware",
+  "enabled": true,
+  "homeURL": "https://github.com/uBlockOrigin/uAssets",
+  "filters": {
+   "total": 9987,
+   "accepted": 9970,
+   "rejected": 0
+  },
+  "rules": {
+   "total": 454,
+   "plain": 432,
+   "regex": 22,
+   "strictblock": 1056,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 53,
+   "specific": 198
+  },
+  "popups": 1246
+ },
+ {
+  "id": "urlhaus-full",
+  "name": "Malicious URL Blocklist",
+  "group": "malware",
+  "enabled": true,
+  "homeURL": "https://gitlab.com/malware-filter/urlhaus-filter",
+  "filters": {
+   "total": 2154,
+   "accepted": 2154,
+   "rejected": 0
+  },
+  "rules": {
+   "total": 1,
+   "plain": 1,
+   "regex": 0,
+   "strictblock": 1,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 0,
+   "specific": 0
+  }
+ },
+ {
+  "id": "adguard-annoyances",
+  "name": "AdGuard Annoyances (Cookies, Popups & Widgets)",
+  "group": "annoyances",
+  "enabled": false,
+  "homeURL": "https://github.com/AdguardTeam/AdguardFilters#adguard-filters",
+  "filters": {
+   "total": 6812,
+   "accepted": 6808,
+   "rejected": 2
+  },
+  "rules": {
+   "total": 4873,
+   "plain": 4860,
+   "regex": 13,
+   "strictblock": 2,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 3147,
+   "specific": 39653
+  },
+  "popups": 2
+ },
+ {
+  "id": "adguard-social",
+  "name": "AdGuard Social Media Filter",
+  "group": "annoyances",
+  "enabled": false,
+  "homeURL": "https://github.com/AdguardTeam/AdguardFilters#adguard-filters",
+  "filters": {
+   "total": 631,
+   "accepted": 631,
+   "rejected": 0
+  },
+  "rules": {
+   "total": 532,
+   "plain": 532,
+   "regex": 0,
+   "strictblock": 1,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 1541,
+   "specific": 15949
+  }
+ },
+ {
+  "id": "annoyances-cookies",
+  "name": "EasyList – Cookie Notices",
+  "group": "annoyances",
+  "enabled": false,
+  "homeURL": "https://github.com/easylist/easylist#fanboy-lists",
+  "filters": {
+   "total": 2212,
+   "accepted": 2211,
+   "rejected": 0
+  },
+  "rules": {
+   "total": 1843,
+   "plain": 1842,
+   "regex": 1,
+   "strictblock": 1,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 13379,
+   "specific": 20837
+  }
+ },
+ {
+  "id": "annoyances-overlays",
+  "name": "EasyList – Overlay & Newsletter Notices",
+  "group": "annoyances",
+  "enabled": false,
+  "homeURL": "https://github.com/easylist/easylist#fanboy-lists",
+  "filters": {
+   "total": 472,
+   "accepted": 472,
+   "rejected": 0
+  },
+  "rules": {
+   "total": 334,
+   "plain": 332,
+   "regex": 2,
+   "strictblock": 1,
+   "urlskip": 3,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 1185,
+   "specific": 6208
+  }
+ },
+ {
+  "id": "vie-vn-desktop",
+  "name": "🇻🇳vn: Lowji194 – Vietnam Filter (Desktop)",
+  "group": "regions",
+  "enabled": true,
+  "lang": "vi",
+  "tags": "ads vietnamese việt",
+  "homeURL": "https://github.com/lowji194/AdsBlock-Filter",
+  "filters": {
+   "total": 12582,
+   "accepted": 12565,
+   "rejected": 17
+  },
+  "rules": {
+   "total": 2743,
+   "plain": 2736,
+   "regex": 7,
+   "strictblock": 1,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 5198,
+   "specific": 3040
+  },
+  "popups": 9
+ },
+ {
+  "id": "vie-1",
+  "name": "🇻🇳vn: ABPVN List",
+  "group": "regions",
+  "enabled": true,
+  "lang": "vi",
+  "tags": "ads vietnamese việt",
+  "homeURL": "https://abpvn.com/",
+  "filters": {
+   "total": 430,
+   "accepted": 430,
+   "rejected": 0
+  },
+  "rules": {
+   "total": 310,
+   "plain": 308,
+   "regex": 2,
+   "strictblock": 1,
+   "rejected": 0
+  },
+  "css": {
+   "generic": 46,
+   "specific": 349
+  },
+  "popups": 2
+ }
+]

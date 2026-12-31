@@ -613,7 +613,7 @@
     bar.appendChild(rightGrp);
     controls.appendChild(bar);
     pipWin.document.body.appendChild(controls);
-    if (modal) pipWin.document.body.appendChild(modal);
+    if (modal) stage.appendChild(modal);
 
     pipWin.document.addEventListener('click', () => {
       speedDd.close();

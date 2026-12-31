@@ -782,15 +782,21 @@
   cursor: pointer;
 }
 
-/* Ngăn chọn tập trực tiếp trong cửa sổ PiP */
+/* Ngăn chọn tập trực tiếp trong vùng video (không che thanh phím chức năng) */
 .rpm-pip-drawer {
   position: absolute;
-  inset: 0 0 0 0;
+  inset: 0;
   z-index: 15;
   display: flex;
   flex-direction: column;
   background: rgba(12, 13, 17, 0.96);
   backdrop-filter: blur(10px);
+}
+
+#rpm-btn-eplist.is-active {
+  background: rgba(96, 138, 255, 0.28);
+  border-color: rgba(130, 165, 255, 0.65);
+  color: #dbe6ff;
 }
 
 .rpm-pip-drawer[hidden] {
