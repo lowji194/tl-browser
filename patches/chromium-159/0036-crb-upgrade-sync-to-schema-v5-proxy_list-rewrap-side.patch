@@ -1,0 +1,704 @@
+From b99abca395623c97af42ef24b21580c6c2b04f47 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 23:53:33 +0700
+Subject: [PATCH] crb: upgrade sync to schema v5 (proxy_list rewrap, sidebar,
+ m5 privacy, bundled ext states, mcp isolation)
+
+---
+ chrome/browser/crb_containers/sync_manager.cc | 526 +++++++++++-------
+ chrome/browser/crb_containers/sync_manager.h  |   5 +-
+ chrome/browser/crb_containers/sync_ui.cc      |  16 +-
+ 3 files changed, 338 insertions(+), 209 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/sync_manager.cc b/chrome/browser/crb_containers/sync_manager.cc
+index cf9496abd4..0f6bf82ee6 100644
+--- a/chrome/browser/crb_containers/sync_manager.cc
++++ b/chrome/browser/crb_containers/sync_manager.cc
+@@ -36,6 +36,7 @@
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/crb_containers/proxy_crypto_win.h"
++#include "chrome/browser/crb_containers/sidebar_store.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
+ #include "components/bookmarks/browser/bookmark_model.h"
+@@ -69,7 +70,7 @@ namespace crb_containers {
+ namespace {
+ 
+ constexpr char kSyncFormat[] = "crbsync-v1";
+-constexpr char kSyncAad[] = "crbsync-v1|schema=4";
++constexpr char kSyncAad[] = "crbsync-v1|schema=5";
+ constexpr uint32_t kPbkdf2Iterations = 600000;
+ constexpr size_t kSaltBytes = 32;
+ constexpr size_t kNonceBytes = 12;
+@@ -79,10 +80,16 @@ constexpr size_t kMaxCrxBytes = 64 * 1024 * 1024;  // 64 MB safety cap
+ constexpr const char* kPrefAllowlist[] = {
+     "intl.accept_languages",
+     "browser.show_home_button",
++    "bookmark_bar.show_on_all_tabs",
+     "homepage",
+     "homepage_is_newtabpage",
+     "download.prompt_for_download",
+     "session.restore_on_startup",
++    "credentials_enable_service",
++    "credentials_enable_autosignin",
++    "https_only_mode_enabled",
++    "safebrowsing.enabled",
++    "spellcheck.use_spelling_service",
+ };
+ 
+ constexpr char kContainersFileName[] = "crb_containers.json";
+@@ -429,6 +436,258 @@ void RewrapProxyEntryOnImport(base::DictValue& d,
+   d.Remove("proxy_password");
+ }
+ 
++void SanitizeProxyPolicyForExport(base::DictValue& pp,
++                                  bool include_proxy_passwords) {
++  SanitizeProxyEntryForExport(pp, include_proxy_passwords);
++  if (auto* plist = pp.FindList("proxy_list")) {
++    for (auto& item : *plist) {
++      if (item.is_dict()) {
++        SanitizeProxyEntryForExport(item.GetDict(), include_proxy_passwords);
++      }
++    }
++  }
++}
++
++void RewrapProxyPolicyOnImport(base::DictValue& pp,
++                               bool include_proxy_passwords) {
++  RewrapProxyEntryOnImport(pp, include_proxy_passwords);
++  if (auto* plist = pp.FindList("proxy_list")) {
++    for (auto& item : *plist) {
++      if (item.is_dict()) {
++        RewrapProxyEntryOnImport(item.GetDict(), include_proxy_passwords);
++      }
++    }
++  }
++}
++
++bool IsBundledNonStoreExtension(const extensions::Extension* ext) {
++  if (!ext || ext->GetType() != extensions::Manifest::Type::kExtension) {
++    return false;
++  }
++  const auto loc = ext->location();
++  if (loc == extensions::mojom::ManifestLocation::kComponent ||
++      loc == extensions::mojom::ManifestLocation::kExternalComponent) {
++    return false;
++  }
++  return IsValidExtensionId(ext->id()) && !IsUserWebstoreExtension(ext);
++}
++
++base::ListValue CollectBundledExtensionStates(Profile* profile) {
++  base::ListValue out;
++  if (!profile) {
++    return out;
++  }
++  auto* reg = extensions::ExtensionRegistry::Get(profile);
++  if (!reg) {
++    return out;
++  }
++  auto* toolbar = ToolbarActionsModel::Get(profile);
++  auto collect = [&](const extensions::ExtensionSet& set, bool is_enabled) {
++    for (const auto& ext : set) {
++      if (!IsBundledNonStoreExtension(ext.get())) {
++        continue;
++      }
++      base::DictValue d;
++      d.Set("id", ext->id());
++      d.Set("name", ext->name());
++      d.Set("enabled", is_enabled);
++      d.Set("pinned", toolbar ? toolbar->IsActionPinned(ext->id()) : false);
++      out.Append(std::move(d));
++    }
++  };
++  collect(reg->enabled_extensions(), true);
++  collect(reg->disabled_extensions(), false);
++  return out;
++}
++
++int ApplyBundledExtensionStates(Profile* profile,
++                                const base::ListValue& list) {
++  if (!profile) {
++    return 0;
++  }
++  auto* reg = extensions::ExtensionRegistry::Get(profile);
++  auto* registrar = extensions::ExtensionRegistrar::Get(profile);
++  auto* toolbar = ToolbarActionsModel::Get(profile);
++  if (!reg || !registrar) {
++    return 0;
++  }
++  int applied = 0;
++  for (const auto& v : list) {
++    if (!v.is_dict()) {
++      continue;
++    }
++    const base::DictValue& d = v.GetDict();
++    const auto* id = d.FindString("id");
++    if (!id || !IsValidExtensionId(*id)) {
++      continue;
++    }
++    const extensions::Extension* installed =
++        reg->GetInstalledExtension(*id);
++    if (!installed || !IsBundledNonStoreExtension(installed)) {
++      continue;
++    }
++    const bool enabled = d.FindBool("enabled").value_or(true);
++    if (enabled) {
++      registrar->EnableExtension(*id);
++    } else {
++      registrar->DisableExtension(
++          *id, {extensions::disable_reason::DISABLE_USER_ACTION});
++    }
++    if (toolbar) {
++      if (std::optional<bool> pinned = d.FindBool("pinned")) {
++        toolbar->SetActionVisibility(*id, *pinned);
++      }
++    }
++    applied++;
++  }
++  return applied;
++}
++
++std::string SerializeProfilePayloadInternal(Profile* profile,
++                                            const SyncOptions& options,
++                                            SyncSummary* summary) {
++  base::DictValue root;
++  root.Set("schema_version", kSyncSchemaVersion);
++  root.Set("exported_at", IsoNow());
++  if (options.settings && profile->GetPrefs()) {
++    base::DictValue prefs_out;
++    PrefService* prefs = profile->GetPrefs();
++    for (const char* key : kPrefAllowlist) {
++      if (const PrefService::Preference* p = prefs->FindPreference(key);
++          p && !p->IsDefaultValue()) {
++        prefs_out.SetByDottedPath(key, p->GetValue()->Clone());
++        summary->settings_applied++;
++      }
++    }
++    root.Set("preferences_allowlist", std::move(prefs_out));
++  }
++  if (options.theme_and_home) {
++    const M5Config cfg = GetM5Config(profile->GetPath());
++    base::DictValue m5;
++    m5.Set("theme", cfg.theme);
++    m5.Set("shield_enabled", cfg.shield_enabled);
++    m5.Set("shield_blocked_total",
++           static_cast<double>(cfg.shield_blocked_total));
++    m5.Set("block_fb_pixel", cfg.block_fb_pixel);
++    m5.Set("send_gpc_dnt", cfg.send_gpc_dnt);
++    m5.Set("anti_clickjacking", cfg.anti_clickjacking);
++    m5.Set("unlock_right_click", cfg.unlock_right_click);
++    m5.Set("json_prettifier", cfg.json_prettifier);
++    m5.Set("fb_hide_seen", cfg.fb_hide_seen);
++    m5.Set("fb_hide_typing", cfg.fb_hide_typing);
++    m5.Set("fb_hide_suggested", cfg.fb_hide_suggested);
++    m5.Set("ig_hide_story_seen", cfg.ig_hide_story_seen);
++    base::ListValue sc;
++    for (const auto& s : cfg.shortcuts) {
++      base::DictValue d;
++      d.Set("id", s.id);
++      d.Set("title", s.title);
++      d.Set("url", s.url);
++      d.Set("icon", s.icon);
++      sc.Append(std::move(d));
++    }
++    m5.Set("shortcuts", std::move(sc));
++    base::ListValue wl;
++    for (const auto& h : cfg.shield_whitelist) {
++      wl.Append(h);
++    }
++    m5.Set("shield_whitelist", std::move(wl));
++    base::ListValue bl;
++    for (const auto& h : cfg.custom_blocked_domains) {
++      bl.Append(h);
++    }
++    m5.Set("custom_blocked_domains", std::move(bl));
++    root.Set("m5", std::move(m5));
++  }
++  if (options.sessions_and_rules) {
++    std::string raw_c;
++    if (base::ReadFileToString(
++            profile->GetPath().AppendASCII(kContainersFileName), &raw_c)) {
++      if (auto parsed = base::JSONReader::Read(
++              raw_c, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++          parsed && parsed->is_dict()) {
++        base::DictValue c_copy = parsed->GetDict().Clone();
++        // Never export local remote-control MCP permissions to cloud sync.
++        c_copy.Remove("mcp_config");
++        if (auto* list = c_copy.FindList("containers")) {
++          summary->sessions_count = static_cast<int>(list->size());
++          for (auto& item : *list) {
++            if (item.is_dict()) {
++              SanitizeProxyEntryForExport(item.GetDict(),
++                                          options.include_proxy_passwords);
++            }
++          }
++        }
++        if (auto* rules = c_copy.FindList("rules")) {
++          summary->rules_count = static_cast<int>(rules->size());
++        }
++        if (auto* wfs = c_copy.FindList("workflows")) {
++          summary->workflows_count = static_cast<int>(wfs->size());
++        }
++        if (auto* pp = c_copy.FindDict("proxy_policy")) {
++          SanitizeProxyPolicyForExport(*pp, options.include_proxy_passwords);
++        }
++        root.Set("containers", std::move(c_copy));
++      }
++    }
++  }
++  if (options.sidebar) {
++    const SidebarConfig sb = GetSidebarConfig(profile->GetPath());
++    base::DictValue sb_dict;
++    sb_dict.Set("enabled", sb.enabled);
++    sb_dict.Set("pinned", sb.pinned);
++    base::ListValue sites;
++    for (const auto& s : sb.sites) {
++      base::DictValue d;
++      d.Set("id", s.id);
++      d.Set("title", s.title);
++      d.Set("url", s.url);
++      d.Set("desktop_ua", s.desktop_ua);
++      d.Set("width", s.width);
++      sites.Append(std::move(d));
++    }
++    summary->sidebar_sites_count = static_cast<int>(sites.size());
++    sb_dict.Set("sites", std::move(sites));
++    root.Set("sidebar", std::move(sb_dict));
++  }
++  if (options.bookmarks) {
++    bookmarks::BookmarkModel* bm =
++        BookmarkModelFactory::GetForBrowserContext(profile);
++    if (bm && bm->loaded()) {
++      base::ListValue bar, other;
++      ExportBookmarksNode(bm->bookmark_bar_node(), &bar);
++      ExportBookmarksNode(bm->other_node(), &other);
++      summary->bookmarks_imported = static_cast<int>(bar.size() + other.size());
++      root.Set("bookmarks_bar", std::move(bar));
++      root.Set("bookmarks_other", std::move(other));
++    }
++  }
++  if (options.extensions) {
++    const auto exts = CollectWebstoreExtensions(profile);
++    base::ListValue ext_list;
++    for (const auto& e : exts) {
++      base::DictValue d;
++      d.Set("id", e.id);
++      d.Set("name", e.name);
++      d.Set("version", e.version);
++      d.Set("update_url", e.update_url);
++      d.Set("enabled", e.enabled);
++      d.Set("pinned", e.pinned);
++      d.Set("store", true);
++      ext_list.Append(std::move(d));
++    }
++    summary->extensions_total = static_cast<int>(ext_list.size());
++    root.Set("extensions", std::move(ext_list));
++
++    base::ListValue bundled = CollectBundledExtensionStates(profile);
++    summary->bundled_extensions_synced = static_cast<int>(bundled.size());
++    root.Set("bundled_extensions", std::move(bundled));
++  }
++  std::string payload_json;
++  base::JSONWriter::Write(root, &payload_json);
++  return payload_json;
++}
++
+ std::string BuildCrxDownloadUrl(const std::string& ext_id) {
+   const std::string prod_ver = std::string(version_info::GetVersionNumber());
+   return "https://clients2.google.com/service/update2/crx"
+@@ -752,7 +1011,23 @@ void ApplyImportPayloadOnUiThread(
+         summary.workflows_count = static_cast<int>(wfs->size());
+       }
+       if (auto* pp = copy.FindDict("proxy_policy")) {
+-        RewrapProxyEntryOnImport(*pp, options.include_proxy_passwords);
++        RewrapProxyPolicyOnImport(*pp, options.include_proxy_passwords);
++      }
++      // Preserve device-local remote-control MCP permissions on import.
++      std::string existing_c;
++      if (base::ReadFileToString(
++              profile->GetPath().AppendASCII(kContainersFileName),
++              &existing_c)) {
++        if (auto parsed_local = base::JSONReader::ReadDict(
++                existing_c, base::JSON_PARSE_CHROMIUM_EXTENSIONS)) {
++          if (const auto* local_mcp = parsed_local->FindDict("mcp_config")) {
++            copy.Set("mcp_config", local_mcp->Clone());
++          } else {
++            copy.Remove("mcp_config");
++          }
++        }
++      } else {
++        copy.Remove("mcp_config");
+       }
+       std::string c_json;
+       if (base::JSONWriter::WriteWithOptions(
+@@ -765,6 +1040,44 @@ void ApplyImportPayloadOnUiThread(
+     }
+   }
+ 
++  if (options.sidebar) {
++    if (const auto* sb_dict = root.FindDict("sidebar")) {
++      SidebarConfig sb;
++      sb.enabled = sb_dict->FindBool("enabled").value_or(true);
++      sb.pinned = sb_dict->FindBool("pinned").value_or(true);
++      if (const auto* list = sb_dict->FindList("sites")) {
++        for (const auto& item : *list) {
++          const auto* d = item.GetIfDict();
++          if (!d) {
++            continue;
++          }
++          const auto* url = d->FindString("url");
++          if (!url || url->empty()) {
++            continue;
++          }
++          SidebarSite s;
++          if (const auto* id = d->FindString("id"); id && !id->empty()) {
++            s.id = *id;
++          }
++          if (const auto* title = d->FindString("title");
++              title && !title->empty()) {
++            s.title = *title;
++          }
++          s.url = *url;
++          s.desktop_ua = d->FindBool("desktop_ua").value_or(false);
++          s.width = std::clamp(
++              d->FindInt("width").value_or(kSidebarDefaultPanelWidth),
++              kSidebarMinPanelWidth, kSidebarMaxPanelWidth);
++          sb.sites.push_back(std::move(s));
++        }
++      }
++      if (!sb.sites.empty()) {
++        summary.sidebar_sites_count = static_cast<int>(sb.sites.size());
++        SaveSidebarConfig(profile->GetPath(), sb);
++      }
++    }
++  }
++
+   if (options.bookmarks) {
+     bookmarks::BookmarkModel* bm =
+         BookmarkModelFactory::GetForBrowserContext(profile);
+@@ -785,6 +1098,10 @@ void ApplyImportPayloadOnUiThread(
+ 
+   std::vector<SyncExtensionItem> exts;
+   if (options.extensions) {
++    if (const auto* bundled = root.FindList("bundled_extensions")) {
++      summary.bundled_extensions_synced =
++          ApplyBundledExtensionStates(profile, *bundled);
++    }
+     if (const auto* ext_list = root.FindList("extensions")) {
+       for (const auto& v : *ext_list) {
+         if (!v.is_dict()) continue;
+@@ -876,109 +1193,9 @@ void ExportSyncBundle(Profile* profile,
+     std::move(done).Run(std::move(summary));
+     return;
+   }
+-  base::DictValue root;
+-  root.Set("schema_version", kSyncSchemaVersion);
+-  root.Set("exported_at", IsoNow());
+-
+-  if (options.settings && profile->GetPrefs()) {
+-    base::DictValue prefs_out;
+-    PrefService* prefs = profile->GetPrefs();
+-    for (const char* key : kPrefAllowlist) {
+-      if (const PrefService::Preference* p = prefs->FindPreference(key);
+-          p && !p->IsDefaultValue()) {
+-        prefs_out.SetByDottedPath(key, p->GetValue()->Clone());
+-        summary.settings_applied++;
+-      }
+-    }
+-    root.Set("preferences_allowlist", std::move(prefs_out));
+-  }
+-
+-  if (options.theme_and_home) {
+-    const M5Config cfg = GetM5Config(profile->GetPath());
+-    base::DictValue m5;
+-    m5.Set("theme", cfg.theme);
+-    m5.Set("shield_enabled", cfg.shield_enabled);
+-    m5.Set("shield_blocked_total", static_cast<double>(cfg.shield_blocked_total));
+-    base::ListValue sc;
+-    for (const auto& s : cfg.shortcuts) {
+-      base::DictValue d;
+-      d.Set("id", s.id);
+-      d.Set("title", s.title);
+-      d.Set("url", s.url);
+-      d.Set("icon", s.icon);
+-      sc.Append(std::move(d));
+-    }
+-    m5.Set("shortcuts", std::move(sc));
+-    base::ListValue wl;
+-    for (const auto& h : cfg.shield_whitelist) wl.Append(h);
+-    m5.Set("shield_whitelist", std::move(wl));
+-    root.Set("m5", std::move(m5));
+-  }
+-
+-  if (options.sessions_and_rules) {
+-    std::string raw_c;
+-    if (base::ReadFileToString(
+-            profile->GetPath().AppendASCII(kContainersFileName), &raw_c)) {
+-      if (auto parsed = base::JSONReader::Read(
+-              raw_c, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
+-          parsed && parsed->is_dict()) {
+-        base::DictValue c_copy = parsed->GetDict().Clone();
+-        if (auto* list = c_copy.FindList("containers")) {
+-          summary.sessions_count = static_cast<int>(list->size());
+-          for (auto& item : *list) {
+-            if (item.is_dict()) {
+-              SanitizeProxyEntryForExport(item.GetDict(),
+-                                          options.include_proxy_passwords);
+-            }
+-          }
+-        }
+-        if (auto* rules = c_copy.FindList("rules")) {
+-          summary.rules_count = static_cast<int>(rules->size());
+-        }
+-        if (auto* wfs = c_copy.FindList("workflows")) {
+-          summary.workflows_count = static_cast<int>(wfs->size());
+-        }
+-        if (auto* pp = c_copy.FindDict("proxy_policy")) {
+-          SanitizeProxyEntryForExport(*pp, options.include_proxy_passwords);
+-        }
+-        root.Set("containers", std::move(c_copy));
+-      }
+-    }
+-  }
+-
+-  if (options.bookmarks) {
+-    bookmarks::BookmarkModel* bm =
+-        BookmarkModelFactory::GetForBrowserContext(profile);
+-    if (bm && bm->loaded()) {
+-      base::ListValue bar, other;
+-      ExportBookmarksNode(bm->bookmark_bar_node(), &bar);
+-      ExportBookmarksNode(bm->other_node(), &other);
+-      summary.bookmarks_imported = static_cast<int>(bar.size() + other.size());
+-      root.Set("bookmarks_bar", std::move(bar));
+-      root.Set("bookmarks_other", std::move(other));
+-    }
+-  }
+-
+-  if (options.extensions) {
+-    const auto exts = CollectWebstoreExtensions(profile);
+-    base::ListValue ext_list;
+-    for (const auto& e : exts) {
+-      base::DictValue d;
+-      d.Set("id", e.id);
+-      d.Set("name", e.name);
+-      d.Set("version", e.version);
+-      d.Set("update_url", e.update_url);
+-      d.Set("enabled", e.enabled);
+-      d.Set("pinned", e.pinned);
+-      d.Set("store", true);
+-      ext_list.Append(std::move(d));
+-    }
+-    summary.extensions_total = static_cast<int>(ext_list.size());
+-    root.Set("extensions", std::move(ext_list));
+-  }
+-
+-  std::string payload_json;
+-  if (!base::JSONWriter::Write(root, &payload_json)) {
++  std::string payload_json =
++      SerializeProfilePayloadInternal(profile, options, &summary);
++  if (payload_json.empty()) {
+     summary.error = "Không tuần tự hóa được dữ liệu đồng bộ.";
+     std::move(done).Run(std::move(summary));
+     return;
+@@ -1013,104 +1230,7 @@ namespace {
+ std::string SerializeProfilePayload(Profile* profile,
+                                     const SyncOptions& options,
+                                     SyncSummary* summary) {
+-  base::DictValue root;
+-  root.Set("schema_version", kSyncSchemaVersion);
+-  root.Set("exported_at", IsoNow());
+-  if (options.settings && profile->GetPrefs()) {
+-    base::DictValue prefs_out;
+-    PrefService* prefs = profile->GetPrefs();
+-    for (const char* key : kPrefAllowlist) {
+-      if (const PrefService::Preference* p = prefs->FindPreference(key);
+-          p && !p->IsDefaultValue()) {
+-        prefs_out.SetByDottedPath(key, p->GetValue()->Clone());
+-        summary->settings_applied++;
+-      }
+-    }
+-    root.Set("preferences_allowlist", std::move(prefs_out));
+-  }
+-  if (options.theme_and_home) {
+-    const M5Config cfg = GetM5Config(profile->GetPath());
+-    base::DictValue m5;
+-    m5.Set("theme", cfg.theme);
+-    m5.Set("shield_enabled", cfg.shield_enabled);
+-    m5.Set("shield_blocked_total", static_cast<double>(cfg.shield_blocked_total));
+-    base::ListValue sc;
+-    for (const auto& s : cfg.shortcuts) {
+-      base::DictValue d;
+-      d.Set("id", s.id);
+-      d.Set("title", s.title);
+-      d.Set("url", s.url);
+-      d.Set("icon", s.icon);
+-      sc.Append(std::move(d));
+-    }
+-    m5.Set("shortcuts", std::move(sc));
+-    base::ListValue wl;
+-    for (const auto& h : cfg.shield_whitelist) wl.Append(h);
+-    m5.Set("shield_whitelist", std::move(wl));
+-    root.Set("m5", std::move(m5));
+-  }
+-  if (options.sessions_and_rules) {
+-    std::string raw_c;
+-    if (base::ReadFileToString(
+-            profile->GetPath().AppendASCII(kContainersFileName), &raw_c)) {
+-      if (auto parsed = base::JSONReader::Read(
+-              raw_c, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
+-          parsed && parsed->is_dict()) {
+-        base::DictValue c_copy = parsed->GetDict().Clone();
+-        if (auto* list = c_copy.FindList("containers")) {
+-          summary->sessions_count = static_cast<int>(list->size());
+-          for (auto& item : *list) {
+-            if (item.is_dict()) {
+-              SanitizeProxyEntryForExport(item.GetDict(),
+-                                          options.include_proxy_passwords);
+-            }
+-          }
+-        }
+-        if (auto* rules = c_copy.FindList("rules")) {
+-          summary->rules_count = static_cast<int>(rules->size());
+-        }
+-        if (auto* wfs = c_copy.FindList("workflows")) {
+-          summary->workflows_count = static_cast<int>(wfs->size());
+-        }
+-        if (auto* pp = c_copy.FindDict("proxy_policy")) {
+-          SanitizeProxyEntryForExport(*pp, options.include_proxy_passwords);
+-        }
+-        root.Set("containers", std::move(c_copy));
+-      }
+-    }
+-  }
+-  if (options.bookmarks) {
+-    bookmarks::BookmarkModel* bm =
+-        BookmarkModelFactory::GetForBrowserContext(profile);
+-    if (bm && bm->loaded()) {
+-      base::ListValue bar, other;
+-      ExportBookmarksNode(bm->bookmark_bar_node(), &bar);
+-      ExportBookmarksNode(bm->other_node(), &other);
+-      summary->bookmarks_imported = static_cast<int>(bar.size() + other.size());
+-      root.Set("bookmarks_bar", std::move(bar));
+-      root.Set("bookmarks_other", std::move(other));
+-    }
+-  }
+-  if (options.extensions) {
+-    const auto exts = CollectWebstoreExtensions(profile);
+-    base::ListValue ext_list;
+-    for (const auto& e : exts) {
+-      base::DictValue d;
+-      d.Set("id", e.id);
+-      d.Set("name", e.name);
+-      d.Set("version", e.version);
+-      d.Set("update_url", e.update_url);
+-      d.Set("enabled", e.enabled);
+-      d.Set("pinned", e.pinned);
+-      d.Set("store", true);
+-      ext_list.Append(std::move(d));
+-    }
+-    summary->extensions_total = static_cast<int>(ext_list.size());
+-    root.Set("extensions", std::move(ext_list));
+-  }
+-  std::string payload_json;
+-  base::JSONWriter::Write(root, &payload_json);
+-  return payload_json;
++  return SerializeProfilePayloadInternal(profile, options, summary);
+ }
+ 
+ class RemoteSyncClient : public base::RefCounted<RemoteSyncClient> {
+diff --git a/chrome/browser/crb_containers/sync_manager.h b/chrome/browser/crb_containers/sync_manager.h
+index 78dbdf7dec..438d582f61 100644
+--- a/chrome/browser/crb_containers/sync_manager.h
++++ b/chrome/browser/crb_containers/sync_manager.h
+@@ -16,7 +16,7 @@ class Profile;
+ 
+ namespace crb_containers {
+ 
+-inline constexpr int kSyncSchemaVersion = 4;
++inline constexpr int kSyncSchemaVersion = 5;
+ 
+ struct SyncExtensionItem {
+   std::string id;
+@@ -34,6 +34,7 @@ struct SyncOptions {
+   bool extensions = true;
+   bool theme_and_home = true;
+   bool sessions_and_rules = true;
++  bool sidebar = true;
+   bool include_proxy_passwords = false;
+ };
+ 
+@@ -51,6 +52,8 @@ struct SyncSummary {
+   int sessions_count = 0;
+   int rules_count = 0;
+   int workflows_count = 0;
++  int sidebar_sites_count = 0;
++  int bundled_extensions_synced = 0;
+   int settings_applied = 0;
+   std::vector<std::string> installed_ids;
+   std::vector<std::string> failed_ids;
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index 4c9cefba02..ca3f9d6f34 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -365,10 +365,11 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+     <section class="card accent-blue" style="margin-bottom:0;">
+       <h2>Dữ liệu được đồng bộ</h2>
+       <div class="opts">
+-        <label class="opt"><input type="checkbox" id="opt-ext" checked /> Tiện ích Chrome Web Store</label>
++        <label class="opt"><input type="checkbox" id="opt-ext" checked /> Tiện ích (Web Store &amp; tích hợp)</label>
+         <label class="opt"><input type="checkbox" id="opt-bm" checked /> Dấu trang</label>
+-        <label class="opt"><input type="checkbox" id="opt-settings" checked /> Cài đặt trình duyệt</label>
+-        <label class="opt"><input type="checkbox" id="opt-sessions" checked /> Phiên &amp; Quy tắc</label>
++        <label class="opt"><input type="checkbox" id="opt-settings" checked /> Cài đặt &amp; Quyền riêng tư</label>
++        <label class="opt"><input type="checkbox" id="opt-sessions" checked /> Phiên, Quy tắc &amp; Proxy</label>
++        <label class="opt"><input type="checkbox" id="opt-sidebar" checked /> Thanh bên</label>
+       </div>
+     </section>
+ 
+@@ -403,6 +404,7 @@ function readOpts() {
+     settings: document.getElementById("opt-settings").checked,
+     theme_and_home: document.getElementById("opt-settings").checked,
+     sessions_and_rules: document.getElementById("opt-sessions").checked,
++    sidebar: document.getElementById("opt-sidebar").checked,
+     include_proxy_passwords: true,
+   };
+ }
+@@ -536,14 +538,15 @@ window.crbSyncDone = (r) => {
+     showBox("sync-status",
+             "Đã sao lưu: " + r.extensions_total + " tiện ích, " +
+             r.bookmarks_imported + " dấu trang, " + r.sessions_count + " phiên, " +
+-            r.rules_count + " quy tắc.", "ok");
++            r.rules_count + " quy tắc, " + (r.sidebar_sites_count || 0) + " web thanh bên.", "ok");
+   } else if (op === "pull") {
+     showBox("sync-status",
+             "Đồng bộ xong: tiện ích đã cài " + r.extensions_installed +
+             ", có sẵn " + r.extensions_already_present +
+             ", lỗi " + r.extensions_failed +
+             " · dấu trang mới " + r.bookmarks_imported +
+-            " · phiên " + r.sessions_count + " · quy tắc " + r.rules_count + ".",
++            " · phiên " + r.sessions_count + " · quy tắc " + r.rules_count +
++            " · thanh bên " + (r.sidebar_sites_count || 0) + ".",
+             r.extensions_failed > 0 ? "" : "ok");
+   }
+   send("get_state");
+@@ -655,6 +658,7 @@ SyncOptions ParseOptions(const base::DictValue* d) {
+   o.extensions = d->FindBool("extensions").value_or(true);
+   o.theme_and_home = d->FindBool("theme_and_home").value_or(true);
+   o.sessions_and_rules = d->FindBool("sessions_and_rules").value_or(true);
++  o.sidebar = d->FindBool("sidebar").value_or(true);
+   o.include_proxy_passwords = true;
+   return o;
+ }
+@@ -671,6 +675,8 @@ base::DictValue SummaryToDict(const std::string& op, const SyncSummary& s) {
+   out.Set("bookmarks_imported", s.bookmarks_imported);
+   out.Set("sessions_count", s.sessions_count);
+   out.Set("rules_count", s.rules_count);
++  out.Set("sidebar_sites_count", s.sidebar_sites_count);
++  out.Set("bundled_extensions_synced", s.bundled_extensions_synced);
+   return out;
+ }
+ 
+-- 
+2.55.0.windows.3
+
