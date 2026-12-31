@@ -1,0 +1,247 @@
+From 56f6cbf74fad071ed83099e5812ac99dd5cad9fa Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 23:19:09 +0700
+Subject: [PATCH] crb: P2-P3 polish (viewport meta, sessions contrast, compact
+ mcp, remove home theme toggle)
+
+---
+ chrome/browser/crb_containers/downloads_ui.cc |  1 +
+ .../browser/crb_containers/ext_manager_ui.cc  |  1 +
+ .../browser/crb_containers/m5_cookies_ui.cc   |  1 +
+ chrome/browser/crb_containers/m5_home_ui.cc   | 18 ++-------------
+ chrome/browser/crb_containers/m5_shield_ui.cc |  1 +
+ chrome/browser/crb_containers/m6_memory_ui.cc |  1 +
+ .../browser/crb_containers/mcp_webui_assets.h | 22 ++++++++++++++-----
+ .../crb_containers/proxy_webui_assets.h       |  1 +
+ .../crb_containers/sessions_webui_assets.h    | 13 ++++++-----
+ 9 files changed, 31 insertions(+), 28 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/downloads_ui.cc b/chrome/browser/crb_containers/downloads_ui.cc
+index b8deb782bb..dfb1cfaa5b 100644
+--- a/chrome/browser/crb_containers/downloads_ui.cc
++++ b/chrome/browser/crb_containers/downloads_ui.cc
+@@ -37,6 +37,7 @@ inline constexpr char kDownloadsHtml[] = R"HTML(<!doctype html>
+ <html lang="vi">
+ <head>
+   <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>Tải xuống đa luồng</title>
+   <link rel="stylesheet" href="styles.css">
+ </head>
+diff --git a/chrome/browser/crb_containers/ext_manager_ui.cc b/chrome/browser/crb_containers/ext_manager_ui.cc
+index dddd436ccc..1a05744742 100644
+--- a/chrome/browser/crb_containers/ext_manager_ui.cc
++++ b/chrome/browser/crb_containers/ext_manager_ui.cc
+@@ -57,6 +57,7 @@ inline constexpr char kExtMgrHtml[] = R"HTML(<!doctype html>
+ <html lang="vi">
+ <head>
+   <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>Tiện ích mở rộng</title>
+   <link rel="stylesheet" href="styles.css">
+ </head>
+diff --git a/chrome/browser/crb_containers/m5_cookies_ui.cc b/chrome/browser/crb_containers/m5_cookies_ui.cc
+index 466297be4c..f97566bab4 100644
+--- a/chrome/browser/crb_containers/m5_cookies_ui.cc
++++ b/chrome/browser/crb_containers/m5_cookies_ui.cc
+@@ -59,6 +59,7 @@ inline constexpr char kCookiesHtml[] = R"HTML(<!doctype html>
+ <html lang="vi">
+ <head>
+   <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>Quản lý Cookie</title>
+   <link rel="stylesheet" href="styles.css">
+ </head>
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index f042eb30fd..e15fa8a9cc 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -48,17 +48,11 @@ inline constexpr char kHomeHtml[] = R"HTML(<!doctype html>
+ <html lang="vi">
+ <head>
+   <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>Trang chủ</title>
+   <link rel="stylesheet" href="styles.css">
+ </head>
+ <body>
+-  <div class="top-actions">
+-    <div class="theme-seg" role="group" aria-label="Chế độ giao diện">
+-      <button type="button" data-theme="auto">Tự động</button>
+-      <button type="button" data-theme="light">Sáng</button>
+-      <button type="button" data-theme="dark">Tối</button>
+-    </div>
+-  </div>
+   <main class="center">
+     <div class="clock" id="clock">00:00</div>
+     <form id="search-form" class="search-box">
+@@ -98,11 +92,7 @@ inline constexpr char kHomeHtml[] = R"HTML(<!doctype html>
+ inline constexpr char kHomeCss[] = R"CSS(
+ * { box-sizing: border-box; }
+ body { margin: 0; min-height: 100vh; font-family: var(--font-ui); color: var(--text); background: var(--bg); display: flex; flex-direction: column; align-items: center; }
+-.top-actions { width: 100%; display: flex; justify-content: flex-end; padding: 14px 18px 0; }
+-.theme-seg { display: inline-flex; gap: 3px; padding: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow); }
+-.theme-seg button { border: none; background: transparent; color: var(--muted); padding: 5px 11px; border-radius: 999px; font-family: var(--font-ui); font-size: 12px; font-weight: 500; cursor: pointer; }
+-.theme-seg button.active { background: var(--surface-solid); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+-.center { width: 720px; max-width: 92vw; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding-bottom: 64px; }
++.center { width: 720px; max-width: 92vw; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 28px 0 44px; }
+ .clock { font-family: var(--font-display); font-size: 56px; font-weight: 600; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+ .search-box { width: 100%; display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--border-input); border-radius: 999px; padding: 6px 6px 6px 18px; box-shadow: var(--shadow); }
+ .search-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+@@ -156,7 +146,6 @@ updateClock(); setInterval(updateClock, 15000);
+ function applyTheme(t) {
+   if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+   else document.documentElement.removeAttribute("data-theme");
+-  document.querySelectorAll(".theme-seg button").forEach((b) => b.classList.toggle("active", b.dataset.theme === t));
+ }
+ 
+ const BRAND_SVGS = {
+@@ -208,9 +197,6 @@ window.crbReceiveHomeState = (s) => {
+   g.appendChild(add);
+ };
+ 
+-document.querySelectorAll(".theme-seg button").forEach((b) => {
+-  b.onclick = () => { applyTheme(b.dataset.theme); send("set_theme", { theme: b.dataset.theme }); };
+-});
+ document.getElementById("search-form").onsubmit = (e) => {
+   e.preventDefault();
+   const v = (document.getElementById("q").value || "").trim();
+diff --git a/chrome/browser/crb_containers/m5_shield_ui.cc b/chrome/browser/crb_containers/m5_shield_ui.cc
+index 5d0fe71808..1794676e52 100644
+--- a/chrome/browser/crb_containers/m5_shield_ui.cc
++++ b/chrome/browser/crb_containers/m5_shield_ui.cc
+@@ -30,6 +30,7 @@ inline constexpr char kShieldHtml[] = R"HTML(<!doctype html>
+ <html lang="vi">
+ <head>
+   <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>Quyền riêng tư &amp; Tiện ích</title>
+   <link rel="stylesheet" href="styles.css">
+ </head>
+diff --git a/chrome/browser/crb_containers/m6_memory_ui.cc b/chrome/browser/crb_containers/m6_memory_ui.cc
+index f3bf177561..8132d5c872 100644
+--- a/chrome/browser/crb_containers/m6_memory_ui.cc
++++ b/chrome/browser/crb_containers/m6_memory_ui.cc
+@@ -45,6 +45,7 @@ inline constexpr char kMemoryHtml[] = R"HTML(<!doctype html>
+ <html lang="vi">
+ <head>
+   <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>Quản lý bộ nhớ</title>
+   <link rel="stylesheet" href="styles.css">
+ </head>
+diff --git a/chrome/browser/crb_containers/mcp_webui_assets.h b/chrome/browser/crb_containers/mcp_webui_assets.h
+index 7d8a64ef2c..adcb458919 100644
+--- a/chrome/browser/crb_containers/mcp_webui_assets.h
++++ b/chrome/browser/crb_containers/mcp_webui_assets.h
+@@ -11,6 +11,7 @@ inline constexpr char kMcpHtml[] = R"HTML(<!doctype html>
+ <html lang="vi">
+ <head>
+   <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>Điều khiển &amp; MCP</title>
+   <link rel="stylesheet" href="styles.css">
+ </head>
+@@ -55,9 +56,12 @@ inline constexpr char kMcpHtml[] = R"HTML(<!doctype html>
+     <div class="card">
+       <div class="sec-head">
+         <strong>Cấu hình kết nối</strong>
+-        <button type="button" id="btn-copy-cfg" class="ghost-btn sm"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Sao chép</button>
++        <div class="btn-group">
++          <button type="button" id="btn-toggle-cfg" class="ghost-btn sm">Xem cấu hình</button>
++          <button type="button" id="btn-copy-cfg" class="ghost-btn sm"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Sao chép</button>
++        </div>
+       </div>
+-      <pre id="cfg-snippet" class="code-box"></pre>
++      <pre id="cfg-snippet" class="code-box hidden"></pre>
+     </div>
+ 
+     <div class="card">
+@@ -129,9 +133,9 @@ inline constexpr char kMcpCss[] = R"CSS(
+   --pill-off-fg: #cbd5e1;
+ }
+ * { box-sizing: border-box; }
+-body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); display: flex; justify-content: center; padding: 18px 14px 28px; min-height: 100vh; }
+-.shell { width: 560px; max-width: 100%; display: flex; flex-direction: column; gap: 12px; }
+-.topbar { display: flex; align-items: center; justify-content: space-between; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 12px; padding: 12px 15px; box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05); }
++body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); display: flex; justify-content: center; padding: 12px 12px 16px; min-height: 100vh; }
++.shell { width: 560px; max-width: 100%; display: flex; flex-direction: column; gap: 9px; }
++.topbar { display: flex; align-items: center; justify-content: space-between; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 12px; padding: 10px 13px; box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05); }
+ .brand { display: flex; align-items: center; gap: 9px; }
+ .brand-icon { width: 30px; height: 30px; border-radius: 9px; background: #64748b; color: #fff; display: flex; align-items: center; justify-content: center; }
+ .brand-icon.on { background: linear-gradient(135deg, #10b981, #059669); }
+@@ -139,7 +143,7 @@ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--tex
+ .status-pill { font-size: 11.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); }
+ .status-pill.on { background: var(--pill-on-bg); color: var(--pill-on-fg); border-color: var(--pill-on-border); }
+ .status-pill.off { background: var(--pill-off-bg); color: var(--pill-off-fg); }
+-.card { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05); }
++.card { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05); }
+ .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+ .row strong { display: block; font-size: 13px; }
+ .row small { display: block; font-size: 11.5px; color: var(--muted); }
+@@ -160,6 +164,7 @@ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--tex
+ .stat strong { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+ .stat span { font-size: 11px; color: var(--muted); }
+ .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
++.btn-group { display: inline-flex; align-items: center; gap: 6px; }
+ .perm-list { display: flex; flex-direction: column; gap: 7px; }
+ .perm-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-radius: 9px; border: 1px solid var(--border); }
+ .perm-name { display: flex; align-items: center; gap: 7px; font-weight: 500; }
+@@ -243,6 +248,11 @@ document.getElementById("chk-enabled").onchange = pushConfig;
+ document.getElementById("chk-full").onchange = pushConfig;
+ document.getElementById("chk-mask").onchange = pushConfig;
+ document.getElementById("btn-refresh").onclick = () => send("get_state");
++document.getElementById("btn-toggle-cfg").onclick = () => {
++  const pre = document.getElementById("cfg-snippet");
++  const hidden = pre.classList.toggle("hidden");
++  document.getElementById("btn-toggle-cfg").textContent = hidden ? "Xem cấu hình" : "Ẩn cấu hình";
++};
+ document.getElementById("btn-copy-cfg").onclick = () => {
+   navigator.clipboard?.writeText(document.getElementById("cfg-snippet").textContent || "");
+   toast("Đã sao chép cấu hình");
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index 8275005206..dded9dcf7f 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -11,6 +11,7 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+ <html lang="vi">
+ <head>
+   <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>Quản lý Proxy</title>
+   <link rel="stylesheet" href="styles.css">
+ </head>
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index 7d2734a52a..0eb54bfc52 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -11,6 +11,7 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+ <html lang="vi">
+ <head>
+   <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>Quản lý phiên</title>
+   <link rel="stylesheet" href="styles.css">
+ </head>
+@@ -660,12 +661,12 @@ input:not([type="checkbox"]):not([type="color"]):not([type="hidden"]):not([type=
+ .row-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+ .act-btn { width: 26px; height: 26px; border-radius: 8px; border: 1px solid transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: all 120ms var(--ease); }
+ .act-btn:active { transform: scale(0.93); }
+-.act-fav { background: #f8fafc; border-color: #e2e8f0; color: #64748b; }
+-.act-fav.on { background: #fef3c7; border-color: #f59e0b; color: #d97706; }
+-.act-open { background: #ecfdf5; border-color: #a7f3d0; color: #059669; }
+-.act-info { background: #eff6ff; border-color: #bfdbfe; color: #2563eb; }
+-.act-edit { background: #fefce8; border-color: #fde68a; color: #ca8a04; }
+-.act-del { background: #fef2f2; border-color: #fecaca; color: #dc2626; }
++.act-fav { background: #f8fafc; border-color: #cbd5e1; color: #475569; }
++.act-fav.on { background: #fef3c7; border-color: #f59e0b; color: #b45309; }
++.act-open { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
++.act-info { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
++.act-edit { background: #fefce8; border-color: #fde047; color: #a16207; }
++.act-del { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+ .act-del:disabled { opacity: 0.32; cursor: not-allowed; }
+ :root[data-theme="dark"] .act-fav { background: #293245; border-color: #3a465e; color: #94a3b8; }
+ :root[data-theme="dark"] .act-fav.on { background: rgba(245, 158, 11, 0.22); border-color: #f59e0b; color: #fbbf24; }
+-- 
+2.55.0.windows.3
+
