@@ -51,6 +51,7 @@
 18. `0018-feat-cookies-sync-group-cookies-by-platform-with-ded.patch` (nhóm cookie theo nền tảng eTLD+1 kèm gộp trùng & hiển thị chuỗi `key=value; ...`, favicon/logo thương hiệu, sao chép & dán nhanh header thay Xuất/Nhập tệp; yêu cầu nhập mật khẩu bảo vệ trước khi chọn Google Drive/GitHub; gộp `Giao diện & Trang chủ` vào `Cài đặt trình duyệt`; sửa icon đồng bộ tiêu đề cân đối)
 19. `0019-fix-extensions-block-third-party-external-registry-e.patch` (đặt mặc định `kBlockExternalExtensions = true` trong `extension_prefs.cc` để không tự nạp tiện ích bên thứ ba từ Windows Registry)
 20. `0020-feat-downloads-ext-IDM-multi-connection-downloader-r.patch` (tích hợp `multi_downloader.{h,cc}` & `chrome://crb-downloads/` tự tối ưu tối đa 16 luồng, nút màu + icon SVG riêng, tải tiếp `.crbpart`/`state.json`; thiết kế lại `chrome://downloads/`; xóa `Google services` khỏi `chrome://settings`; tự nạp built-in `streamflow` & `smart_pip`)
+21. `0021-feat-ui-unified-card-headers-and-remove-per-page-the.patch` (bỏ nút chuyển trang thừa & cụm Sáng/Tối khỏi toàn bộ 8 trang công cụ — tự theo giao diện trình duyệt; bọc tiêu đề vào header bar phẳng có khung icon bo tròn, vạch màu và phụ đề)
 
 ## 4. Quy trình nâng phiên bản Chromium mới
 1. **Sao lưu dữ liệu:** Chạy `scripts/snapshot-profile.ps1 -Mode backup`.
