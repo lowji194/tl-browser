@@ -10,23 +10,23 @@
   <div class="app-container">
     <header class="header">
       <div class="brand">
-        <div class="logo-icon">🎬</div>
+        <img class="brand-logo" src="icons/logo.svg" alt="" width="30" height="30">
         <div>
           <h1 class="title">Tải Video Nhanh</h1>
           <p class="subtitle" id="tabStatus">Đang quét trang...</p>
         </div>
       </div>
       <div class="header-actions">
-        <button id="openSidePanelBtn" class="icon-btn icon-btn-panel" title="Mở thanh bên">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="2"></rect>
-            <line x1="15" y1="3" x2="15" y2="21"></line>
+        <button id="openSidePanelBtn" class="icon-btn" title="Mở thanh bên" aria-label="Mở thanh bên">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2"/>
+            <line x1="15" y1="3" x2="15" y2="21"/>
           </svg>
         </button>
-        <button id="clearBtn" class="icon-btn" title="Xóa danh sách trên tab này">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+        <button id="clearBtn" class="icon-btn danger" title="Xóa danh sách trên tab này" aria-label="Xóa danh sách">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="3 6 5 6 21 6"/>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
           </svg>
         </button>
       </div>
@@ -35,26 +35,31 @@
     <main class="content">
       <section id="jobsSection" class="jobs-section" style="display: none;">
         <div class="section-head">
-          <span class="section-title">Đang tải & gần đây</span>
+          <span class="section-title">Đang tải &amp; gần đây</span>
           <button id="clearJobsBtn" class="text-btn" type="button">Xóa đã xong</button>
         </div>
         <div id="jobsList" class="jobs-list"></div>
       </section>
 
       <div id="emptyState" class="empty-state">
-        <div class="empty-icon">📡</div>
-        <h3>Chưa tìm thấy video</h3>
-        <p>Hãy bấm <strong>Play</strong> trên video hoặc tải lại trang để tự động nhận diện.</p>
+        <div class="empty-icon" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="5" width="20" height="14" rx="2.5"/>
+            <polygon points="10 9.2 15.5 12 10 14.8 10 9.2" fill="currentColor" stroke="none"/>
+          </svg>
+        </div>
+        <h3>Chưa phát hiện video</h3>
+        <p>Nhấn <strong>Phát</strong> trên video hoặc tải lại trang để tự động nhận diện luồng tải.</p>
       </div>
 
       <div id="linksList" class="links-list" style="display: none;"></div>
     </main>
 
     <footer class="footer">
-      <span class="hint">Video tải ngầm ngay trong hộp thoại này, đóng popup vẫn tiếp tục tải.</span>
+      <span class="hint">Tải nền tự động, đóng hộp thoại vẫn tiếp tục tải.</span>
     </footer>
 
-    <div id="toast" class="toast">Đã sao chép!</div>
+    <div id="toast" class="toast">Đã sao chép</div>
   </div>
 
   <script src="m3u8-parser.js"></script>

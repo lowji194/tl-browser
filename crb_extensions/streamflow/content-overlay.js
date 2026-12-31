@@ -216,7 +216,7 @@
     menu.innerHTML = '';
     const head = document.createElement('div');
     head.className = 'm-head';
-    head.innerHTML = '<span>Chọn tệp để tải</span><button type="button" title="Đóng">✕</button>';
+    head.innerHTML = '<span style="display:inline-flex;align-items:center;gap:7px;"><svg width="18" height="18" viewBox="0 0 128 128" style="flex-shrink:0"><rect x="4" y="4" width="120" height="120" rx="28" fill="#2563eb"/><path d="M64 26v44" stroke="#fff" stroke-width="14" stroke-linecap="round"/><path d="M40 54l24 24 24-24" fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/><path d="M32 96h64" stroke="#fff" stroke-width="12" stroke-linecap="round"/></svg><span>Chọn tệp để tải</span></span><button type="button" title="Đóng">✕</button>';
     head.querySelector('button').onclick = () => { menuOpen = false; menu.classList.remove('open'); };
     menu.appendChild(head);
 

@@ -107,7 +107,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       case 'paused':
         return 'Đã tạm dừng';
       case 'completed':
-        return '✅ Hoàn tất';
+        return 'Hoàn tất';
       case 'cancelled':
         return 'Đã hủy';
       case 'error':
@@ -154,8 +154,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           <span>${escapeHtml(metaRight)}</span>
         </div>
         <div class="job-controls">
-          ${canPause ? `<button class="btn-job btn-job-pause" data-job-action="${job.status === 'paused' ? 'resume' : 'pause'}" data-job-id="${escapeAttr(job.jobId)}">${job.status === 'paused' ? '▶ Tiếp tục' : '⏸ Tạm dừng'}</button>` : ''}
-          ${isActive ? `<button class="btn-job btn-job-cancel" data-job-action="cancel" data-job-id="${escapeAttr(job.jobId)}">✖ Hủy</button>` : `<button class="btn-job btn-job-pause" data-job-action="remove" data-job-id="${escapeAttr(job.jobId)}">Ẩn</button>`}
+          ${canPause ? `<button class="btn-job btn-job-pause" data-job-action="${job.status === 'paused' ? 'resume' : 'pause'}" data-job-id="${escapeAttr(job.jobId)}">${job.status === 'paused' ? 'Tiếp tục' : 'Tạm dừng'}</button>` : ''}
+          ${isActive ? `<button class="btn-job btn-job-cancel" data-job-action="cancel" data-job-id="${escapeAttr(job.jobId)}">Hủy</button>` : `<button class="btn-job btn-job-pause" data-job-action="remove" data-job-id="${escapeAttr(job.jobId)}">Ẩn</button>`}
         </div>
       `;
 
@@ -246,16 +246,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         </div>
         <div class="card-actions">
           <button class="btn btn-download-direct" data-action="download-direct" data-id="${escapeAttr(String(item.id))}">
-            ⬇ Tải Video Ngầm
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><polyline points="7 11 12 16 17 11"/><path d="M4 20h16"/></svg>
+            Tải xuống
           </button>
           <button class="btn btn-primary" data-action="copy-link" data-id="${escapeAttr(String(item.id))}">
-            📋 Copy Link
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            Sao chép
           </button>
           <button class="btn btn-ffmpeg" data-action="copy-ffmpeg" data-id="${escapeAttr(String(item.id))}">
-            ⚡ FFmpeg
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            FFmpeg
           </button>
           <button class="btn btn-ytdlp" data-action="copy-ytdlp" data-id="${escapeAttr(String(item.id))}">
-            📥 yt-dlp
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            yt-dlp
           </button>
         </div>
       `;

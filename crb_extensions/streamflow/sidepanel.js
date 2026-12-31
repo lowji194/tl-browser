@@ -193,7 +193,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       <!-- Nút tải duy nhất -->
       <button class="btn-download-direct" id="btn_dl_${item.id}">
-        ⬇ Tải Video Trực Tiếp
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><polyline points="7 11 12 16 17 11"/><path d="M4 20h16"/></svg>
+        Tải video xuống
       </button>
 
       <!-- Khung tiến trình tải Inline (tải trực tiếp ngay trong thanh bên) -->
@@ -214,7 +215,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         </div>
 
         <div class="inline-controls" id="ctrls_${item.id}">
-          <button class="btn-inline btn-pause" id="pause_${item.id}">⏸ Tạm dừng</button>
+          <button class="btn-inline btn-pause" id="pause_${item.id}">Tạm dừng</button>
           <button class="btn-inline btn-cancel" id="cancel_${item.id}">✖ Hủy</button>
         </div>
 
@@ -470,12 +471,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (doneBanner) doneBanner.style.display = 'none';
     } else if (job.status === 'downloading') {
       statusLbl.textContent = job.total > 0 ? `Đang tải: ${job.done || 0}/${job.total} đoạn` : 'Đang tải về...';
-      if (pauseBtn) pauseBtn.textContent = '⏸ Tạm dừng';
+      if (pauseBtn) pauseBtn.textContent = 'Tạm dừng';
       if (ctrls) ctrls.style.display = 'flex';
       if (doneBanner) doneBanner.style.display = 'none';
     } else if (job.status === 'paused') {
       statusLbl.textContent = 'Đã tạm dừng tải.';
-      if (pauseBtn) pauseBtn.textContent = '▶ Tiếp tục';
+      if (pauseBtn) pauseBtn.textContent = 'Tiếp tục';
       if (ctrls) ctrls.style.display = 'flex';
     } else if (job.status === 'muxing' || job.status === 'saving') {
       statusLbl.textContent = 'Đang hoàn tất video...';

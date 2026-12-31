@@ -10,32 +10,37 @@
   <div class="panel-container">
     <header class="panel-header">
       <div class="brand">
-        <span class="logo-icon">🌊</span>
+        <img class="brand-logo" src="icons/logo.svg" alt="" width="30" height="30">
         <div>
           <h1 class="panel-title">Tải Video Nhanh</h1>
           <p class="panel-subtitle" id="tabStatus">Đang quét trang...</p>
         </div>
       </div>
-      <button id="clearBtn" class="icon-btn" title="Xóa danh sách video trên trang này">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="3 6 5 6 21 6"></polyline>
-          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+      <button id="clearBtn" class="icon-btn danger" title="Xóa danh sách video trên trang này" aria-label="Xóa danh sách">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="3 6 5 6 21 6"/>
+          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
         </svg>
       </button>
     </header>
 
     <main class="panel-content">
       <div id="emptyState" class="empty-state">
-        <div class="empty-icon">📡</div>
-        <h3>Chưa tìm thấy video</h3>
-        <p>Hãy bấm <strong>Play</strong> trên video hoặc tải lại trang để tự động nhận diện.</p>
+        <div class="empty-icon" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="5" width="20" height="14" rx="2.5"/>
+            <polygon points="10 9.2 15.5 12 10 14.8 10 9.2" fill="currentColor" stroke="none"/>
+          </svg>
+        </div>
+        <h3>Chưa phát hiện video</h3>
+        <p>Nhấn <strong>Phát</strong> trên video hoặc tải lại trang để tự động nhận diện luồng tải.</p>
       </div>
 
       <div id="linksList" class="links-list" style="display: none;"></div>
     </main>
 
     <footer class="panel-footer">
-      <span class="footer-tip">⚡ Hiện nút tải ngay trên đầu video và trong thanh bên.</span>
+      <span class="footer-tip">Nút tải hiển thị ngay phía trên video và trong thanh bên.</span>
     </footer>
 
     <div id="toast" class="toast">Thông báo</div>
