@@ -1,0 +1,961 @@
+From e4498a43e267d705b4239f5afdd724f66224d272 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 23:44:08 +0700
+Subject: [PATCH] crb: eliminate sidebar flicker/lag, inline add panel, default
+ width 500
+
+---
+ .../browser/crb_containers/sidebar_store.cc   |  14 +-
+ chrome/browser/crb_containers/sidebar_store.h |   2 +-
+ chrome/browser/crb_containers/sidebar_ui.cc   | 268 +++++++++++-------
+ chrome/browser/crb_containers/sidebar_view.cc | 211 ++++++++++----
+ chrome/browser/crb_containers/sidebar_view.h  |   6 +
+ chrome/browser/ui/views/frame/browser_view.cc |  41 +--
+ .../layout/browser_view_tabbed_layout_impl.cc |  14 +
+ 7 files changed, 371 insertions(+), 185 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/sidebar_store.cc b/chrome/browser/crb_containers/sidebar_store.cc
+index 1c9f001a2d..3396109503 100644
+--- a/chrome/browser/crb_containers/sidebar_store.cc
++++ b/chrome/browser/crb_containers/sidebar_store.cc
+@@ -107,13 +107,13 @@ std::string DetectImageMime(const std::string& bytes) {
+ 
+ std::vector<SidebarSite> DefaultSites() {
+   return {
+-      {"tg", "Telegram Web", "https://web.telegram.org/", true, 520},
+-      {"zalo", "Zalo", "https://chat.zalo.me/", true, 480},
+-      {"yt", "YouTube", "https://www.youtube.com/", false, 430},
+-      {"tr", "Google Dịch", "https://translate.google.com/", false, 400},
+-      {"gpt", "ChatGPT", "https://chatgpt.com/", false, 440},
+-      {"msg", "Messenger", "https://www.messenger.com/", true, 480},
+-      {"fb", "Facebook", "https://www.facebook.com/", false, 430},
++      {"tg", "Telegram Web", "https://web.telegram.org/", true, 500},
++      {"zalo", "Zalo", "https://chat.zalo.me/", true, 500},
++      {"yt", "YouTube", "https://www.youtube.com/", false, 500},
++      {"tr", "Google Dịch", "https://translate.google.com/", false, 500},
++      {"gpt", "ChatGPT", "https://chatgpt.com/", false, 500},
++      {"msg", "Messenger", "https://www.messenger.com/", true, 500},
++      {"fb", "Facebook", "https://www.facebook.com/", false, 500},
+   };
+ }
+ 
+diff --git a/chrome/browser/crb_containers/sidebar_store.h b/chrome/browser/crb_containers/sidebar_store.h
+index 2600cd999c..3f07e28298 100644
+--- a/chrome/browser/crb_containers/sidebar_store.h
++++ b/chrome/browser/crb_containers/sidebar_store.h
+@@ -19,7 +19,7 @@ namespace crb_containers {
+ inline constexpr int kSidebarRailWidth = 44;
+ inline constexpr int kSidebarHeaderHeight = 40;
+ inline constexpr int kSidebarSashWidth = 5;
+-inline constexpr int kSidebarDefaultPanelWidth = 420;
++inline constexpr int kSidebarDefaultPanelWidth = 500;
+ inline constexpr int kSidebarMinPanelWidth = 240;
+ inline constexpr int kSidebarMaxPanelWidth = 980;
+ 
+diff --git a/chrome/browser/crb_containers/sidebar_ui.cc b/chrome/browser/crb_containers/sidebar_ui.cc
+index f0f380fddd..2cd0174f6d 100644
+--- a/chrome/browser/crb_containers/sidebar_ui.cc
++++ b/chrome/browser/crb_containers/sidebar_ui.cc
+@@ -10,7 +10,6 @@
+ 
+ #include "base/functional/bind.h"
+ #include "base/json/json_reader.h"
+-#include "base/json/json_writer.h"
+ #include "base/memory/ref_counted_memory.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+@@ -30,54 +29,49 @@ inline constexpr char kSidebarHtml[] = R"HTML(<!doctype html>
+ <head>
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+-  <title>Thanh bên</title>
++  <title>Thêm trang web vào thanh bên</title>
+   <link rel="stylesheet" href="styles.css">
+ </head>
+ <body>
+   <div class="shell">
+-    <header class="topbar">
+-      <div class="head-id">
+-        <div class="head-ico" aria-hidden="true">
+-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M15 3v18"/></svg>
+-        </div>
+-        <div>
+-          <h1>Thanh bên</h1>
+-          <p class="sub">Ghim trang web và công cụ nhanh bên phải trình duyệt</p>
+-        </div>
++    <form id="add-form" class="url-bar">
++      <div class="url-input-wrap">
++        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
++        <input id="inp-url" type="text" placeholder="Nhập vào URL (vd: web.whatsapp.com)" required autocomplete="off">
+       </div>
+-    </header>
++      <button type="submit" class="btn-add" id="btn-add">Thêm</button>
++    </form>
+ 
+-    <div class="card accent-blue">
++    <section class="section">
++      <div class="sec-title">Gợi ý nhanh</div>
++      <div id="grid-popular" class="suggest-grid"></div>
++    </section>
++
++    <section class="section">
++      <div class="sec-title">Trò chuyện &amp; AI</div>
++      <div id="grid-chat" class="suggest-grid"></div>
++    </section>
++
++    <section class="section">
++      <div class="sec-head">
++        <span class="sec-title">Trang đã ghim</span>
++        <span id="site-count" class="count-pill">0</span>
++      </div>
++      <div id="site-list" class="site-list"></div>
++    </section>
++
++    <section class="section card-opts">
++      <div class="sec-title">Tùy chọn</div>
+       <label class="row">
+-        <div><strong>Hiển thị thanh bên</strong><small>Giữ dải biểu tượng gọn sát cạnh phải cửa sổ</small></div>
++        <span>Hiển thị thanh bên</span>
+         <span class="switch"><input type="checkbox" id="chk-enabled"><span class="slider"></span></span>
+       </label>
+       <label class="row">
+-        <div><strong>Luôn ghim cửa sổ thanh bên</strong><small>Đẩy gọn trang web chính thay vì đè lên nội dung</small></div>
++        <span>Luôn ghim cửa sổ thanh bên</span>
+         <span class="switch"><input type="checkbox" id="chk-pinned"><span class="slider"></span></span>
+       </label>
+-    </div>
+-
+-    <div class="card accent-green">
+-      <strong class="sec-title">Thêm trang vào thanh bên</strong>
+-      <form id="add-form" class="add-grid">
+-        <input id="inp-url" type="text" placeholder="Địa chỉ web (vd: https://web.whatsapp.com)" required autocomplete="off">
+-        <input id="inp-title" type="text" placeholder="Tên hiển thị (tùy chọn)" maxlength="32" autocomplete="off">
+-        <button type="submit" class="btn-primary">
+-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+-          <span>Thêm</span>
+-        </button>
+-      </form>
+-      <p class="hint">Trang mới mặc định mở ở bản di động. Có thể đổi sang bản máy tính ngay trên thanh bên.</p>
+-    </div>
+-
+-    <div class="card accent-indigo">
+-      <div class="sec-head">
+-        <strong class="sec-title">Trang đã ghim</strong>
+-        <span id="site-count" class="count-pill">0</span>
+-      </div>
+-      <div id="site-list" class="site-list"></div>
+-    </div>
++      <p class="hint">Trang mới thêm mặc định mở ở bản di động.</p>
++    </section>
+   </div>
+   <div id="toast" class="toast hidden"></div>
+   <script src="app.js"></script>
+@@ -89,99 +83,145 @@ inline constexpr char kSidebarCss[] = R"CSS(
+ :root {
+   color-scheme: light dark;
+   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+-  --bg: #f4f6fa;
+-  --surface: #ffffff;
+-  --subtle: #f1f5f9;
++  --bg: #ffffff;
++  --surface: #f8fafc;
+   --border: #e2e8f0;
+   --text: #0f172a;
+   --muted: #64748b;
+   --blue: #2563eb;
+   --blue-hover: #1d4ed8;
+   --green: #059669;
+-  --green-hover: #047857;
+-  --indigo: #4f46e5;
+   --red: #dc2626;
+   --switch-off: #cbd5e1;
+ }
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme="light"]) {
+-    --bg: #111318;
+-    --surface: #181b22;
+-    --subtle: #20242e;
+-    --border: #282e3b;
++    --bg: #181b22;
++    --surface: #20242e;
++    --border: #2e3545;
+     --text: #f1f5f9;
+     --muted: #94a3b8;
+     --switch-off: #334155;
+   }
+ }
+ :root[data-theme="dark"] {
+-  --bg: #111318;
+-  --surface: #181b22;
+-  --subtle: #20242e;
+-  --border: #282e3b;
++  --bg: #181b22;
++  --surface: #20242e;
++  --border: #2e3545;
+   --text: #f1f5f9;
+   --muted: #94a3b8;
+   --switch-off: #334155;
+ }
+ * { box-sizing: border-box; }
+-body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); display: flex; justify-content: center; padding: 16px 14px 28px; min-height: 100vh; }
+-.shell { width: 580px; max-width: 100%; display: flex; flex-direction: column; gap: 12px; }
+-.topbar { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--blue); border-radius: 12px; padding: 12px 15px; box-shadow: 0 1px 2px rgba(15,23,42,0.05); }
+-.head-id { display: flex; align-items: center; gap: 10px; }
+-.head-ico { width: 34px; height: 34px; border-radius: 10px; background: rgba(37,99,235,0.12); color: var(--blue); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+-h1 { margin: 0; font-size: 16px; font-weight: 700; }
+-.sub { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+-.card { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--border); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(15,23,42,0.05); }
+-.accent-blue { border-top-color: var(--blue); }
+-.accent-green { border-top-color: var(--green); }
+-.accent-indigo { border-top-color: var(--indigo); }
++body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); padding: 14px; }
++.shell { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
++.url-bar { display: flex; align-items: center; gap: 8px; }
++.url-input-wrap { flex: 1; position: relative; display: flex; align-items: center; }
++.url-input-wrap svg { position: absolute; left: 11px; color: var(--muted); pointer-events: none; }
++.url-input-wrap input { width: 100%; height: 38px; padding: 0 12px 0 34px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 13px; outline: none; }
++.url-input-wrap input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(37,99,235,0.16); background: var(--bg); }
++.btn-add { height: 38px; padding: 0 18px; border: none; border-radius: 999px; background: var(--blue); color: #fff; font-family: var(--font-ui); font-size: 13px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
++.btn-add:hover { background: var(--blue-hover); }
++.section { display: flex; flex-direction: column; gap: 10px; }
+ .sec-head { display: flex; align-items: center; justify-content: space-between; }
+-.sec-title { font-size: 13px; font-weight: 600; }
+-.count-pill { font-size: 11px; font-weight: 700; color: var(--indigo); background: rgba(79,70,229,0.12); padding: 2px 8px; border-radius: 999px; }
+-.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+-.row strong { display: block; font-size: 13px; }
+-.row small { display: block; font-size: 11.5px; color: var(--muted); }
+-.switch { position: relative; width: 38px; height: 22px; flex-shrink: 0; }
+-.switch input { opacity: 0; width: 0; height: 0; }
+-.slider { position: absolute; inset: 0; border-radius: 999px; background: var(--switch-off); transition: 150ms; }
+-.slider::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; border-radius: 50%; background: #fff; transition: 150ms; box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
+-.switch input:checked + .slider { background: var(--blue); }
+-.switch input:checked + .slider::before { transform: translateX(16px); }
+-.add-grid { display: grid; grid-template-columns: 1fr 160px auto; gap: 8px; align-items: center; }
+-.add-grid input[type="text"] { height: 34px; border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; outline: none; }
+-.add-grid input[type="text"]:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(5,150,105,0.16); }
+-.hint { margin: 0; font-size: 11.5px; color: var(--muted); }
+-.btn-primary { justify-self: end; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border: none; border-radius: 8px; background: var(--green); color: #fff; font-family: var(--font-ui); font-size: 12.5px; font-weight: 600; line-height: 1; cursor: pointer; }
+-.btn-primary:hover { background: var(--green-hover); }
++.sec-title { font-size: 13px; font-weight: 700; color: var(--text); }
++.count-pill { font-size: 11px; font-weight: 700; color: var(--blue); background: rgba(37,99,235,0.12); padding: 2px 8px; border-radius: 999px; }
++.suggest-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; }
++.sg-btn { border: 1px solid transparent; background: transparent; border-radius: 12px; padding: 8px 4px; display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--text); cursor: pointer; font-family: var(--font-ui); font-size: 11.5px; transition: background 120ms; }
++.sg-btn:hover { background: var(--surface); border-color: var(--border); }
++.sg-btn.pinned { opacity: 0.48; cursor: default; }
++.sg-btn.pinned:hover { background: transparent; border-color: transparent; }
++.sg-ico { width: 38px; height: 38px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; overflow: hidden; font-weight: 700; font-size: 14px; color: var(--blue); }
++.sg-ico img { width: 22px; height: 22px; object-fit: contain; display: block; }
++.sg-name { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+ .site-list { display: flex; flex-direction: column; gap: 6px; }
+-.site-row { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--subtle); }
+-.site-ico { width: 28px; height: 28px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: var(--blue); flex-shrink: 0; overflow: hidden; }
+-.site-ico img { width: 20px; height: 20px; object-fit: contain; display: block; }
++.site-row { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
++.site-ico { width: 26px; height: 26px; border-radius: 7px; background: var(--bg); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: var(--blue); flex-shrink: 0; overflow: hidden; }
++.site-ico img { width: 18px; height: 18px; object-fit: contain; display: block; }
+ .site-meta { flex: 1; min-width: 0; }
+ .site-meta strong { display: block; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .site-meta small { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+-.ua-btn { height: 26px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 11px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
++.ua-btn { height: 25px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 11px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
+ .ua-btn.desktop { border-color: rgba(37,99,235,0.4); background: rgba(37,99,235,0.12); color: var(--blue); }
+-.ico-btn { width: 26px; height: 26px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; padding: 0; }
++.ico-btn { width: 25px; height: 25px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; padding: 0; }
+ .ico-btn:hover { border-color: var(--blue); color: var(--blue); }
+ .ico-btn.del:hover { border-color: var(--red); color: var(--red); }
+ .ico-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+-.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 7px 14px; border-radius: 999px; font-size: 12px; }
++.card-opts { border-top: 1px solid var(--border); padding-top: 14px; }
++.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; font-size: 13px; }
++.switch { position: relative; width: 38px; height: 22px; flex-shrink: 0; }
++.switch input { opacity: 0; width: 0; height: 0; }
++.slider { position: absolute; inset: 0; border-radius: 999px; background: var(--switch-off); transition: 150ms; }
++.slider::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; border-radius: 50%; background: #fff; transition: 150ms; box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
++.switch input:checked + .slider { background: var(--green); }
++.switch input:checked + .slider::before { transform: translateX(16px); }
++.hint { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); }
++.toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 6px 13px; border-radius: 999px; font-size: 12px; }
+ .hidden { display: none !important; }
+-@media (max-width: 520px) {
+-  .add-grid { grid-template-columns: 1fr; }
+-  .btn-primary { justify-self: stretch; }
+-}
+ )CSS";
+ 
+ inline constexpr char kSidebarJs[] = R"JS(
++const POPULAR = [
++  { title: "Google Dịch", url: "https://translate.google.com/", color: "#2563eb" },
++  { title: "YouTube", url: "https://www.youtube.com/", color: "#ef4444" },
++  { title: "Facebook", url: "https://www.facebook.com/", color: "#1877f2" },
++  { title: "TikTok", url: "https://www.tiktok.com/", color: "#0f172a" },
++  { title: "Spotify", url: "https://open.spotify.com/", color: "#16a34a" },
++  { title: "VnExpress", url: "https://vnexpress.net/", color: "#be123c" },
++  { title: "Shopee", url: "https://shopee.vn/", color: "#ee4d2d" },
++  { title: "GitHub", url: "https://github.com/", color: "#334155" },
++];
++const CHAT_AI = [
++  { title: "Zalo", url: "https://chat.zalo.me/", color: "#0068ff" },
++  { title: "Messenger", url: "https://www.messenger.com/", color: "#0084ff" },
++  { title: "Telegram", url: "https://web.telegram.org/", color: "#229ed9" },
++  { title: "WhatsApp", url: "https://web.whatsapp.com/", color: "#22c55e" },
++  { title: "ChatGPT", url: "https://chatgpt.com/", color: "#0f172a" },
++  { title: "Gemini", url: "https://gemini.google.com/", color: "#4f46e5" },
++  { title: "Discord", url: "https://discord.com/app", color: "#5865f2" },
++  { title: "X", url: "https://x.com/", color: "#111827" },
++];
++
++function hostKey(u) {
++  try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ""); } catch (e) { return u; }
++}
+ function send(action, payload = {}) { chrome.send("crbSidebarAction", [action, JSON.stringify(payload)]); }
+ function toast(msg) {
+   const el = document.getElementById("toast");
+   el.textContent = msg; el.classList.remove("hidden");
+   clearTimeout(toast._t);
+-  toast._t = setTimeout(() => el.classList.add("hidden"), 1800);
++  toast._t = setTimeout(() => el.classList.add("hidden"), 1700);
++}
++
++function renderGrid(elId, items, pinnedHosts, iconMap) {
++  const box = document.getElementById(elId);
++  box.innerHTML = "";
++  for (const item of items) {
++    const hk = hostKey(item.url);
++    const isPinned = pinnedHosts.has(hk);
++    const btn = document.createElement("button");
++    btn.type = "button";
++    btn.className = "sg-btn" + (isPinned ? " pinned" : "");
++    btn.disabled = isPinned;
++    const ico = document.createElement("div"); ico.className = "sg-ico";
++    if (iconMap[hk]) {
++      const im = document.createElement("img"); im.src = iconMap[hk]; im.alt = item.title; ico.appendChild(im);
++    } else {
++      ico.style.color = item.color;
++      ico.textContent = item.title.charAt(0).toUpperCase();
++    }
++    const lb = document.createElement("span"); lb.className = "sg-name"; lb.textContent = item.title;
++    btn.appendChild(ico); btn.appendChild(lb);
++    if (!isPinned) {
++      btn.onclick = () => {
++        send("add", { url: item.url, title: item.title, desktop_ua: false });
++        toast("Đã thêm " + item.title);
++      };
++    }
++    box.appendChild(btn);
++  }
+ }
++
+ window.crbReceiveSidebarState = (s) => {
+   if (!s) return;
+   const th = s.theme || "auto";
+@@ -189,7 +229,16 @@ window.crbReceiveSidebarState = (s) => {
+   else document.documentElement.removeAttribute("data-theme");
+   document.getElementById("chk-enabled").checked = Boolean(s.enabled);
+   document.getElementById("chk-pinned").checked = Boolean(s.pinned);
++
+   const sites = s.sites || [];
++  const pinnedHosts = new Set(sites.map((x) => hostKey(x.url)));
++  const iconMap = s.suggest_icons || {};
++  for (const st of sites) {
++    if (st.icon_data) iconMap[hostKey(st.url)] = st.icon_data;
++  }
++  renderGrid("grid-popular", POPULAR, pinnedHosts, iconMap);
++  renderGrid("grid-chat", CHAT_AI, pinnedHosts, iconMap);
++
+   document.getElementById("site-count").textContent = String(sites.length);
+   const list = document.getElementById("site-list");
+   list.innerHTML = "";
+@@ -213,16 +262,16 @@ window.crbReceiveSidebarState = (s) => {
+ 
+     const up = document.createElement("button"); up.type = "button"; up.className = "ico-btn"; up.title = "Lên";
+     up.disabled = idx === 0;
+-    up.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>';
++    up.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>';
+     up.onclick = () => send("move", { id: site.id, delta: -1 });
+ 
+     const dn = document.createElement("button"); dn.type = "button"; dn.className = "ico-btn"; dn.title = "Xuống";
+     dn.disabled = idx === sites.length - 1;
+-    dn.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
++    dn.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+     dn.onclick = () => send("move", { id: site.id, delta: 1 });
+ 
+     const del = document.createElement("button"); del.type = "button"; del.className = "ico-btn del"; del.title = "Xóa";
+-    del.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>';
++    del.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>';
+     del.onclick = () => send("remove", { id: site.id });
+ 
+     row.appendChild(ico); row.appendChild(meta); row.appendChild(ua);
+@@ -230,14 +279,14 @@ window.crbReceiveSidebarState = (s) => {
+     list.appendChild(row);
+   });
+ };
++
+ document.getElementById("chk-enabled").onchange = (e) => send("set_enabled", { enabled: e.target.checked });
+ document.getElementById("chk-pinned").onchange = (e) => send("set_pinned", { pinned: e.target.checked });
+ document.getElementById("add-form").onsubmit = (e) => {
+   e.preventDefault();
+   const url = document.getElementById("inp-url").value.trim();
+-  const title = document.getElementById("inp-title").value.trim();
+   if (!url) return;
+-  send("add", { url, title, desktop_ua: false });
++  send("add", { url, title: "", desktop_ua: false });
+   e.target.reset();
+   toast("Đã thêm vào thanh bên");
+ };
+@@ -304,10 +353,10 @@ class SidebarMessageHandler : public content::WebUIMessageHandler {
+     } else if (action == "add") {
+       const std::string* url = payload.FindString("url");
+       const std::string* title = payload.FindString("title");
+-      const bool desktop = payload.FindBool("desktop_ua").value_or(false);
+       SidebarSite added;
+-      if (url && AddSidebarSite(pp, *url, title ? *title : "", desktop,
+-                                &added)) {
++      // Always default newly added sites to Mobile mode.
++      if (url && AddSidebarSite(pp, *url, title ? *title : "",
++                                /*desktop_ua=*/false, &added)) {
+         FetchSidebarFaviconAsync(
+             profile, added.url,
+             base::BindOnce(&SidebarMessageHandler::PushStateSafe,
+@@ -356,6 +405,31 @@ class SidebarMessageHandler : public content::WebUIMessageHandler {
+       list.Append(std::move(d));
+     }
+     root.Set("sites", std::move(list));
++    base::DictValue suggest_icons;
++    for (const char* u : {
++             "https://translate.google.com/",
++             "https://www.youtube.com/",
++             "https://www.facebook.com/",
++             "https://www.tiktok.com/",
++             "https://open.spotify.com/",
++             "https://vnexpress.net/",
++             "https://shopee.vn/",
++             "https://github.com/",
++             "https://chat.zalo.me/",
++             "https://www.messenger.com/",
++             "https://web.telegram.org/",
++             "https://web.whatsapp.com/",
++             "https://chatgpt.com/",
++             "https://gemini.google.com/",
++             "https://discord.com/",
++             "https://x.com/",
++         }) {
++      const std::string data = LoadSidebarFaviconDataUrl(pp, u);
++      if (!data.empty()) {
++        suggest_icons.Set(CleanSidebarHost(u), data);
++      }
++    }
++    root.Set("suggest_icons", std::move(suggest_icons));
+     web_ui()->CallJavascriptFunctionUnsafe("window.crbReceiveSidebarState",
+                                            base::Value(std::move(root)));
+   }
+diff --git a/chrome/browser/crb_containers/sidebar_view.cc b/chrome/browser/crb_containers/sidebar_view.cc
+index 01e069aed5..707fbf2785 100644
+--- a/chrome/browser/crb_containers/sidebar_view.cc
++++ b/chrome/browser/crb_containers/sidebar_view.cc
+@@ -378,6 +378,7 @@ class CrbSidebarHostView::PanelWebObserver
+ CrbSidebarHostView::CrbSidebarHostView(BrowserWindowInterface* browser,
+                                        BrowserView* browser_view)
+     : browser_(browser), browser_view_(browser_view) {
++  SetID(0x5C8B0001);
+   // Resize sash on the left edge of the panel.
+   sash_ = AddChildView(std::make_unique<ResizeSash>(this));
+   sash_->SetVisible(false);
+@@ -486,6 +487,7 @@ CrbSidebarHostView::CrbSidebarHostView(BrowserWindowInterface* browser,
+           },
+           weak_factory_.GetWeakPtr()));
+ 
++  UpdateThemeColors();
+   ReloadConfig(/*fetch_missing_icons=*/true);
+ }
+ 
+@@ -522,17 +524,55 @@ int CrbSidebarHostView::GetDockedWidth() const {
+   return kSidebarSashWidth + live_panel_width_ + kSidebarRailWidth;
+ }
+ 
++void CrbSidebarHostView::SyncPreferredSize() {
++  const gfx::Size pref(GetDockedWidth(), 0);
++  if (GetPreferredSize() != pref) {
++    SetPreferredSize(pref);
++  }
++}
++
++void CrbSidebarHostView::UpdateThemeColors() {
++  const bool dark = IsDarkView(this);
++  SetBackground(views::CreateSolidBackground(RailBg(dark)));
++  if (rail_) {
++    rail_->SetBackground(views::CreateSolidBackground(RailBg(dark)));
++  }
++  if (rail_top_) {
++    rail_top_->SetBackground(views::CreateSolidBackground(RailBg(dark)));
++  }
++  if (rail_bottom_) {
++    rail_bottom_->SetBackground(views::CreateSolidBackground(RailBg(dark)));
++  }
++  if (header_) {
++    header_->SetBackground(views::CreateSolidBackground(HeaderBg(dark)));
++  }
++  if (panel_container_) {
++    panel_container_->SetBackground(
++        views::CreateSolidBackground(HeaderBg(dark)));
++  }
++  if (sash_) {
++    sash_->SetBackground(views::CreateSolidBackground(BorderCol(dark)));
++  }
++  if (title_label_) {
++    title_label_->SetEnabledColor(TextCol(dark));
++  }
++}
++
+ void CrbSidebarHostView::ToggleSite(const std::string& site_id) {
+   if (active_id_ == site_id) {
+     ClosePanel();
+     return;
+   }
+-  const SidebarSite* site = FindSite(site_id);
+-  if (!site) {
+-    return;
++  if (site_id != "__settings__") {
++    const SidebarSite* site = FindSite(site_id);
++    if (!site) {
++      return;
++    }
++    live_panel_width_ = site->width;
++  } else {
++    live_panel_width_ = kSidebarDefaultPanelWidth;
+   }
+   active_id_ = site_id;
+-  live_panel_width_ = site->width;
+   EnsureActiveContents();
+   UpdateHeaderState();
+   for (size_t i = 0; i < site_buttons_.size(); ++i) {
+@@ -540,10 +580,10 @@ void CrbSidebarHostView::ToggleSite(const std::string& site_id) {
+                          config_.sites[i].id == active_id_);
+     site_buttons_[i]->SetActive(is_act);
+   }
++  SyncPreferredSize();
+   if (browser_view_) {
+     browser_view_->InvalidateLayout();
+   }
+-  LayoutChildren();
+ }
+ 
+ void CrbSidebarHostView::ClosePanel() {
+@@ -557,10 +597,10 @@ void CrbSidebarHostView::ClosePanel() {
+   for (RailIconButton* btn : site_buttons_) {
+     btn->SetActive(false);
+   }
++  SyncPreferredSize();
+   if (browser_view_) {
+     browser_view_->InvalidateLayout();
+   }
+-  LayoutChildren();
+ }
+ 
+ void CrbSidebarHostView::Layout(PassKey) {
+@@ -570,42 +610,57 @@ void CrbSidebarHostView::Layout(PassKey) {
+ void CrbSidebarHostView::LayoutChildren() {
+   const int w = width();
+   const int h = height();
++  if (w <= 0 || h <= 0) {
++    return;
++  }
+   const bool show_panel = config_.enabled && !active_id_.empty();
+   const int rail_x = std::max(0, w - kSidebarRailWidth);
+-  rail_->SetBounds(rail_x, 0, kSidebarRailWidth, h);
++  auto set_bounds = [](views::View* v, const gfx::Rect& r) {
++    if (v && v->bounds() != r) {
++      v->SetBoundsRect(r);
++    }
++  };
++  set_bounds(rail_, gfx::Rect(rail_x, 0, kSidebarRailWidth, h));
+ 
+   // Rail top stack: '+' + pinned sites.
+   const int top_pad = 8;
+   const int btn_x = (kSidebarRailWidth - kRailIconBtnSize) / 2;
+   int ty = top_pad;
+   for (views::View* child : rail_top_->children()) {
+-    child->SetBounds(btn_x, ty, kRailIconBtnSize, kRailIconBtnSize);
++    set_bounds(child, gfx::Rect(btn_x, ty, kRailIconBtnSize, kRailIconBtnSize));
+     ty += kRailIconBtnSize + kRailIconGap;
+   }
+   const int bottom_count = static_cast<int>(rail_bottom_->children().size());
+   const int bottom_h =
+       bottom_count * (kRailIconBtnSize + kRailIconGap) + 8;
+-  rail_top_->SetBounds(0, 0, kSidebarRailWidth, std::max(0, h - bottom_h));
+-  rail_bottom_->SetBounds(0, std::max(0, h - bottom_h), kSidebarRailWidth,
+-                          bottom_h);
++  set_bounds(rail_top_,
++             gfx::Rect(0, 0, kSidebarRailWidth, std::max(0, h - bottom_h)));
++  set_bounds(rail_bottom_,
++             gfx::Rect(0, std::max(0, h - bottom_h), kSidebarRailWidth,
++                       bottom_h));
+   int by = 6;
+   for (views::View* child : rail_bottom_->children()) {
+-    child->SetBounds(btn_x, by, kRailIconBtnSize, kRailIconBtnSize);
++    set_bounds(child, gfx::Rect(btn_x, by, kRailIconBtnSize, kRailIconBtnSize));
+     by += kRailIconBtnSize + kRailIconGap;
+   }
+ 
+-  sash_->SetVisible(show_panel);
+-  panel_container_->SetVisible(show_panel);
++  if (sash_->GetVisible() != show_panel) {
++    sash_->SetVisible(show_panel);
++  }
++  if (panel_container_->GetVisible() != show_panel) {
++    panel_container_->SetVisible(show_panel);
++  }
+   if (!show_panel) {
+     return;
+   }
+   const int panel_w = std::max(kSidebarMinPanelWidth, w - kSidebarRailWidth -
+                                                           kSidebarSashWidth);
+-  sash_->SetBounds(0, 0, kSidebarSashWidth, h);
+-  panel_container_->SetBounds(kSidebarSashWidth, 0, panel_w, h);
+-  header_->SetBounds(0, 0, panel_w, kSidebarHeaderHeight);
+-  web_view_->SetBounds(0, kSidebarHeaderHeight, panel_w,
+-                       std::max(0, h - kSidebarHeaderHeight));
++  set_bounds(sash_, gfx::Rect(0, 0, kSidebarSashWidth, h));
++  set_bounds(panel_container_, gfx::Rect(kSidebarSashWidth, 0, panel_w, h));
++  set_bounds(header_, gfx::Rect(0, 0, panel_w, kSidebarHeaderHeight));
++  set_bounds(web_view_,
++             gfx::Rect(0, kSidebarHeaderHeight, panel_w,
++                       std::max(0, h - kSidebarHeaderHeight)));
+   LayoutHeaderButtons(panel_w);
+ }
+ 
+@@ -669,9 +724,7 @@ void CrbSidebarHostView::OnPaint(gfx::Canvas* canvas) {
+ 
+ void CrbSidebarHostView::OnThemeChanged() {
+   views::View::OnThemeChanged();
+-  if (title_label_) {
+-    title_label_->SetEnabledColor(TextCol(IsDarkView(this)));
+-  }
++  UpdateThemeColors();
+   SchedulePaint();
+ }
+ 
+@@ -681,11 +734,13 @@ void CrbSidebarHostView::ReloadConfig(bool fetch_missing_icons) {
+   }
+   const base::FilePath pp = browser_->GetProfile()->GetPath();
+   config_ = GetSidebarConfig(pp);
+-  SetVisible(config_.enabled);
++  if (GetVisible() != config_.enabled) {
++    SetVisible(config_.enabled);
++  }
+ 
+   // Drop cached WebContents for removed sites.
+   for (auto it = site_contents_.begin(); it != site_contents_.end();) {
+-    if (!FindSite(it->first)) {
++    if (it->first != "__settings__" && !FindSite(it->first)) {
+       if (it->first == active_id_) {
+         active_id_.clear();
+         active_observer_.reset();
+@@ -705,18 +760,33 @@ void CrbSidebarHostView::ReloadConfig(bool fetch_missing_icons) {
+     }
+   }
+ 
+-  RebuildRailButtons();
++  // Only rebuild rail buttons if site list (id/title/url) actually changed.
++  std::string sig;
++  for (const auto& s : config_.sites) {
++    sig += s.id + "\n" + s.title + "\n" + s.url + "\x1f";
++  }
++  if (sig != rail_signature_) {
++    rail_signature_ = sig;
++    RebuildRailButtons();
++  } else {
++    UpdateRailIconsInPlace();
++  }
+   UpdateHeaderState();
+ 
+   if (fetch_missing_icons) {
+     for (const auto& s : config_.sites) {
++      const std::string host = CleanSidebarHost(s.url);
++      if (host.empty() || attempted_icon_hosts_.count(host)) {
++        continue;
++      }
+       if (LoadSidebarFaviconBytes(pp, s.url).empty()) {
++        attempted_icon_hosts_.insert(host);
+         FetchSidebarFaviconAsync(
+             browser_->GetProfile(), s.url,
+             base::BindOnce(
+                 [](base::WeakPtr<CrbSidebarHostView> self) {
+                   if (self) {
+-                    self->RebuildRailButtons();
++                    self->UpdateRailIconsInPlace();
+                   }
+                 },
+                 weak_factory_.GetWeakPtr()));
+@@ -724,25 +794,35 @@ void CrbSidebarHostView::ReloadConfig(bool fetch_missing_icons) {
+     }
+   }
+ 
++  SyncPreferredSize();
+   if (browser_view_) {
+     browser_view_->InvalidateLayout();
+   }
+-  LayoutChildren();
+-  SchedulePaint();
++}
++
++void CrbSidebarHostView::UpdateRailIconsInPlace() {
++  const base::FilePath pp =
++      (browser_ && browser_->GetProfile()) ? browser_->GetProfile()->GetPath()
++                                           : base::FilePath();
++  for (size_t i = 0; i < site_buttons_.size() && i < config_.sites.size();
++       ++i) {
++    const auto& site = config_.sites[i];
++    site_buttons_[i]->SetSiteAppearance(
++        site.title, LoadSidebarFaviconBytes(pp, site.url),
++        site.id == active_id_);
++  }
+ }
+ 
+ void CrbSidebarHostView::RebuildRailButtons() {
+   rail_top_->RemoveAllChildViews();
+   site_buttons_.clear();
+ 
+-  // Top '+' button to add or manage pinned sites.
++  // Top '+' button opens Add/Manage UI directly inside the sidebar panel.
+   auto* add_btn = rail_top_->AddChildView(std::make_unique<RailIconButton>(
+-      base::BindRepeating(&CrbSidebarHostView::OpenSidebarSettingsBubble,
+-                          base::Unretained(this), nullptr),
+-      u"Thêm trang vào thanh bên", &kAddIcon));
+-  add_btn->SetCallback(
+-      base::BindRepeating(&CrbSidebarHostView::OpenSidebarSettingsBubble,
+-                          base::Unretained(this), add_btn));
++      base::BindRepeating(&CrbSidebarHostView::ToggleSite,
++                          base::Unretained(this), std::string("__settings__")),
++      u"Thêm trang web vào thanh bên", &kAddIcon));
++  (void)add_btn;
+ 
+   const base::FilePath pp =
+       (browser_ && browser_->GetProfile()) ? browser_->GetProfile()->GetPath()
+@@ -756,27 +836,35 @@ void CrbSidebarHostView::RebuildRailButtons() {
+                            site.id == active_id_);
+     site_buttons_.push_back(btn);
+   }
+-  LayoutChildren();
+ }
+ 
+ void CrbSidebarHostView::EnsureActiveContents() {
+-  const SidebarSite* site = FindSite(active_id_);
+-  if (!site || !browser_ || !browser_->GetProfile()) {
++  if (!browser_ || !browser_->GetProfile()) {
+     return;
+   }
++  const bool is_settings = (active_id_ == "__settings__");
++  const SidebarSite* site = is_settings ? nullptr : FindSite(active_id_);
++  if (!is_settings && !site) {
++    return;
++  }
++  const std::string key = is_settings ? "__settings__" : site->id;
++  const std::string target_url =
++      is_settings ? "chrome://crb-sidebar/" : site->url;
++  const bool desktop_ua = is_settings ? true : site->desktop_ua;
++
+   content::WebContents* wc = nullptr;
+-  if (auto it = site_contents_.find(site->id); it != site_contents_.end()) {
++  if (auto it = site_contents_.find(key); it != site_contents_.end()) {
+     wc = it->second.get();
+   } else {
+     content::WebContents::CreateParams params(browser_->GetProfile());
+     auto created = content::WebContents::Create(params);
+     created->SetDelegate(this);
+     wc = created.get();
+-    ApplyUserAgent(wc, site->desktop_ua);
+-    wc->GetController().LoadURL(GURL(site->url), content::Referrer(),
++    ApplyUserAgent(wc, desktop_ua);
++    wc->GetController().LoadURL(GURL(target_url), content::Referrer(),
+                                 ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
+                                 std::string());
+-    site_contents_.emplace(site->id, std::move(created));
++    site_contents_.emplace(key, std::move(created));
+   }
+   web_view_->SetWebContents(wc);
+   active_observer_ = std::make_unique<PanelWebObserver>(
+@@ -800,20 +888,24 @@ void CrbSidebarHostView::ApplyUserAgent(content::WebContents* wc,
+ }
+ 
+ void CrbSidebarHostView::UpdateHeaderState() {
+-  const SidebarSite* site = FindSite(active_id_);
+-  if (!site) {
++  const bool is_settings = (active_id_ == "__settings__");
++  const SidebarSite* site = is_settings ? nullptr : FindSite(active_id_);
++  if (!is_settings && !site) {
+     return;
+   }
+-  title_label_->SetText(base::UTF8ToUTF16(site->title));
++  title_label_->SetText(is_settings ? u"Thêm trang web vào thanh bên"
++                                    : base::UTF8ToUTF16(site->title));
+   title_label_->SetEnabledColor(TextCol(IsDarkView(this)));
+   btn_pin_->SetIcon(config_.pinned ? &kKeepIcon : &kKeepOffIcon,
+                     config_.pinned ? u"Bỏ ghim (chế độ nổi)"
+                                    : u"Ghim cửa sổ thanh bên");
+   btn_pin_->SetToggled(config_.pinned);
+-  btn_ua_->SetIcon(site->desktop_ua ? &kDesktopWindowsIcon : &kMobileIcon,
+-                   site->desktop_ua ? u"Chuyển về bản di động"
+-                                    : u"Hiển thị bản máy tính");
+-  btn_ua_->SetToggled(site->desktop_ua);
++  btn_ua_->SetEnabled(!is_settings);
++  const bool desktop = site && site->desktop_ua;
++  btn_ua_->SetIcon(desktop ? &kDesktopWindowsIcon : &kMobileIcon,
++                   desktop ? u"Chuyển về bản di động"
++                           : u"Hiển thị bản máy tính");
++  btn_ua_->SetToggled(desktop);
+   if (auto* wc = web_view_->GetWebContents()) {
+     btn_back_->SetEnabled(wc->GetController().CanGoBack());
+     btn_forward_->SetEnabled(wc->GetController().CanGoForward());
+@@ -952,17 +1044,8 @@ void CrbSidebarHostView::OpenInMainTab(const std::string& url_str) {
+   }
+ }
+ 
+-void CrbSidebarHostView::OpenSidebarSettingsBubble(views::View* anchor) {
+-  if (!browser_) {
+-    return;
+-  }
+-  views::View* target = anchor ? anchor : rail_.get();
+-  if (target) {
+-    ShowCrbToolBubble(target, browser_, GURL("chrome://crb-sidebar/"), 520,
+-                      560);
+-  } else {
+-    ShowSingletonTab(browser_, GURL("chrome://crb-sidebar/"));
+-  }
++void CrbSidebarHostView::OpenSidebarSettingsBubble(views::View* /*anchor*/) {
++  ToggleSite("__settings__");
+ }
+ 
+ void CrbSidebarHostView::OnSashDragStart() {
+@@ -980,12 +1063,16 @@ void CrbSidebarHostView::OnSashDragDelta(int dx) {
+                      std::max(kSidebarMinPanelWidth,
+                               browser_view_->width() - 320))
+           : kSidebarMaxPanelWidth;
+-  live_panel_width_ =
++  const int next_w =
+       std::clamp(drag_start_width_ - dx, kSidebarMinPanelWidth, max_allowed);
++  if (next_w == live_panel_width_) {
++    return;
++  }
++  live_panel_width_ = next_w;
++  SyncPreferredSize();
+   if (browser_view_) {
+     browser_view_->InvalidateLayout();
+   }
+-  LayoutChildren();
+ }
+ 
+ void CrbSidebarHostView::OnSashDragEnd() {
+diff --git a/chrome/browser/crb_containers/sidebar_view.h b/chrome/browser/crb_containers/sidebar_view.h
+index a46c75978c..0c5eb969ad 100644
+--- a/chrome/browser/crb_containers/sidebar_view.h
++++ b/chrome/browser/crb_containers/sidebar_view.h
+@@ -7,6 +7,7 @@
+ 
+ #include <map>
+ #include <memory>
++#include <set>
+ #include <string>
+ #include <vector>
+ 
+@@ -86,8 +87,11 @@ class CrbSidebarHostView : public views::View,
+   class PanelWebObserver;
+ 
+   void LayoutChildren();
++  void SyncPreferredSize();
++  void UpdateThemeColors();
+   void ReloadConfig(bool fetch_missing_icons);
+   void RebuildRailButtons();
++  void UpdateRailIconsInPlace();
+   void EnsureActiveContents();
+   void ApplyUserAgent(content::WebContents* wc, bool desktop_ua);
+   void UpdateHeaderState();
+@@ -133,6 +137,8 @@ class CrbSidebarHostView : public views::View,
+ 
+   // Cached per-site WebContents so switching between sites is instant.
+   std::map<std::string, std::unique_ptr<content::WebContents>> site_contents_;
++  std::set<std::string> attempted_icon_hosts_;
++  std::string rail_signature_;
+   std::unique_ptr<PanelWebObserver> active_observer_;
+ 
+   std::unique_ptr<ui::SimpleMenuModel> overflow_model_;
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 5dd42d3c98..9aeed417a8 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -4991,25 +4991,30 @@ void BrowserView::Layout(PassKey) {
+ 
+   LayoutSuperclass<views::View>(this);
+ 
+-  if (crb_sidebar_ && crb_sidebar_->IsSidebarEnabled() &&
+-      multi_contents_view_ && !IsFullscreen()) {
+-    gfx::Rect content_bounds = multi_contents_view_->bounds();
+-    const int docked_w = std::min(crb_sidebar_->GetDockedWidth(),
+-                                  std::max(0, content_bounds.width() - 160));
+-    const int total_w = std::min(crb_sidebar_->GetTotalWidth(),
+-                                 std::max(0, content_bounds.width() - 160));
+-    if (docked_w > 0 && content_bounds.width() > docked_w) {
+-      content_bounds.Inset(gfx::Insets::TLBR(0, 0, 0, docked_w));
+-      multi_contents_view_->SetBoundsRect(content_bounds);
++  if (crb_sidebar_) {
++    const bool show_sb = crb_sidebar_->IsSidebarEnabled() &&
++                         multi_contents_view_ && !IsFullscreen();
++    if (crb_sidebar_->GetVisible() != show_sb) {
++      crb_sidebar_->SetVisible(show_sb);
++    }
++    if (show_sb) {
++      const gfx::Rect mc = multi_contents_view_->bounds();
++      const int docked_w = crb_sidebar_->GetDockedWidth();
++      const int right_edge = mc.right() + docked_w;
++      const int total_w =
++          std::min(crb_sidebar_->GetTotalWidth(),
++                   std::max(0, right_edge - mc.x() - 160));
++      const gfx::Rect target(right_edge - total_w, mc.y(), total_w,
++                             mc.height());
++      if (crb_sidebar_->bounds() != target) {
++        crb_sidebar_->SetBoundsRect(target);
++      }
++      if (!children().empty() && children().back() != crb_sidebar_) {
++        ReorderChildView(crb_sidebar_, -1);
++      }
++    } else if (!crb_sidebar_->bounds().IsEmpty()) {
++      crb_sidebar_->SetBoundsRect(gfx::Rect());
+     }
+-    crb_sidebar_->SetVisible(true);
+-    crb_sidebar_->SetBounds(
+-        multi_contents_view_->bounds().right() + docked_w - total_w,
+-        content_bounds.y(), total_w, content_bounds.height());
+-    ReorderChildView(crb_sidebar_, -1);
+-  } else if (crb_sidebar_) {
+-    crb_sidebar_->SetVisible(false);
+-    crb_sidebar_->SetBoundsRect(gfx::Rect());
+   }
+ 
+   // TODO(jamescook): Why was this in the middle of layout code?
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index 87b2cca2a3..abe89f1d89 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -1286,6 +1286,20 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     content_right =
+         std::min(content_right, browser_params.visual_client_area.right());
+   }
++  const bool crb_fullscreen =
++      layout_data_->window_state == WindowState::kFullscreen ||
++      layout_data_->window_state == WindowState::kFullscreenWithToolbar;
++  if (!crb_fullscreen) {
++    for (views::View* child : views().browser_view->children()) {
++      if (child->GetID() == 0x5C8B0001 && child->GetVisible()) {
++        const int crb_docked_w = child->GetPreferredSize().width();
++        if (crb_docked_w > 0 && content_right - content_left > crb_docked_w + 160) {
++          content_right -= crb_docked_w;
++        }
++        break;
++      }
++    }
++  }
+   auto& contents_layout =
+       layout.AddChild(views().multi_contents_view,
+                       gfx::Rect(content_left, params.visual_client_area.y(),
+-- 
+2.55.0.windows.3
+
