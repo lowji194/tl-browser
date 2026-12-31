@@ -1,0 +1,105 @@
+From 5c14d6326bdc5fbdbdafcef48be23eec7218e9bf Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 20:55:58 +0700
+Subject: [PATCH] fix(downloads): live 400ms updates for native DownloadManager
+ items and clean label
+
+---
+ chrome/browser/crb_containers/downloads_ui.cc | 46 ++++++++++++++++++-
+ 1 file changed, 45 insertions(+), 1 deletion(-)
+
+diff --git a/chrome/browser/crb_containers/downloads_ui.cc b/chrome/browser/crb_containers/downloads_ui.cc
+index a4fed86ad0..b8deb782bb 100644
+--- a/chrome/browser/crb_containers/downloads_ui.cc
++++ b/chrome/browser/crb_containers/downloads_ui.cc
+@@ -14,6 +14,8 @@
+ #include "base/memory/ref_counted_memory.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_util.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+@@ -217,7 +219,9 @@ window.crbReceiveDownloadsState = function (st) {
+     sz.textContent = fmtBytes(t.downloaded_bytes) + (t.total_bytes > 0 ? " / " + fmtBytes(t.total_bytes) + " (" + pct + ")" : "");
+     meta.appendChild(sz);
+     const thr = document.createElement("span");
+-    thr.textContent = t.connections + " luồng" + (t.range_supported ? "" : " (1 luồng)");
++    thr.textContent = t.is_native
++      ? "Tải trực tiếp"
++      : (t.connections > 1 ? t.connections + " luồng" : "1 luồng");
+     meta.appendChild(thr);
+     if (t.status === "downloading" && t.speed_bps > 0) {
+       const sp = document.createElement("span");
+@@ -362,6 +366,41 @@ class DownloadsMessageHandler : public content::WebUIMessageHandler {
+     mgr_->AddObserver(this, base::BindRepeating(
+                                 &DownloadsMessageHandler::PushState,
+                                 weak_factory_.GetWeakPtr()));
++    if (!live_timer_.IsRunning()) {
++      live_timer_.Start(FROM_HERE, base::Milliseconds(400),
++                        base::BindRepeating(
++                            &DownloadsMessageHandler::OnLiveTick,
++                            weak_factory_.GetWeakPtr()));
++    }
++  }
++
++  void OnLiveTick() {
++    if (!IsJavascriptAllowed()) return;
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) return;
++    bool has_active = false;
++    if (content::DownloadManager* dm = profile->GetDownloadManager()) {
++      download::SimpleDownloadManager::DownloadVector items;
++      dm->GetAllDownloads(&items);
++      for (download::DownloadItem* it : items) {
++        if (it && !it->IsTransient() &&
++            it->GetState() == download::DownloadItem::IN_PROGRESS &&
++            !it->IsPaused()) {
++          has_active = true;
++          break;
++        }
++      }
++      const size_t cur_count = items.size();
++      if (cur_count != last_native_count_) {
++        last_native_count_ = cur_count;
++        PushState();
++        return;
++      }
++    }
++    if (has_active || had_active_native_) {
++      had_active_native_ = has_active;
++      PushState();
++    }
+   }
+ 
+   void PushThemeOnly() {
+@@ -425,6 +464,7 @@ class DownloadsMessageHandler : public content::WebUIMessageHandler {
+         d.Set("speed_bps", static_cast<double>(it->CurrentSpeed()));
+         d.Set("connections", 1);
+         d.Set("range_supported", false);
++        d.Set("is_native", true);
+         base::ListValue segs;
+         base::DictValue sd;
+         const double pct =
+@@ -439,6 +479,7 @@ class DownloadsMessageHandler : public content::WebUIMessageHandler {
+       snap.Set("done_count", done);
+       snap.Set("paused_count", paused);
+       snap.Set("total_speed", total_speed);
++      last_native_count_ = items.size();
+     }
+ 
+     CallJavascriptFunction("window.crbReceiveDownloadsState",
+@@ -516,6 +557,9 @@ class DownloadsMessageHandler : public content::WebUIMessageHandler {
+ 
+   raw_ptr<MultiDownloadManager> mgr_ = nullptr;
+   base::CallbackListSubscription theme_sub_;
++  base::RepeatingTimer live_timer_;
++  size_t last_native_count_ = 0;
++  bool had_active_native_ = false;
+   base::WeakPtrFactory<DownloadsMessageHandler> weak_factory_{this};
+ };
+ 
+-- 
+2.55.0.windows.3
+

@@ -53,6 +53,7 @@
 20. `0020-feat-downloads-ext-IDM-multi-connection-downloader-r.patch` (tích hợp `multi_downloader.{h,cc}` & `chrome://crb-downloads/` tự tối ưu tối đa 16 luồng, nút màu + icon SVG riêng, tải tiếp `.crbpart`/`state.json`; thiết kế lại `chrome://downloads/`; xóa `Google services` khỏi `chrome://settings`; tự nạp built-in `streamflow` & `smart_pip`)
 21. `0021-feat-ui-unified-card-headers-and-remove-per-page-the.patch` (bỏ nút chuyển trang thừa & cụm Sáng/Tối khỏi toàn bộ 8 trang công cụ — tự theo giao diện trình duyệt; bọc tiêu đề vào header bar phẳng có khung icon bo tròn, vạch màu và phụ đề)
 22. `0022-feat-downloads-replace-chrome-downloads-directly-wit.patch` (thay thế trực tiếp `chrome://downloads/` và `Ctrl+J` bằng trình tải đa luồng hợp nhất, gộp lịch sử tải thường qua `DownloadManager`, bỏ mục trùng menu `⋮`, trỏ quick pill & `streamflow` thẳng về `chrome://downloads/`)
+23. `0023-fix-downloads-live-400ms-updates-for-native-Download.patch` (thêm `live_timer_` 400 ms tự cập nhật tiến độ & chốt **Hoàn tất** cho cả tải thường mà không cần F5; sửa nhãn `Tải trực tiếp` gọn gàng)
 
 ## 4. Quy trình nâng phiên bản Chromium mới
 1. **Sao lưu dữ liệu:** Chạy `scripts/snapshot-profile.ps1 -Mode backup`.
