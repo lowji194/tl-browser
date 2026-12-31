@@ -1,0 +1,2496 @@
+From fcbfb37dba5f7d51ab4d23f41c5deb308f33456c Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 20:31:03 +0700
+Subject: [PATCH] feat(downloads,ext): IDM multi-connection downloader,
+ redesigned chrome://downloads, remove Google services, built-in streamflow &
+ smart_pip
+
+---
+ chrome/browser/crb_containers/BUILD.gn        |    4 +
+ chrome/browser/crb_containers/downloads_ui.cc |  466 +++++++
+ chrome/browser/crb_containers/downloads_ui.h  |   36 +
+ chrome/browser/crb_containers/m5_home_ui.cc   |    2 +
+ .../crb_containers/multi_downloader.cc        | 1150 +++++++++++++++++
+ .../browser/crb_containers/multi_downloader.h |  149 +++
+ .../allowlist.cc                              |    3 +
+ chrome/browser/extensions/component_loader.cc |   33 +
+ chrome/browser/resources/downloads/item.css   |  125 +-
+ .../browser/resources/downloads/manager.css   |  131 +-
+ .../resources/downloads/manager.html.ts       |    7 +
+ .../browser/resources/downloads/toolbar.css   |   22 +-
+ .../settings/people_page/people_page.html.ts  |    6 +-
+ chrome/browser/ui/toolbar/app_menu_model.cc   |    4 +
+ .../views/app_menu/action_app_menu_manager.cc |    2 +
+ .../browser/ui/webui/chrome_web_ui_configs.cc |    2 +
+ 16 files changed, 2092 insertions(+), 50 deletions(-)
+ create mode 100644 chrome/browser/crb_containers/downloads_ui.cc
+ create mode 100644 chrome/browser/crb_containers/downloads_ui.h
+ create mode 100644 chrome/browser/crb_containers/multi_downloader.cc
+ create mode 100644 chrome/browser/crb_containers/multi_downloader.h
+
+diff --git a/chrome/browser/crb_containers/BUILD.gn b/chrome/browser/crb_containers/BUILD.gn
+index c2dcca4710..ee09340d9f 100644
+--- a/chrome/browser/crb_containers/BUILD.gn
++++ b/chrome/browser/crb_containers/BUILD.gn
+@@ -53,6 +53,8 @@ source_set("crb_containers_ui") {
+     "container_opener.h",
+     "container_toolbar_button.cc",
+     "container_toolbar_button.h",
++    "downloads_ui.cc",
++    "downloads_ui.h",
+     "github_gist_sync.cc",
+     "github_gist_sync.h",
+     "google_drive_sync.cc",
+@@ -70,6 +72,8 @@ source_set("crb_containers_ui") {
+     "mcp_ui.cc",
+     "mcp_ui.h",
+     "mcp_webui_assets.h",
++    "multi_downloader.cc",
++    "multi_downloader.h",
+     "proxy_toolbar_button.cc",
+     "proxy_toolbar_button.h",
+     "proxy_ui.cc",
+diff --git a/chrome/browser/crb_containers/downloads_ui.cc b/chrome/browser/crb_containers/downloads_ui.cc
+new file mode 100644
+index 0000000000..6811ef3c16
+--- /dev/null
++++ b/chrome/browser/crb_containers/downloads_ui.cc
+@@ -0,0 +1,466 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/downloads_ui.h"
++
++#include <memory>
++#include <string>
++#include <string_view>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/memory/ref_counted_memory.h"
++#include "base/values.h"
++#include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/container_opener.h"
++#include "chrome/browser/crb_containers/m5_store.h"
++#include "chrome/browser/crb_containers/multi_downloader.h"
++#include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/browser/web_ui_message_handler.h"
++#include "services/network/public/mojom/content_security_policy.mojom.h"
++
++namespace crb_containers {
++
++namespace {
++
++inline constexpr char kDownloadsHtml[] = R"HTML(<!doctype html>
++<html lang="vi">
++<head>
++  <meta charset="utf-8">
++  <title>Tải xuống đa luồng</title>
++  <link rel="stylesheet" href="styles.css">
++</head>
++<body>
++  <div class="shell">
++    <header class="topbar">
++      <h1>
++        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="var(--accent)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
++        Tải xuống đa luồng
++      </h1>
++      <div class="top-right">
++        <a class="nav-pill" href="chrome://crb-home/">Trang chủ</a>
++        <div class="theme-seg">
++          <button type="button" data-theme="auto">Tự động</button>
++          <button type="button" data-theme="light">Sáng</button>
++          <button type="button" data-theme="dark">Tối</button>
++        </div>
++      </div>
++    </header>
++
++    <form id="dl-form" class="card add-card">
++      <div class="sec-head">
++        <strong>Thêm tác vụ tải mới</strong>
++        <span class="muted">Tự động chia tối đa 16 luồng và tải tiếp đúng vị trí khi gián đoạn</span>
++      </div>
++      <div class="add-grid">
++        <input id="f-url" type="text" placeholder="Dán liên kết tải (http/https)..." required>
++        <input id="f-name" type="text" placeholder="Tên tệp (tùy chọn)">
++        <button type="submit" class="save-btn">
++          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
++          Tải ngay
++        </button>
++      </div>
++    </form>
++
++    <div class="stats">
++      <div class="stat"><b id="st-active">0</b><span>Đang tải</span></div>
++      <div class="stat"><b id="st-speed">0 KB/s</b><span>Tốc độ tổng</span></div>
++      <div class="stat"><b id="st-done">0</b><span>Hoàn tất</span></div>
++      <div class="stat"><b id="st-paused">0</b><span>Tạm dừng / Lỗi</span></div>
++    </div>
++
++    <div class="card list-card">
++      <div id="dl-list" class="dl-list"></div>
++    </div>
++  </div>
++  <script src="app.js"></script>
++</body>
++</html>
++)HTML";
++
++inline constexpr char kDownloadsCss[] = R"CSS(
++* { box-sizing: border-box; }
++body { margin: 0; min-height: 100vh; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); display: flex; justify-content: center; padding: 20px 14px 40px; }
++.shell { width: 920px; max-width: 100%; display: flex; flex-direction: column; gap: 12px; }
++.topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
++.topbar h1 { margin: 0; font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
++.top-right { display: flex; align-items: center; gap: 8px; }
++.nav-pill { text-decoration: none; font-size: 12px; font-weight: 500; color: var(--text-2); background: var(--surface); border: 1px solid var(--border); padding: 5px 11px; border-radius: 8px; }
++.nav-pill:hover { border-color: var(--accent); color: var(--accent); }
++.theme-seg { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 8px; }
++.theme-seg button { border: none; background: transparent; color: var(--muted); padding: 4px 10px; border-radius: 6px; font-family: var(--font-ui); font-size: 12px; font-weight: 500; cursor: pointer; }
++.theme-seg button.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
++.card { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow); }
++.add-card { border-top-color: var(--green); }
++.list-card { border-top-color: #6366f1; }
++.sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
++.muted { color: var(--muted); font-size: 12px; }
++.add-grid { display: grid; grid-template-columns: 1fr 220px auto; gap: 8px; align-items: center; }
++@media (max-width: 720px) { .add-grid { grid-template-columns: 1fr; } }
++input[type="text"] { height: 35px; border: 1px solid var(--border-input); border-radius: 8px; padding: 0 11px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; outline: none; min-width: 0; }
++input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
++button { font-family: var(--font-ui); }
++.save-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 35px; border: none; background: var(--green); color: #fff; border-radius: 8px; padding: 0 14px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
++.save-btn:hover { background: var(--green-hover); }
++.primary { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 31px; border: none; background: var(--accent); color: #fff; border-radius: 8px; padding: 0 11px; font-size: 12px; font-weight: 600; cursor: pointer; }
++.primary:hover { background: var(--accent-hover); }
++.warn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 31px; border: 1px solid rgba(217,119,6,0.38); background: var(--amber-soft); color: var(--amber); border-radius: 8px; padding: 0 11px; font-size: 12px; font-weight: 600; cursor: pointer; }
++.warn:hover { background: var(--amber); color: #fff; }
++.folder { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 31px; border: 1px solid rgba(99,102,241,0.35); background: rgba(99,102,241,0.1); color: #4f46e5; border-radius: 8px; padding: 0 11px; font-size: 12px; font-weight: 600; cursor: pointer; }
++.folder:hover { background: #4f46e5; color: #fff; }
++:root[data-theme="dark"] .folder { color: #a5b4fc; border-color: rgba(165,180,252,0.35); }
++@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .folder { color: #a5b4fc; border-color: rgba(165,180,252,0.35); } }
++.danger { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 31px; border: 1px solid rgba(220,38,38,0.35); background: var(--red-soft); color: var(--red); border-radius: 8px; padding: 0 11px; font-size: 12px; font-weight: 600; cursor: pointer; }
++.danger:hover { background: var(--red); color: #fff; }
++.dl-actions svg { width: 13px; height: 13px; flex-shrink: 0; }
++.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
++@media (max-width: 680px) { .stats { grid-template-columns: repeat(2, 1fr); } }
++.stat { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 10px; padding: 10px; text-align: center; box-shadow: var(--shadow); }
++.stat:nth-child(1) { border-top-color: #2563eb; } .stat:nth-child(1) b { color: #2563eb; }
++.stat:nth-child(2) { border-top-color: #059669; } .stat:nth-child(2) b { color: #059669; }
++.stat:nth-child(3) { border-top-color: #6366f1; } .stat:nth-child(3) b { color: #6366f1; }
++.stat:nth-child(4) { border-top-color: #d97706; } .stat:nth-child(4) b { color: #d97706; }
++.stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
++.stat span { font-size: 11.5px; color: var(--muted); }
++.dl-list { display: flex; flex-direction: column; gap: 10px; }
++.dl-item { border: 1px solid var(--border); border-radius: 10px; padding: 12px 13px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
++.dl-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
++.dl-name { font-weight: 700; font-size: 13.5px; word-break: break-all; }
++.dl-meta { font-size: 11.5px; color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
++.badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
++.badge.completed { background: var(--green-soft); color: var(--green); }
++.badge.paused { background: var(--amber-soft); color: var(--amber); }
++.badge.error { background: var(--red-soft); color: var(--red); }
++.seg-bar { display: flex; gap: 2px; height: 10px; width: 100%; border-radius: 6px; overflow: hidden; }
++.seg { flex: 1; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; position: relative; }
++.seg-fill { height: 100%; background: var(--accent); transition: width 180ms linear; }
++.seg-fill.done { background: var(--green); }
++.dl-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
++.err-text { font-size: 11.5px; color: var(--red); background: var(--red-soft); padding: 5px 9px; border-radius: 7px; }
++.empty { text-align: center; color: var(--muted); padding: 26px 10px; font-size: 13px; }
++)CSS";
++
++inline constexpr char kDownloadsJs[] = R"JS(
++function send(action, payload = {}) {
++  chrome.send("crbDownloadsAction", [action, JSON.stringify(payload)]);
++}
++function fmtBytes(b) {
++  if (!b || b <= 0) return "0 B";
++  const u = ["B", "KB", "MB", "GB", "TB"];
++  const i = Math.min(u.length - 1, Math.floor(Math.log(b) / Math.log(1024)));
++  return (b / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1) + " " + u[i];
++}
++function fmtEta(rem, bps) {
++  if (!rem || rem <= 0 || !bps || bps <= 0) return "";
++  const s = Math.ceil(rem / bps);
++  if (s < 60) return s + "s";
++  const m = Math.floor(s / 60);
++  if (m < 60) return m + "m " + (s % 60) + "s";
++  return Math.floor(m / 60) + "h " + (m % 60) + "m";
++}
++function statusLabel(s, audioStage) {
++  if (s === "probing") return audioStage ? "Chuẩn bị âm thanh..." : "Đang kiểm tra...";
++  if (s === "downloading") return audioStage ? "Đang tải âm thanh" : "Đang tải";
++  if (s === "finalizing") return "Đang hoàn tất...";
++  if (s === "merging") return "Đang ghép hình & tiếng...";
++  if (s === "paused") return "Tạm dừng";
++  if (s === "completed") return "Hoàn tất";
++  return "Lỗi";
++}
++const ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
++const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
++const ICON_RETRY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>';
++const ICON_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
++const ICON_FOLDER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
++const ICON_TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
++function applyTheme(t) {
++  if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
++  else document.documentElement.removeAttribute("data-theme");
++  document.querySelectorAll(".theme-seg button").forEach((b) => b.classList.toggle("active", b.dataset.theme === t));
++}
++window.crbApplyTheme = applyTheme;
++
++window.crbReceiveDownloadsState = function (st) {
++  if (st.theme) applyTheme(st.theme);
++  document.getElementById("st-active").textContent = String(st.active_count || 0);
++  document.getElementById("st-speed").textContent = fmtBytes(st.total_speed || 0) + "/s";
++  document.getElementById("st-done").textContent = String(st.done_count || 0);
++  document.getElementById("st-paused").textContent = String(st.paused_count || 0);
++  const list = document.getElementById("dl-list");
++  list.innerHTML = "";
++  const tasks = st.tasks || [];
++  if (!tasks.length) {
++    const e = document.createElement("div");
++    e.className = "empty";
++    e.textContent = "Chưa có tác vụ tải nào. Dán liên kết ở trên hoặc bấm tải từ trình phát video.";
++    list.appendChild(e);
++    return;
++  }
++  for (const t of tasks) {
++    const card = document.createElement("div");
++    card.className = "dl-item";
++    const head = document.createElement("div");
++    head.className = "dl-head";
++    const left = document.createElement("div");
++    const name = document.createElement("div");
++    name.className = "dl-name";
++    name.textContent = t.filename;
++    const meta = document.createElement("div");
++    meta.className = "dl-meta";
++    const badge = document.createElement("span");
++    badge.className = "badge " + t.status;
++    badge.textContent = statusLabel(t.status, t.audio_stage);
++    meta.appendChild(badge);
++    const sz = document.createElement("span");
++    const pct = t.total_bytes > 0 ? Math.min(100, (t.downloaded_bytes * 100) / t.total_bytes).toFixed(1) + "%" : "";
++    sz.textContent = fmtBytes(t.downloaded_bytes) + (t.total_bytes > 0 ? " / " + fmtBytes(t.total_bytes) + " (" + pct + ")" : "");
++    meta.appendChild(sz);
++    const thr = document.createElement("span");
++    thr.textContent = t.connections + " luồng" + (t.range_supported ? "" : " (1 luồng)");
++    meta.appendChild(thr);
++    if (t.status === "downloading" && t.speed_bps > 0) {
++      const sp = document.createElement("span");
++      const eta = fmtEta(t.total_bytes - t.downloaded_bytes, t.speed_bps);
++      sp.textContent = fmtBytes(t.speed_bps) + "/s" + (eta ? " • còn " + eta : "");
++      meta.appendChild(sp);
++    }
++    left.appendChild(name);
++    left.appendChild(meta);
++    head.appendChild(left);
++
++    const actions = document.createElement("div");
++    actions.className = "dl-actions";
++    const mkBtn = (cls, icon, label, fn) => {
++      const b = document.createElement("button");
++      b.type = "button";
++      b.className = cls;
++      b.innerHTML = icon + "<span></span>";
++      b.querySelector("span").textContent = label;
++      b.onclick = fn;
++      return b;
++    };
++    if (t.status === "downloading" || t.status === "probing") {
++      actions.appendChild(mkBtn("warn", ICON_PAUSE, "Tạm dừng", () => send("pause", { id: t.id })));
++    } else if (t.status === "paused" || t.status === "error") {
++      actions.appendChild(mkBtn(
++        "primary",
++        t.status === "error" ? ICON_RETRY : ICON_PLAY,
++        t.status === "error" ? "Thử lại" : "Tải tiếp",
++        () => send("resume", { id: t.id })
++      ));
++    } else if (t.status === "completed") {
++      actions.appendChild(mkBtn("primary", ICON_OPEN, "Mở tệp", () => send("open", { id: t.id })));
++      actions.appendChild(mkBtn("folder", ICON_FOLDER, "Mở thư mục", () => send("show_folder", { id: t.id })));
++    }
++    actions.appendChild(mkBtn("danger", ICON_TRASH, "Xóa", () => send("remove", { id: t.id, delete_file: false })));
++    head.appendChild(actions);
++    card.appendChild(head);
++
++    const bar = document.createElement("div");
++    bar.className = "seg-bar";
++    const segs = (t.segments && t.segments.length) ? t.segments : [{ pct: t.status === "completed" ? 100 : 0, done: t.status === "completed" }];
++    for (const s of segs) {
++      const segEl = document.createElement("div"); segEl.className = "seg";
++      const fill = document.createElement("div");
++      fill.className = "seg-fill" + ((s.done || t.status === "completed") ? " done" : "");
++      fill.style.width = (t.status === "completed" ? 100 : Math.max(0, Math.min(100, s.pct || 0))) + "%";
++      segEl.appendChild(fill);
++      bar.appendChild(segEl);
++    }
++    card.appendChild(bar);
++
++    if (t.error) {
++      const err = document.createElement("div"); err.className = "err-text"; err.textContent = t.error;
++      card.appendChild(err);
++    }
++    list.appendChild(card);
++  }
++};
++
++document.querySelectorAll(".theme-seg button").forEach((b) => {
++  b.onclick = () => send("set_theme", { theme: b.dataset.theme });
++});
++
++document.getElementById("dl-form").onsubmit = (e) => {
++  e.preventDefault();
++  const url = document.getElementById("f-url").value.trim();
++  if (!url) return;
++  send("add", {
++    url,
++    filename: document.getElementById("f-name").value.trim(),
++    connections: 16,
++  });
++  document.getElementById("f-url").value = "";
++  document.getElementById("f-name").value = "";
++};
++
++// Support direct handoff from the built-in Video Downloader overlay.
++(function checkAutoQuery() {
++  const qs = new URLSearchParams(location.search);
++  const autoUrl = qs.get("url");
++  if (qs.get("auto") === "1" && autoUrl) {
++    send("add", {
++      url: autoUrl,
++      filename: qs.get("name") || "",
++      referer: qs.get("ref") || "",
++      audio_url: qs.get("audio") || "",
++      connections: 16,
++    });
++    history.replaceState(null, "", location.pathname);
++  }
++})();
++
++send("get_state");
++)JS";
++
++std::string_view StripQuery(std::string_view path) {
++  const size_t q = path.find('?');
++  return q == std::string_view::npos ? path : path.substr(0, q);
++}
++
++void HandleDownloadsResource(const std::string& path,
++                             content::WebUIDataSource::GotDataCallback cb) {
++  const std::string_view clean = StripQuery(path);
++  if (clean == "styles.css") {
++    const std::string css = std::string(kSharedThemeCss) + kDownloadsCss;
++    std::move(cb).Run(base::MakeRefCounted<base::RefCountedString>(css));
++    return;
++  }
++  if (clean == "app.js") {
++    std::move(cb).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
++        base::as_byte_span(std::string_view(kDownloadsJs))));
++    return;
++  }
++  std::move(cb).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
++      base::as_byte_span(std::string_view(kDownloadsHtml))));
++}
++
++bool ShouldHandleDownloads(const std::string& path) {
++  const std::string_view clean = StripQuery(path);
++  return clean.empty() || clean == "index.html" || clean == "styles.css" ||
++         clean == "app.js";
++}
++
++class DownloadsMessageHandler : public content::WebUIMessageHandler {
++ public:
++  ~DownloadsMessageHandler() override {
++    if (mgr_) mgr_->RemoveObserver(this);
++  }
++
++  void RegisterMessages() override {
++    theme_sub_ = RegisterThemeChangedCallback(base::BindRepeating(
++        &DownloadsMessageHandler::PushThemeOnly, base::Unretained(this)));
++    web_ui()->RegisterMessageCallback(
++        "crbDownloadsAction",
++        base::BindRepeating(&DownloadsMessageHandler::OnAction,
++                            base::Unretained(this)));
++  }
++
++ private:
++  void EnsureObserved() {
++    if (mgr_) return;
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) return;
++    mgr_ = MultiDownloadManager::GetForProfile(profile);
++    mgr_->AddObserver(this, base::BindRepeating(
++                                &DownloadsMessageHandler::PushState,
++                                weak_factory_.GetWeakPtr()));
++  }
++
++  void PushThemeOnly() {
++    if (!IsJavascriptAllowed()) return;
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) return;
++    CallJavascriptFunction("window.crbApplyTheme",
++                           base::Value(GetM5Config(profile->GetPath()).theme));
++  }
++
++  void PushState() {
++    if (!IsJavascriptAllowed() || !mgr_) return;
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) return;
++    base::DictValue snap = mgr_->GetSnapshotDict();
++    snap.Set("theme", GetM5Config(profile->GetPath()).theme);
++    CallJavascriptFunction("window.crbReceiveDownloadsState",
++                           base::Value(std::move(snap)));
++  }
++
++  void OnAction(const base::ListValue& args) {
++    if (args.size() < 2 || !args[0].is_string() || !args[1].is_string()) return;
++    AllowJavascript();
++    EnsureObserved();
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile || !mgr_) return;
++    const std::string& action = args[0].GetString();
++    auto parsed = base::JSONReader::Read(args[1].GetString(),
++                                         base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++    base::DictValue p;
++    if (parsed && parsed->is_dict()) p = std::move(*parsed).TakeDict();
++
++    if (action == "set_theme") {
++      if (const auto* t = p.FindString("theme")) {
++        SetM5Theme(profile->GetPath(), *t);
++        ApplyBrowserColorScheme(profile, *t);
++      }
++      PushThemeOnly();
++      return;
++    }
++    if (action == "get_state") {
++      PushState();
++      return;
++    }
++    if (action == "add") {
++      const std::string url = p.FindString("url") ? *p.FindString("url") : "";
++      const std::string name =
++          p.FindString("filename") ? *p.FindString("filename") : "";
++      const std::string ref =
++          p.FindString("referer") ? *p.FindString("referer") : "";
++      const std::string audio =
++          p.FindString("audio_url") ? *p.FindString("audio_url") : "";
++      const int conns = p.FindInt("connections").value_or(8);
++      mgr_->StartDownload(url, name, ref, audio, conns);
++      PushState();
++      return;
++    }
++    const std::string id = p.FindString("id") ? *p.FindString("id") : "";
++    if (id.empty()) return;
++    if (action == "pause") mgr_->PauseTask(id);
++    else if (action == "resume") mgr_->ResumeTask(id);
++    else if (action == "remove") {
++      mgr_->RemoveTask(id, p.FindBool("delete_file").value_or(false));
++    } else if (action == "open") mgr_->OpenTaskFile(id);
++    else if (action == "show_folder") mgr_->ShowTaskInFolder(id);
++    PushState();
++  }
++
++  raw_ptr<MultiDownloadManager> mgr_ = nullptr;
++  base::CallbackListSubscription theme_sub_;
++  base::WeakPtrFactory<DownloadsMessageHandler> weak_factory_{this};
++};
++
++}  // namespace
++
++CrbDownloadsUI::CrbDownloadsUI(content::WebUI* web_ui)
++    : content::WebUIController(web_ui) {
++  Profile* profile = Profile::FromWebUI(web_ui);
++  content::WebUIDataSource* source =
++      content::WebUIDataSource::CreateAndAdd(profile, kDownloadsHost);
++  source->SetRequestFilter(base::BindRepeating(&ShouldHandleDownloads),
++                           base::BindRepeating(&HandleDownloadsResource));
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::ScriptSrc,
++      "script-src 'self' 'unsafe-inline';");
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::StyleSrc,
++      "style-src 'self' 'unsafe-inline';");
++  source->DisableTrustedTypesCSP();
++  web_ui->AddMessageHandler(std::make_unique<DownloadsMessageHandler>());
++}
++
++CrbDownloadsUI::~CrbDownloadsUI() = default;
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/downloads_ui.h b/chrome/browser/crb_containers/downloads_ui.h
+new file mode 100644
+index 0000000000..ff04e7c2a6
+--- /dev/null
++++ b/chrome/browser/crb_containers/downloads_ui.h
+@@ -0,0 +1,36 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_DOWNLOADS_UI_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_DOWNLOADS_UI_H_
++
++#include "content/public/browser/web_ui_controller.h"
++#include "content/public/browser/webui_config.h"
++#include "content/public/common/url_constants.h"
++
++namespace crb_containers {
++
++inline constexpr char kDownloadsHost[] = "crb-downloads";
++inline constexpr char kDownloadsUrl[] = "chrome://crb-downloads/";
++
++class CrbDownloadsUI;
++
++class CrbDownloadsUIConfig
++    : public content::DefaultWebUIConfig<CrbDownloadsUI> {
++ public:
++  CrbDownloadsUIConfig()
++      : DefaultWebUIConfig(content::kChromeUIScheme, kDownloadsHost) {}
++};
++
++class CrbDownloadsUI : public content::WebUIController {
++ public:
++  explicit CrbDownloadsUI(content::WebUI* web_ui);
++  CrbDownloadsUI(const CrbDownloadsUI&) = delete;
++  CrbDownloadsUI& operator=(const CrbDownloadsUI&) = delete;
++  ~CrbDownloadsUI() override;
++};
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_DOWNLOADS_UI_H_
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index f4f4f7ded7..4df5585b78 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -71,6 +71,7 @@ inline constexpr char kHomeHtml[] = R"HTML(<!doctype html>
+       <a href="chrome://crb-sessions/">Phiên</a>
+       <a href="chrome://crb-proxy/">Proxy</a>
+       <a href="chrome://crb-cookies/">Cookie</a>
++      <a href="chrome://crb-downloads/">Tải xuống</a>
+       <a href="chrome://crb-shield/">Chặn QC</a>
+       <a href="chrome://crb-memory/">Bộ nhớ</a>
+       <a href="chrome://crb-sync/">Đồng bộ</a>
+@@ -129,6 +130,7 @@ body { margin: 0; min-height: 100vh; font-family: var(--font-ui); color: var(--t
+ .quick-pills a[href*="crb-sessions"]::before { background: #2563eb; }
+ .quick-pills a[href*="crb-proxy"]::before { background: #0ea5e9; }
+ .quick-pills a[href*="crb-cookies"]::before { background: #d97706; }
++.quick-pills a[href*="crb-downloads"]::before { background: #0284c7; }
+ .quick-pills a[href*="crb-shield"]::before { background: #059669; }
+ .quick-pills a[href*="crb-memory"]::before { background: #6366f1; }
+ .quick-pills a[href*="crb-sync"]::before { background: #10b981; }
+diff --git a/chrome/browser/crb_containers/multi_downloader.cc b/chrome/browser/crb_containers/multi_downloader.cc
+new file mode 100644
+index 0000000000..928328d5cb
+--- /dev/null
++++ b/chrome/browser/crb_containers/multi_downloader.cc
+@@ -0,0 +1,1150 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/multi_downloader.h"
++
++#include <algorithm>
++#include <cmath>
++#include <utility>
++
++#include "base/command_line.h"
++#include "base/files/file.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/no_destructor.h"
++#include "base/path_service.h"
++#include "base/process/launch.h"
++#include "base/strings/escape.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/thread_pool.h"
++#include "base/time/time.h"
++#include "base/uuid.h"
++#include "build/build_config.h"
++#include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/storage_partition.h"
++#include "net/http/http_request_headers.h"
++#include "net/http/http_response_headers.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/cpp/simple_url_loader_stream_consumer.h"
++#include "services/network/public/mojom/url_response_head.mojom.h"
++#include "url/gurl.h"
++
++#if BUILDFLAG(IS_WIN)
++#include <windows.h>
++#include <shellapi.h>
++#endif
++
++namespace crb_containers {
++
++namespace {
++
++constexpr int64_t kMinMultiSegBytes = 512 * 1024;  // 512 KB
++constexpr int kMaxRetriesPerSegment = 5;
++constexpr int64_t kSaveIntervalMs = 500;
++
++int AutoSelectConnections(int64_t total_bytes) {
++  if (total_bytes >= 16LL * 1024 * 1024) return 16;
++  if (total_bytes >= 1LL * 1024 * 1024) return 8;
++  if (total_bytes >= kMinMultiSegBytes) return 4;
++  return 1;
++}
++
++std::string SanitizeFilename(std::string name) {
++  for (char& ch : name) {
++    if (ch == '\\' || ch == '/' || ch == ':' || ch == '*' || ch == '?' ||
++        ch == '"' || ch == '<' || ch == '>' || ch == '|' ||
++        static_cast<unsigned char>(ch) < 0x20) {
++      ch = '_';
++    }
++  }
++  base::TrimWhitespaceASCII(name, base::TRIM_ALL, &name);
++  while (!name.empty() && (name.back() == '.' || name.back() == ' ')) {
++    name.pop_back();
++  }
++  if (name.empty()) name = "download.bin";
++  if (name.size() > 140) {
++    const size_t dot = name.rfind('.');
++    if (dot != std::string::npos && name.size() - dot <= 10) {
++      const std::string ext = name.substr(dot);
++      name = name.substr(0, 140 - ext.size()) + ext;
++    } else {
++      name.resize(140);
++    }
++  }
++  return name;
++}
++
++std::string FilenameFromContentDisposition(const std::string& cd) {
++  if (cd.empty()) return "";
++  std::string lower = base::ToLowerASCII(cd);
++  size_t pos = lower.find("filename*=");
++  if (pos != std::string::npos) {
++    std::string val = cd.substr(pos + 10);
++    const size_t semi = val.find(';');
++    if (semi != std::string::npos) val.resize(semi);
++    base::TrimWhitespaceASCII(val, base::TRIM_ALL, &val);
++    const size_t q = val.find("''");
++    if (q != std::string::npos) val = val.substr(q + 2);
++    if (val.size() >= 2 && val.front() == '"' && val.back() == '"') {
++      val = val.substr(1, val.size() - 2);
++    }
++    return SanitizeFilename(base::UnescapeURLComponent(
++        val, base::UnescapeRule::SPACES |
++                 base::UnescapeRule::URL_SPECIAL_CHARS_EXCEPT_PATH_SEPARATORS));
++  }
++  pos = lower.find("filename=");
++  if (pos != std::string::npos) {
++    std::string val = cd.substr(pos + 9);
++    const size_t semi = val.find(';');
++    if (semi != std::string::npos) val.resize(semi);
++    base::TrimWhitespaceASCII(val, base::TRIM_ALL, &val);
++    if (val.size() >= 2 && val.front() == '"' && val.back() == '"') {
++      val = val.substr(1, val.size() - 2);
++    }
++    return SanitizeFilename(val);
++  }
++  return "";
++}
++
++std::string FilenameFromUrl(const std::string& url_str,
++                            const std::string& content_type) {
++  GURL url(url_str);
++  std::string raw;
++  if (url.is_valid()) {
++    raw = url.ExtractFileName();
++    raw = base::UnescapeURLComponent(
++        raw, base::UnescapeRule::SPACES |
++                 base::UnescapeRule::URL_SPECIAL_CHARS_EXCEPT_PATH_SEPARATORS);
++  }
++  raw = SanitizeFilename(raw);
++  if (raw == "download.bin" || raw == "videoplayback" ||
++      raw.find('.') == std::string::npos) {
++    std::string ext = ".bin";
++    const std::string ct = base::ToLowerASCII(content_type);
++    if (ct.find("video/mp4") != std::string::npos) ext = ".mp4";
++    else if (ct.find("video/webm") != std::string::npos) ext = ".webm";
++    else if (ct.find("audio/mp4") != std::string::npos) ext = ".m4a";
++    else if (ct.find("audio/mpeg") != std::string::npos) ext = ".mp3";
++    else if (ct.find("application/zip") != std::string::npos) ext = ".zip";
++    else if (ct.find("application/pdf") != std::string::npos) ext = ".pdf";
++    if (raw == "download.bin") raw = "download" + ext;
++    else if (raw.find('.') == std::string::npos) raw += ext;
++  }
++  return raw;
++}
++
++int64_t ParseTotalFromContentRange(const std::string& cr) {
++  const size_t slash = cr.rfind('/');
++  if (slash == std::string::npos) return 0;
++  std::string tail = cr.substr(slash + 1);
++  base::TrimWhitespaceASCII(tail, base::TRIM_ALL, &tail);
++  if (tail == "*") return 0;
++  int64_t total = 0;
++  return base::StringToInt64(tail, &total) && total > 0 ? total : 0;
++}
++
++bool WriteChunkAtOffset(const base::FilePath& path,
++                        int64_t offset,
++                        std::string data) {
++  base::CreateDirectory(path.DirName());
++  base::File file(path,
++                  base::File::FLAG_OPEN_ALWAYS | base::File::FLAG_WRITE);
++  if (!file.IsValid()) return false;
++  auto span = base::as_byte_span(data);
++  const std::optional<size_t> written = file.Write(offset, span);
++  return written.has_value() && *written == span.size();
++}
++
++base::FilePath FindFfmpegExe() {
++#if BUILDFLAG(IS_WIN)
++  wchar_t found[MAX_PATH] = {0};
++  if (::SearchPathW(nullptr, L"ffmpeg.exe", nullptr, MAX_PATH, found, nullptr) >
++      0) {
++    return base::FilePath(found);
++  }
++  const base::FilePath local_app =
++      base::FilePath(L"C:\\Users\\Admin\\AppData\\Local\\Microsoft\\WinGet\\Links\\ffmpeg.exe");
++  if (base::PathExists(local_app)) return local_app;
++#endif
++  return base::FilePath();
++}
++
++}  // namespace
++
++struct MultiDownloadManager::ActiveSegment
++    : public network::SimpleURLLoaderStreamConsumer {
++  ActiveSegment(base::WeakPtr<MultiDownloadManager> owner_in,
++                std::string task_id_in,
++                size_t seg_idx_in,
++                base::FilePath target_in,
++                int64_t initial_offset_in,
++                scoped_refptr<base::SequencedTaskRunner> runner_in)
++      : owner(std::move(owner_in)),
++        task_id(std::move(task_id_in)),
++        seg_idx(seg_idx_in),
++        target_path(std::move(target_in)),
++        next_offset(initial_offset_in),
++        file_runner(std::move(runner_in)) {}
++
++  ~ActiveSegment() override = default;
++
++  void OnDataReceived(std::string_view string_piece,
++                      base::OnceClosure resume) override {
++    if (string_piece.empty()) {
++      std::move(resume).Run();
++      return;
++    }
++    std::string chunk(string_piece);
++    const int64_t write_off = next_offset;
++    const int64_t len = static_cast<int64_t>(chunk.size());
++    next_offset += len;
++    pending_writes++;
++    file_runner->PostTaskAndReplyWithResult(
++        FROM_HERE,
++        base::BindOnce(&WriteChunkAtOffset, target_path, write_off,
++                       std::move(chunk)),
++        base::BindOnce(
++            [](base::WeakPtr<MultiDownloadManager> mgr, std::string tid,
++               size_t sidx, int64_t written, base::OnceClosure cb, bool ok) {
++              if (!mgr) return;
++              mgr->OnSegmentDataWritten(tid, sidx, written, ok, std::move(cb));
++            },
++            owner, task_id, seg_idx, len, std::move(resume)));
++  }
++
++  void OnComplete(bool success) override {
++    stream_ended = true;
++    stream_success = success;
++    stream_net_error = loader ? loader->NetError() : -1;
++    if (owner) owner->MaybeCompleteSegment(task_id, seg_idx);
++  }
++
++  void OnRetry(base::OnceClosure start_retry) override {
++    std::move(start_retry).Run();
++  }
++
++  base::WeakPtr<MultiDownloadManager> owner;
++  std::string task_id;
++  size_t seg_idx = 0;
++  base::FilePath target_path;
++  int64_t next_offset = 0;
++  int http_status = 0;
++  int pending_writes = 0;
++  bool stream_ended = false;
++  bool stream_success = false;
++  int stream_net_error = 0;
++  scoped_refptr<base::SequencedTaskRunner> file_runner;
++  std::unique_ptr<network::SimpleURLLoader> loader;
++};
++
++struct MultiDownloadManager::TaskRuntime {
++  std::unique_ptr<network::SimpleURLLoader> probe_loader;
++  std::map<size_t, std::unique_ptr<ActiveSegment>> active_segments;
++  int64_t last_bytes_sample = 0;
++  int64_t last_sample_ms = 0;
++  bool is_audio_phase = false;
++};
++
++// static
++MultiDownloadManager* MultiDownloadManager::GetForProfile(Profile* profile) {
++  static base::NoDestructor<std::map<Profile*, std::unique_ptr<MultiDownloadManager>>>
++      g_instances;
++  auto it = g_instances->find(profile);
++  if (it != g_instances->end()) return it->second.get();
++  auto mgr = std::make_unique<MultiDownloadManager>(profile);
++  auto* ptr = mgr.get();
++  (*g_instances)[profile] = std::move(mgr);
++  return ptr;
++}
++
++MultiDownloadManager::MultiDownloadManager(Profile* profile)
++    : profile_(profile),
++      file_runner_(base::ThreadPool::CreateSequencedTaskRunner(
++          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
++           base::TaskShutdownBehavior::BLOCK_SHUTDOWN})) {
++  LoadState();
++  speed_timer_.Start(FROM_HERE, base::Milliseconds(500),
++                     base::BindRepeating(&MultiDownloadManager::OnSpeedTick,
++                                         weak_factory_.GetWeakPtr()));
++}
++
++MultiDownloadManager::~MultiDownloadManager() {
++  SaveState();
++}
++
++void MultiDownloadManager::AddObserver(void* key, StateCallback cb) {
++  observers_[key] = std::move(cb);
++}
++
++void MultiDownloadManager::RemoveObserver(void* key) {
++  observers_.erase(key);
++}
++
++base::FilePath MultiDownloadManager::GetStateFilePath() const {
++  return profile_->GetPath().AppendASCII("crb_downloads").AppendASCII("state.json");
++}
++
++base::FilePath MultiDownloadManager::GetDownloadsDir() const {
++  base::FilePath home;
++#if BUILDFLAG(IS_WIN)
++  base::PathService::Get(base::DIR_USER_DESKTOP, &home);
++  if (!home.empty()) {
++    base::FilePath dl = home.DirName().AppendASCII("Downloads");
++    if (base::PathExists(dl)) return dl;
++  }
++#endif
++  base::PathService::Get(base::DIR_HOME, &home);
++  return home.AppendASCII("Downloads");
++}
++
++base::FilePath MultiDownloadManager::MakeUniquePath(
++    const std::string& desired_name) const {
++  const base::FilePath dir = GetDownloadsDir();
++  const std::string clean = SanitizeFilename(desired_name);
++  base::FilePath candidate = dir.AppendUTF8(clean);
++  if (!base::PathExists(candidate) &&
++      !base::PathExists(candidate.AddExtensionASCII("crbpart"))) {
++    return candidate;
++  }
++  const size_t dot = clean.rfind('.');
++  const std::string stem = dot == std::string::npos ? clean : clean.substr(0, dot);
++  const std::string ext = dot == std::string::npos ? "" : clean.substr(dot);
++  for (int i = 1; i < 1000; ++i) {
++    base::FilePath alt =
++        dir.AppendUTF8(stem + " (" + base::NumberToString(i) + ")" + ext);
++    if (!base::PathExists(alt) &&
++        !base::PathExists(alt.AddExtensionASCII("crbpart"))) {
++      return alt;
++    }
++  }
++  return dir.AppendUTF8(
++      stem + "_" +
++      base::NumberToString(base::Time::Now().InMillisecondsSinceUnixEpoch()) +
++      ext);
++}
++
++void MultiDownloadManager::LoadState() {
++  std::string raw;
++  if (!base::ReadFileToString(GetStateFilePath(), &raw) || raw.empty()) return;
++  auto parsed =
++      base::JSONReader::Read(raw, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++  if (!parsed || !parsed->is_list()) return;
++  for (const auto& item : parsed->GetList()) {
++    if (!item.is_dict()) continue;
++    const auto& d = item.GetDict();
++    DownloadTaskInfo t;
++    if (auto* s = d.FindString("id")) t.id = *s;
++    if (auto* s = d.FindString("url")) t.url = *s;
++    if (auto* s = d.FindString("audio_url")) t.audio_url = *s;
++    if (auto* s = d.FindString("referer")) t.referer = *s;
++    if (auto* s = d.FindString("filename")) t.filename = *s;
++    if (auto* s = d.FindString("save_path")) t.save_path = base::FilePath::FromUTF8Unsafe(*s);
++    if (auto* s = d.FindString("part_path")) t.part_path = base::FilePath::FromUTF8Unsafe(*s);
++    if (auto* s = d.FindString("audio_part_path")) {
++      t.audio_part_path = base::FilePath::FromUTF8Unsafe(*s);
++    }
++    if (auto* s = d.FindString("status")) t.status = *s;
++    if (auto* s = d.FindString("error")) t.error = *s;
++    if (auto* s = d.FindString("etag")) t.etag = *s;
++    if (auto* s = d.FindString("last_modified")) t.last_modified = *s;
++    if (auto v = d.FindDouble("total_bytes")) t.total_bytes = static_cast<int64_t>(*v);
++    if (auto v = d.FindDouble("downloaded_bytes")) t.downloaded_bytes = static_cast<int64_t>(*v);
++    if (auto v = d.FindInt("connections")) t.connections = std::clamp(*v, 1, 16);
++    if (auto v = d.FindBool("range_supported")) t.range_supported = *v;
++    if (auto v = d.FindDouble("created_ms")) t.created_ms = static_cast<int64_t>(*v);
++    if (const auto* segs = d.FindList("segments")) {
++      for (const auto& sv : *segs) {
++        if (!sv.is_dict()) continue;
++        const auto& sd = sv.GetDict();
++        DownloadSegment seg;
++        if (auto v = sd.FindDouble("start")) seg.start = static_cast<int64_t>(*v);
++        if (auto v = sd.FindDouble("end")) seg.end = static_cast<int64_t>(*v);
++        if (auto v = sd.FindDouble("downloaded")) seg.downloaded = static_cast<int64_t>(*v);
++        if (auto v = sd.FindBool("done")) seg.done = *v;
++        t.segments.push_back(seg);
++      }
++    }
++    // Any in-flight task after restart becomes cleanly resumable.
++    if (t.status == "downloading" || t.status == "probing" ||
++        t.status == "merging") {
++      t.status = "paused";
++      t.error = "Đã tạm dừng khi đóng trình duyệt — bấm Tải tiếp để nối tiếp.";
++    }
++    if (!t.id.empty() && !t.url.empty()) {
++      tasks_.push_back(std::move(t));
++    }
++  }
++}
++
++void MultiDownloadManager::SaveState() {
++  last_save_ms_ = base::Time::Now().InMillisecondsSinceUnixEpoch();
++  base::ListValue list;
++  for (const auto& t : tasks_) {
++    base::DictValue d;
++    d.Set("id", t.id);
++    d.Set("url", t.url);
++    d.Set("audio_url", t.audio_url);
++    d.Set("referer", t.referer);
++    d.Set("filename", t.filename);
++    d.Set("save_path", t.save_path.AsUTF8Unsafe());
++    d.Set("part_path", t.part_path.AsUTF8Unsafe());
++    d.Set("audio_part_path", t.audio_part_path.AsUTF8Unsafe());
++    d.Set("status", t.status);
++    d.Set("error", t.error);
++    d.Set("etag", t.etag);
++    d.Set("last_modified", t.last_modified);
++    d.Set("total_bytes", static_cast<double>(t.total_bytes));
++    d.Set("downloaded_bytes", static_cast<double>(t.downloaded_bytes));
++    d.Set("connections", t.connections);
++    d.Set("range_supported", t.range_supported);
++    d.Set("created_ms", static_cast<double>(t.created_ms));
++    base::ListValue segs;
++    for (const auto& s : t.segments) {
++      base::DictValue sd;
++      sd.Set("start", static_cast<double>(s.start));
++      sd.Set("end", static_cast<double>(s.end));
++      sd.Set("downloaded", static_cast<double>(s.downloaded));
++      sd.Set("done", s.done);
++      segs.Append(std::move(sd));
++    }
++    d.Set("segments", std::move(segs));
++    list.Append(std::move(d));
++  }
++  std::string json;
++  base::JSONWriter::WriteWithOptions(
++      list, base::JSONWriter::OPTIONS_PRETTY_PRINT, &json);
++  const base::FilePath dst = GetStateFilePath();
++  file_runner_->PostTask(
++      FROM_HERE, base::BindOnce(
++                     [](base::FilePath p, std::string data) {
++                       base::CreateDirectory(p.DirName());
++                       base::WriteFile(p, data);
++                     },
++                     dst, std::move(json)));
++}
++
++void MultiDownloadManager::NotifyObservers() {
++  for (auto& [k, cb] : observers_) {
++    if (cb) cb.Run();
++  }
++}
++
++void MultiDownloadManager::OnSpeedTick() {
++  const int64_t now = base::Time::Now().InMillisecondsSinceUnixEpoch();
++  bool any_active = false;
++  for (auto& t : tasks_) {
++    if (t.status != "downloading") {
++      t.speed_bps = 0.0;
++      continue;
++    }
++    any_active = true;
++    auto& rt = runtimes_[t.id];
++    if (!rt) continue;
++    int64_t cur = 0;
++    for (const auto& s : t.segments) cur += s.downloaded;
++    t.downloaded_bytes = cur;
++    if (rt->last_sample_ms > 0 && now > rt->last_sample_ms) {
++      const double dt = (now - rt->last_sample_ms) / 1000.0;
++      const double inst = std::max(0.0, (cur - rt->last_bytes_sample) / dt);
++      t.speed_bps = t.speed_bps <= 0.0 ? inst : (t.speed_bps * 0.55 + inst * 0.45);
++    }
++    rt->last_bytes_sample = cur;
++    rt->last_sample_ms = now;
++  }
++  if (any_active) {
++    if (now - last_save_ms_ >= kSaveIntervalMs) SaveState();
++    NotifyObservers();
++  }
++}
++
++std::string MultiDownloadManager::StartDownload(
++    const std::string& url,
++    const std::string& filename_hint,
++    const std::string& referer,
++    const std::string& audio_url,
++    int connections) {
++  GURL gurl(url);
++  if (!gurl.is_valid() || !gurl.SchemeIsHTTPOrHTTPS()) return "";
++
++  DownloadTaskInfo t;
++  t.id = base::Uuid::GenerateRandomV4().AsLowercaseString();
++  t.url = gurl.spec();
++  t.audio_url = audio_url;
++  t.referer = referer;
++  t.filename = filename_hint.empty() ? "" : SanitizeFilename(filename_hint);
++  t.connections = std::clamp(connections, 1, 16);
++  t.status = "probing";
++  t.created_ms = base::Time::Now().InMillisecondsSinceUnixEpoch();
++  tasks_.insert(tasks_.begin(), std::move(t));
++  const std::string id = tasks_.front().id;
++  runtimes_[id] = std::make_unique<TaskRuntime>();
++  SaveState();
++  NotifyObservers();
++  ProbeTask(id);
++  return id;
++}
++
++void MultiDownloadManager::ProbeTask(const std::string& id) {
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end()) return;
++  auto* sp = profile_->GetDefaultStoragePartition();
++  if (!sp || !sp->GetURLLoaderFactoryForBrowserProcess()) {
++    it->status = "error";
++    it->error = "Không khởi tạo được kết nối mạng.";
++    SaveState();
++    NotifyObservers();
++    return;
++  }
++  auto& rt = runtimes_[id];
++  if (!rt) rt = std::make_unique<TaskRuntime>();
++
++  const bool is_audio = it->audio_stage && !it->audio_url.empty();
++  const std::string target_url = is_audio ? it->audio_url : it->url;
++
++  auto req = std::make_unique<network::ResourceRequest>();
++  req->url = GURL(target_url);
++  req->method = "GET";
++  req->credentials_mode = network::mojom::CredentialsMode::kInclude;
++  req->headers.SetHeader(net::HttpRequestHeaders::kAcceptEncoding, "identity");
++  req->headers.SetHeader("Range", "bytes=0-0");
++  if (!it->referer.empty()) {
++    req->referrer = GURL(it->referer);
++  }
++
++  rt->probe_loader = network::SimpleURLLoader::Create(std::move(req),
++                                                      MISSING_TRAFFIC_ANNOTATION);
++  rt->probe_loader->SetAllowHttpErrorResults(true);
++  rt->probe_loader->SetOnResponseStartedCallback(base::BindOnce(
++      [](base::WeakPtr<MultiDownloadManager> self, std::string tid, bool audio,
++         const GURL& /*final_url*/,
++         const network::mojom::URLResponseHead& head) {
++        if (!self) return;
++        int64_t status = head.headers ? head.headers->response_code() : 0;
++        std::string cr, cl, ar, etag, lm, cd, ct;
++        if (head.headers) {
++          head.headers->EnumerateHeader(nullptr, "Content-Range", &cr);
++          head.headers->EnumerateHeader(nullptr, "Content-Length", &cl);
++          head.headers->EnumerateHeader(nullptr, "Accept-Ranges", &ar);
++          head.headers->EnumerateHeader(nullptr, "ETag", &etag);
++          head.headers->EnumerateHeader(nullptr, "Last-Modified", &lm);
++          head.headers->EnumerateHeader(nullptr, "Content-Disposition", &cd);
++          head.headers->EnumerateHeader(nullptr, "Content-Type", &ct);
++        }
++        self->OnProbeResponse(tid, audio, status, std::move(cr), std::move(cl),
++                              std::move(ar), std::move(etag), std::move(lm),
++                              std::move(cd), std::move(ct));
++      },
++      weak_factory_.GetWeakPtr(), id, is_audio));
++  rt->probe_loader->DownloadHeadersOnly(
++      sp->GetURLLoaderFactoryForBrowserProcess().get(),
++      base::BindOnce(
++          [](base::WeakPtr<MultiDownloadManager> self, std::string tid,
++             bool audio, scoped_refptr<net::HttpResponseHeaders> /*h*/) {
++            if (self) self->OnProbeFallbackDone(tid, audio);
++          },
++          weak_factory_.GetWeakPtr(), id, is_audio));
++}
++
++void MultiDownloadManager::OnProbeResponse(const std::string& id,
++                                           bool is_audio_probe,
++                                           int64_t status_code,
++                                           std::string content_range,
++                                           std::string content_length,
++                                           std::string accept_ranges,
++                                           std::string etag,
++                                           std::string last_modified,
++                                           std::string content_disposition,
++                                           std::string content_type) {
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end() || it->status != "probing") return;
++  auto& rt = runtimes_[id];
++  if (rt) rt->probe_loader.reset();
++
++  if (status_code >= 400 && status_code != 416) {
++    it->status = "error";
++    it->error = "Máy chủ từ chối (HTTP " + base::NumberToString(status_code) + ").";
++    SaveState();
++    NotifyObservers();
++    return;
++  }
++
++  int64_t total = 0;
++  bool supports_range = false;
++  if (status_code == 206) {
++    supports_range = true;
++    total = ParseTotalFromContentRange(content_range);
++  } else {
++    base::StringToInt64(content_length, &total);
++    supports_range =
++        base::ToLowerASCII(accept_ranges).find("bytes") != std::string::npos;
++  }
++
++  if (!is_audio_probe) {
++    if (it->filename.empty()) {
++      std::string fn = FilenameFromContentDisposition(content_disposition);
++      if (fn.empty()) fn = FilenameFromUrl(it->url, content_type);
++      it->filename = fn;
++    }
++    if (it->save_path.empty()) {
++      it->save_path = MakeUniquePath(it->filename);
++      it->part_path = it->audio_url.empty()
++                          ? it->save_path.AddExtensionASCII("crbpart")
++                          : it->save_path.AddExtensionASCII("video.crbpart");
++      if (!it->audio_url.empty()) {
++        it->audio_part_path = it->save_path.AddExtensionASCII("audio.crbpart");
++      }
++    }
++    it->etag = etag;
++    it->last_modified = last_modified;
++    it->total_bytes = total;
++    it->range_supported = supports_range && total >= kMinMultiSegBytes;
++  } else {
++    it->audio_total_bytes = total;
++    it->audio_downloaded_bytes = 0;
++  }
++
++  it->segments.clear();
++  const int auto_conns = AutoSelectConnections(total);
++  if (supports_range && total >= kMinMultiSegBytes && auto_conns > 1) {
++    it->connections = auto_conns;
++    const int64_t chunk = total / auto_conns;
++    for (int i = 0; i < auto_conns; ++i) {
++      DownloadSegment s;
++      s.start = i * chunk;
++      s.end = (i == auto_conns - 1) ? (total - 1) : ((i + 1) * chunk - 1);
++      it->segments.push_back(s);
++    }
++  } else {
++    it->connections = 1;
++    DownloadSegment s;
++    s.start = 0;
++    s.end = total > 0 ? (total - 1) : -1;
++    it->segments.push_back(s);
++  }
++  it->downloaded_bytes = 0;
++  it->status = "downloading";
++  it->error.clear();
++  SaveState();
++  NotifyObservers();
++  StartSegments(id);
++}
++
++void MultiDownloadManager::OnProbeFallbackDone(const std::string& id,
++                                               bool /*is_audio_probe*/) {
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end() || it->status != "probing") return;
++  auto& rt = runtimes_[id];
++  if (rt) rt->probe_loader.reset();
++  // Fallback cleanly to single-stream download without Range.
++  if (it->filename.empty()) it->filename = FilenameFromUrl(it->url, "");
++  if (it->save_path.empty()) {
++    it->save_path = MakeUniquePath(it->filename);
++    it->part_path = it->save_path.AddExtensionASCII("crbpart");
++  }
++  it->range_supported = false;
++  it->segments.clear();
++  DownloadSegment s;
++  s.start = 0;
++  s.end = -1;
++  it->segments.push_back(s);
++  it->status = "downloading";
++  SaveState();
++  NotifyObservers();
++  StartSegments(id);
++}
++
++void MultiDownloadManager::StartSegments(const std::string& id) {
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end()) return;
++  for (size_t i = 0; i < it->segments.size(); ++i) {
++    if (!it->segments[i].done) {
++      LaunchSegment(id, i);
++    }
++  }
++}
++
++void MultiDownloadManager::LaunchSegment(const std::string& id,
++                                         size_t seg_idx) {
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end() || it->status != "downloading" ||
++      seg_idx >= it->segments.size()) {
++    return;
++  }
++  auto* sp = profile_->GetDefaultStoragePartition();
++  if (!sp || !sp->GetURLLoaderFactoryForBrowserProcess()) return;
++
++  const auto& seg = it->segments[seg_idx];
++  const int64_t offset = seg.start + seg.downloaded;
++  if (seg.end >= 0 && offset > seg.end) {
++    it->segments[seg_idx].done = true;
++    CheckTaskCompletion(id);
++    return;
++  }
++
++  auto& rt = runtimes_[id];
++  if (!rt) rt = std::make_unique<TaskRuntime>();
++  const bool is_audio = it->audio_stage && !it->audio_url.empty();
++  const std::string url = is_audio ? it->audio_url : it->url;
++  const base::FilePath dst = is_audio ? it->audio_part_path : it->part_path;
++
++  auto req = std::make_unique<network::ResourceRequest>();
++  req->url = GURL(url);
++  req->method = "GET";
++  req->credentials_mode = network::mojom::CredentialsMode::kInclude;
++  req->headers.SetHeader(net::HttpRequestHeaders::kAcceptEncoding, "identity");
++  if (!it->referer.empty()) req->referrer = GURL(it->referer);
++
++  if (it->segments.size() > 1 || seg.downloaded > 0) {
++    std::string range_hdr = "bytes=" + base::NumberToString(offset) + "-";
++    if (seg.end >= 0) range_hdr += base::NumberToString(seg.end);
++    req->headers.SetHeader("Range", range_hdr);
++    if (seg.downloaded > 0) {
++      if (!it->etag.empty()) req->headers.SetHeader("If-Range", it->etag);
++      else if (!it->last_modified.empty()) {
++        req->headers.SetHeader("If-Range", it->last_modified);
++      }
++    }
++  }
++
++  auto active = std::make_unique<ActiveSegment>(
++      weak_factory_.GetWeakPtr(), id, seg_idx, dst, offset, file_runner_);
++  active->loader = network::SimpleURLLoader::Create(std::move(req),
++                                                    MISSING_TRAFFIC_ANNOTATION);
++  active->loader->SetOnResponseStartedCallback(base::BindOnce(
++      [](base::WeakPtr<MultiDownloadManager> self, std::string tid, size_t sidx,
++         const GURL& /*url*/, const network::mojom::URLResponseHead& head) {
++        if (!self) return;
++        const int code = head.headers ? head.headers->response_code() : 0;
++        self->OnSegmentResponse(tid, sidx, code);
++      },
++      weak_factory_.GetWeakPtr(), id, seg_idx));
++
++  ActiveSegment* raw_active = active.get();
++  rt->active_segments[seg_idx] = std::move(active);
++  raw_active->loader->DownloadAsStream(
++      sp->GetURLLoaderFactoryForBrowserProcess().get(), raw_active);
++}
++
++void MultiDownloadManager::OnSegmentResponse(const std::string& id,
++                                             size_t seg_idx,
++                                             int http_status) {
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end() || seg_idx >= it->segments.size()) return;
++  auto& rt = runtimes_[id];
++  if (rt && rt->active_segments.count(seg_idx)) {
++    rt->active_segments[seg_idx]->http_status = http_status;
++  }
++  // If resuming with Range and server returns 200 (changed file / no Range),
++  // restart cleanly as single stream to avoid corrupting partial file.
++  if (http_status == 200 &&
++      (it->segments.size() > 1 || it->segments[seg_idx].downloaded > 0)) {
++    StopTaskLoaders(id);
++    it->range_supported = false;
++    it->segments.clear();
++    DownloadSegment s;
++    s.start = 0;
++    s.end = it->total_bytes > 0 ? (it->total_bytes - 1) : -1;
++    it->segments.push_back(s);
++    it->downloaded_bytes = 0;
++    it->error = "Tệp nguồn thay đổi — đang tải lại từ đầu an toàn.";
++    SaveState();
++    NotifyObservers();
++    LaunchSegment(id, 0);
++  }
++}
++
++void MultiDownloadManager::OnSegmentDataWritten(const std::string& id,
++                                                size_t seg_idx,
++                                                int64_t bytes_written,
++                                                bool write_ok,
++                                                base::OnceClosure resume) {
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end() || seg_idx >= it->segments.size() ||
++      it->status != "downloading") {
++    return;
++  }
++  auto& rt = runtimes_[id];
++  if (rt && rt->active_segments.count(seg_idx)) {
++    rt->active_segments[seg_idx]->pending_writes =
++        std::max(0, rt->active_segments[seg_idx]->pending_writes - 1);
++  }
++  if (!write_ok) {
++    StopTaskLoaders(id);
++    it->status = "error";
++    it->error = "Không ghi được dữ liệu xuống ổ đĩa.";
++    SaveState();
++    NotifyObservers();
++    return;
++  }
++  it->segments[seg_idx].downloaded += bytes_written;
++  if (rt && rt->active_segments.count(seg_idx) &&
++      rt->active_segments[seg_idx]->stream_ended) {
++    MaybeCompleteSegment(id, seg_idx);
++    return;
++  }
++  if (resume) std::move(resume).Run();
++}
++
++void MultiDownloadManager::MaybeCompleteSegment(const std::string& id,
++                                                size_t seg_idx) {
++  auto rt_it = runtimes_.find(id);
++  if (rt_it == runtimes_.end() || !rt_it->second) return;
++  auto seg_it = rt_it->second->active_segments.find(seg_idx);
++  if (seg_it == rt_it->second->active_segments.end()) return;
++  ActiveSegment* a = seg_it->second.get();
++  if (!a->stream_ended || a->pending_writes > 0) return;
++  const bool ok = a->stream_success;
++  const int err = a->stream_net_error;
++  OnSegmentFinished(id, seg_idx, ok, err);
++}
++
++void MultiDownloadManager::OnSegmentFinished(const std::string& id,
++                                             size_t seg_idx,
++                                             bool success,
++                                             int net_error) {
++  // Copy |id| before erasing ActiveSegment (caller may pass ActiveSegment::task_id).
++  const std::string tid = id;
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == tid; });
++  if (it == tasks_.end() || seg_idx >= it->segments.size()) return;
++  auto& rt = runtimes_[tid];
++  if (rt) rt->active_segments.erase(seg_idx);
++  if (it->status != "downloading") return;
++
++  auto& seg = it->segments[seg_idx];
++  const int64_t expected = seg.end >= 0 ? (seg.end - seg.start + 1) : -1;
++  const bool complete =
++      success && (expected < 0 || seg.downloaded >= expected);
++  if (complete) {
++    seg.done = true;
++    seg.retries = 0;
++    CheckTaskCompletion(tid);
++    return;
++  }
++
++  // Transient failure -> exponential backoff retry!
++  if (seg.retries < kMaxRetriesPerSegment) {
++    const int attempt = seg.retries++;
++    const int delay_ms = std::min(15000, 1000 * (1 << attempt));
++    it->error = "Mạng chập chờn — đang tự nối tiếp luồng " +
++                base::NumberToString(seg_idx + 1) + " (" +
++                base::NumberToString(attempt + 1) + "/" +
++                base::NumberToString(kMaxRetriesPerSegment) + ")...";
++    SaveState();
++    NotifyObservers();
++    ScheduleSegmentRetry(tid, seg_idx, delay_ms);
++    return;
++  }
++
++  it->status = "paused";
++  it->error = "Bị gián đoạn (mã " + base::NumberToString(net_error) +
++              ") — bấm Tải tiếp để nối lại phần chưa xong.";
++  SaveState();
++  NotifyObservers();
++}
++
++void MultiDownloadManager::ScheduleSegmentRetry(const std::string& id,
++                                                size_t seg_idx,
++                                                int delay_ms) {
++  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(&MultiDownloadManager::LaunchSegment,
++                     weak_factory_.GetWeakPtr(), id, seg_idx),
++      base::Milliseconds(delay_ms));
++}
++
++void MultiDownloadManager::CheckTaskCompletion(const std::string& id) {
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end()) return;
++  for (const auto& s : it->segments) {
++    if (!s.done) return;
++  }
++  int64_t total_got = 0;
++  for (const auto& s : it->segments) total_got += s.downloaded;
++  it->downloaded_bytes = total_got;
++
++  if (!it->audio_url.empty() && !it->audio_stage) {
++    it->audio_stage = true;
++    it->status = "probing";
++    it->error.clear();
++    SaveState();
++    NotifyObservers();
++    ProbeTask(id);
++    return;
++  }
++  if (!it->audio_url.empty() && it->audio_stage) {
++    MergeVideoAudio(id);
++    return;
++  }
++  FinalizeSingleFile(id);
++}
++
++void MultiDownloadManager::FinalizeSingleFile(const std::string& id) {
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end() || it->finalizing) return;
++  it->finalizing = true;
++  it->status = "finalizing";
++  it->speed_bps = 0;
++  const base::FilePath src = it->part_path;
++  const base::FilePath dst = it->save_path;
++  file_runner_->PostTaskAndReplyWithResult(
++      FROM_HERE,
++      base::BindOnce(
++          [](base::FilePath from, base::FilePath to) -> std::string {
++            base::File::Error err = base::File::FILE_OK;
++            if (base::ReplaceFile(from, to, &err)) return "";
++            if (base::Move(from, to)) return "";
++            return "Lỗi hoàn tất tệp (" + base::File::ErrorToString(err) + ").";
++          },
++          src, dst),
++      base::BindOnce(
++          [](base::WeakPtr<MultiDownloadManager> self, std::string tid,
++             std::string err_msg) {
++            if (!self) return;
++            auto x = std::find_if(self->tasks_.begin(), self->tasks_.end(),
++                                  [&](const auto& v) { return v.id == tid; });
++            if (x == self->tasks_.end()) return;
++            x->finalizing = false;
++            if (err_msg.empty()) {
++              x->status = "completed";
++              x->speed_bps = 0;
++              x->error.clear();
++            } else {
++              x->status = "error";
++              x->error = std::move(err_msg);
++            }
++            self->SaveState();
++            self->NotifyObservers();
++          },
++          weak_factory_.GetWeakPtr(), id));
++}
++
++void MultiDownloadManager::MergeVideoAudio(const std::string& id) {
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end()) return;
++  const base::FilePath ffmpeg = FindFfmpegExe();
++  if (ffmpeg.empty()) {
++    it->status = "error";
++    it->error = "Cần ffmpeg để ghép hình + tiếng cho video chất lượng cao.";
++    SaveState();
++    NotifyObservers();
++    return;
++  }
++  it->status = "merging";
++  it->speed_bps = 0;
++  it->error.clear();
++  SaveState();
++  NotifyObservers();
++
++  const base::FilePath v = it->part_path;
++  const base::FilePath a = it->audio_part_path;
++  const base::FilePath out = it->save_path;
++  file_runner_->PostTaskAndReplyWithResult(
++      FROM_HERE,
++      base::BindOnce(
++          [](base::FilePath ff, base::FilePath vp, base::FilePath ap,
++             base::FilePath op) -> std::pair<bool, std::string> {
++            base::CommandLine cmd(ff);
++            cmd.AppendArg("-y");
++            cmd.AppendArg("-i");
++            cmd.AppendArgPath(vp);
++            cmd.AppendArg("-i");
++            cmd.AppendArgPath(ap);
++            cmd.AppendArg("-c");
++            cmd.AppendArg("copy");
++            cmd.AppendArgPath(op);
++            base::LaunchOptions opts;
++#if BUILDFLAG(IS_WIN)
++            opts.start_hidden = true;
++#endif
++            base::Process proc = base::LaunchProcess(cmd, opts);
++            if (!proc.IsValid()) return {false, "Không khởi chạy được ffmpeg."};
++            int exit_code = -1;
++            if (!proc.WaitForExitWithTimeout(base::Minutes(5), &exit_code)) {
++              proc.Terminate(-1, false);
++              return {false, "Ghép hình/tiếng quá thời gian chờ."};
++            }
++            if (exit_code != 0) return {false, "Ghép hình/tiếng thất bại."};
++            base::DeleteFile(vp);
++            base::DeleteFile(ap);
++            return {true, ""};
++          },
++          ffmpeg, v, a, out),
++      base::BindOnce(
++          [](base::WeakPtr<MultiDownloadManager> self, std::string tid,
++             std::pair<bool, std::string> res) {
++            if (self) self->OnMergeDone(tid, res.first, std::move(res.second));
++          },
++          weak_factory_.GetWeakPtr(), id));
++}
++
++void MultiDownloadManager::OnMergeDone(const std::string& id,
++                                       bool ok,
++                                       std::string err) {
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end()) return;
++  it->status = ok ? "completed" : "error";
++  it->error = std::move(err);
++  SaveState();
++  NotifyObservers();
++}
++
++void MultiDownloadManager::StopTaskLoaders(const std::string& id) {
++  auto rt_it = runtimes_.find(id);
++  if (rt_it != runtimes_.end() && rt_it->second) {
++    rt_it->second->probe_loader.reset();
++    rt_it->second->active_segments.clear();
++  }
++}
++
++void MultiDownloadManager::PauseTask(const std::string& id) {
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end()) return;
++  StopTaskLoaders(id);
++  if (it->status == "downloading" || it->status == "probing") {
++    it->status = "paused";
++    it->speed_bps = 0;
++    it->error.clear();
++    SaveState();
++    NotifyObservers();
++  }
++}
++
++void MultiDownloadManager::ResumeTask(const std::string& id) {
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end()) return;
++  if (it->status == "completed" || it->status == "downloading") return;
++  if (it->segments.empty()) {
++    it->status = "probing";
++    it->error.clear();
++    SaveState();
++    NotifyObservers();
++    ProbeTask(id);
++    return;
++  }
++  for (auto& s : it->segments) s.retries = 0;
++  it->status = "downloading";
++  it->error.clear();
++  SaveState();
++  NotifyObservers();
++  StartSegments(id);
++}
++
++void MultiDownloadManager::RemoveTask(const std::string& id, bool delete_file) {
++  StopTaskLoaders(id);
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end()) return;
++  const base::FilePath pp = it->part_path;
++  const base::FilePath ap = it->audio_part_path;
++  const base::FilePath sp = it->save_path;
++  tasks_.erase(it);
++  runtimes_.erase(id);
++  file_runner_->PostTask(
++      FROM_HERE, base::BindOnce(
++                     [](base::FilePath p1, base::FilePath p2, base::FilePath p3,
++                        bool del) {
++                       if (!p1.empty()) base::DeleteFile(p1);
++                       if (!p2.empty()) base::DeleteFile(p2);
++                       if (del && !p3.empty()) base::DeleteFile(p3);
++                     },
++                     pp, ap, sp, delete_file));
++  SaveState();
++  NotifyObservers();
++}
++
++void MultiDownloadManager::OpenTaskFile(const std::string& id) {
++#if BUILDFLAG(IS_WIN)
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end() || it->save_path.empty()) return;
++  const std::wstring wpath = base::UTF8ToWide(it->save_path.AsUTF8Unsafe());
++  ::ShellExecuteW(nullptr, L"open", wpath.c_str(), nullptr, nullptr,
++                  SW_SHOWNORMAL);
++#endif
++}
++
++void MultiDownloadManager::ShowTaskInFolder(const std::string& id) {
++#if BUILDFLAG(IS_WIN)
++  auto it = std::find_if(tasks_.begin(), tasks_.end(),
++                         [&](const auto& x) { return x.id == id; });
++  if (it == tasks_.end() || it->save_path.empty()) return;
++  const std::wstring args =
++      L"/select,\"" + base::UTF8ToWide(it->save_path.AsUTF8Unsafe()) + L"\"";
++  ::ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr,
++                  SW_SHOWNORMAL);
++#endif
++}
++
++base::DictValue MultiDownloadManager::GetSnapshotDict() const {
++  base::ListValue list;
++  int active_count = 0, done_count = 0, paused_count = 0;
++  double total_speed = 0.0;
++  for (const auto& t : tasks_) {
++    if (t.status == "downloading" || t.status == "probing" ||
++        t.status == "merging") {
++      active_count++;
++      total_speed += t.speed_bps;
++    } else if (t.status == "completed") {
++      done_count++;
++    } else {
++      paused_count++;
++    }
++    base::DictValue d;
++    d.Set("id", t.id);
++    d.Set("url", t.url);
++    d.Set("filename", t.filename.empty() ? t.url : t.filename);
++    d.Set("save_path", t.save_path.AsUTF8Unsafe());
++    d.Set("status", t.status);
++    d.Set("error", t.error);
++    d.Set("total_bytes", static_cast<double>(t.total_bytes));
++    d.Set("downloaded_bytes", static_cast<double>(t.downloaded_bytes));
++    d.Set("speed_bps", t.speed_bps);
++    d.Set("connections", static_cast<int>(t.segments.empty() ? t.connections : t.segments.size()));
++    d.Set("range_supported", t.range_supported);
++    d.Set("has_audio", !t.audio_url.empty());
++    d.Set("audio_stage", t.audio_stage);
++    base::ListValue segs;
++    for (const auto& s : t.segments) {
++      base::DictValue sd;
++      const int64_t len = s.end >= 0 ? (s.end - s.start + 1) : 0;
++      const double pct =
++          len > 0 ? std::min(100.0, (100.0 * s.downloaded) / len)
++                  : (s.done ? 100.0 : 0.0);
++      sd.Set("pct", pct);
++      sd.Set("done", s.done);
++      segs.Append(std::move(sd));
++    }
++    d.Set("segments", std::move(segs));
++    list.Append(std::move(d));
++  }
++  base::DictValue out;
++  out.Set("active_count", active_count);
++  out.Set("done_count", done_count);
++  out.Set("paused_count", paused_count);
++  out.Set("total_speed", total_speed);
++  out.Set("tasks", std::move(list));
++  return out;
++}
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/multi_downloader.h b/chrome/browser/crb_containers/multi_downloader.h
+new file mode 100644
+index 0000000000..906d26f15f
+--- /dev/null
++++ b/chrome/browser/crb_containers/multi_downloader.h
+@@ -0,0 +1,149 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_MULTI_DOWNLOADER_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_MULTI_DOWNLOADER_H_
++
++#include <cstdint>
++#include <map>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback.h"
++#include "base/memory/weak_ptr.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/timer/timer.h"
++#include "base/values.h"
++
++class Profile;
++
++namespace crb_containers {
++
++struct DownloadSegment {
++  int64_t start = 0;
++  int64_t end = -1;  // -1 means unknown length (single stream)
++  int64_t downloaded = 0;
++  int retries = 0;
++  bool done = false;
++};
++
++struct DownloadTaskInfo {
++  std::string id;
++  std::string url;
++  std::string audio_url;
++  std::string referer;
++  std::string filename;
++  base::FilePath save_path;
++  base::FilePath part_path;
++  base::FilePath audio_part_path;
++  std::string status = "probing";  // probing, downloading, merging, paused, completed, error
++  std::string error;
++  std::string etag;
++  std::string last_modified;
++  int64_t total_bytes = 0;
++  int64_t downloaded_bytes = 0;
++  double speed_bps = 0.0;
++  int connections = 16;
++  bool range_supported = false;
++  bool audio_stage = false;
++  bool finalizing = false;
++  int64_t audio_total_bytes = 0;
++  int64_t audio_downloaded_bytes = 0;
++  int64_t created_ms = 0;
++  std::vector<DownloadSegment> segments;
++};
++
++// Per-profile IDM-style multi-connection HTTP Range download manager with
++// crash-safe .crbpart resume, If-Range validation, exponential backoff retry,
++// and optional lossless ffmpeg video+audio merge.
++class MultiDownloadManager {
++ public:
++  using StateCallback = base::RepeatingCallback<void()>;
++
++  static MultiDownloadManager* GetForProfile(Profile* profile);
++
++  explicit MultiDownloadManager(Profile* profile);
++  MultiDownloadManager(const MultiDownloadManager&) = delete;
++  MultiDownloadManager& operator=(const MultiDownloadManager&) = delete;
++  ~MultiDownloadManager();
++
++  void AddObserver(void* key, StateCallback cb);
++  void RemoveObserver(void* key);
++
++  std::string StartDownload(const std::string& url,
++                            const std::string& filename_hint,
++                            const std::string& referer,
++                            const std::string& audio_url,
++                            int connections);
++  void PauseTask(const std::string& id);
++  void ResumeTask(const std::string& id);
++  void RemoveTask(const std::string& id, bool delete_file);
++  void OpenTaskFile(const std::string& id);
++  void ShowTaskInFolder(const std::string& id);
++
++  base::DictValue GetSnapshotDict() const;
++
++ private:
++  struct ActiveSegment;
++  struct TaskRuntime;
++
++  void LoadState();
++  void SaveState();
++  void NotifyObservers();
++  void OnSpeedTick();
++
++  void ProbeTask(const std::string& id);
++  void OnProbeResponse(const std::string& id,
++                       bool is_audio_probe,
++                       int64_t status_code,
++                       std::string content_range,
++                       std::string content_length,
++                       std::string accept_ranges,
++                       std::string etag,
++                       std::string last_modified,
++                       std::string content_disposition,
++                       std::string content_type);
++  void OnProbeFallbackDone(const std::string& id, bool is_audio_probe);
++
++  void StartSegments(const std::string& id);
++  void LaunchSegment(const std::string& id, size_t seg_idx);
++  void OnSegmentResponse(const std::string& id,
++                         size_t seg_idx,
++                         int http_status);
++  void OnSegmentDataWritten(const std::string& id,
++                            size_t seg_idx,
++                            int64_t bytes_written,
++                            bool write_ok,
++                            base::OnceClosure resume);
++  void OnSegmentFinished(const std::string& id,
++                         size_t seg_idx,
++                         bool success,
++                         int net_error);
++  void MaybeCompleteSegment(const std::string& id, size_t seg_idx);
++  void ScheduleSegmentRetry(const std::string& id, size_t seg_idx, int delay_ms);
++  void CheckTaskCompletion(const std::string& id);
++  void FinalizeSingleFile(const std::string& id);
++  void MergeVideoAudio(const std::string& id);
++  void OnMergeDone(const std::string& id, bool ok, std::string err);
++  void StopTaskLoaders(const std::string& id);
++
++  base::FilePath GetStateFilePath() const;
++  base::FilePath GetDownloadsDir() const;
++  base::FilePath MakeUniquePath(const std::string& desired_name) const;
++
++  raw_ptr<Profile> profile_;
++  scoped_refptr<base::SequencedTaskRunner> file_runner_;
++  std::vector<DownloadTaskInfo> tasks_;
++  std::map<std::string, std::unique_ptr<TaskRuntime>> runtimes_;
++  std::map<void*, StateCallback> observers_;
++  base::RepeatingTimer speed_timer_;
++  int64_t last_save_ms_ = 0;
++  base::WeakPtrFactory<MultiDownloadManager> weak_factory_{this};
++};
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_MULTI_DOWNLOADER_H_
+diff --git a/chrome/browser/extensions/component_extensions_allowlist/allowlist.cc b/chrome/browser/extensions/component_extensions_allowlist/allowlist.cc
+index 720671265e..cdc75fe349 100644
+--- a/chrome/browser/extensions/component_extensions_allowlist/allowlist.cc
++++ b/chrome/browser/extensions/component_extensions_allowlist/allowlist.cc
+@@ -70,6 +70,9 @@ bool IsComponentExtensionAllowlisted(const std::string& extension_id) {
+ #if !BUILDFLAG(IS_ANDROID)
+       extension_misc::kIndigoExtensionId,
+       extension_misc::kDictationConnectorExtensionId,
++      // CRBrowser built-in StreamFlow & Smart PiP extensions.
++      "kfcgagcfelbicgdbdgjbgfdoahajccbb",
++      "jbajpihigbaenghnojldjbiemhhbjdbb",
+ #endif  // !BUILDFLAG(IS_ANDROID)
+   });
+ 
+diff --git a/chrome/browser/extensions/component_loader.cc b/chrome/browser/extensions/component_loader.cc
+index e88059b861..76db7a8e28 100644
+--- a/chrome/browser/extensions/component_loader.cc
++++ b/chrome/browser/extensions/component_loader.cc
+@@ -18,6 +18,7 @@
+ #include "base/logging.h"
+ #include "base/metrics/histogram_macros.h"
+ #include "base/path_service.h"
++#include "base/task/thread_pool.h"
+ #include "base/time/time.h"
+ #include "base/trace_event/trace_event.h"
+ #include "base/values.h"
+@@ -821,6 +822,38 @@ void ComponentLoader::AddDefaultComponentExtensionsWithBackgroundPages(
+   AddGlicExtension();
+   AddContextualTasksExtension();
+ 
++  // CRBrowser built-in extensions (StreamFlow video downloader & Smart PiP).
++  if (!skip_session_components) {
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++        base::BindOnce([]() {
++          std::vector<std::pair<std::string, base::FilePath>> found;
++          base::FilePath exe_dir;
++          if (!base::PathService::Get(base::DIR_EXE, &exe_dir)) return found;
++          const char* kCrbBuiltins[] = {"streamflow", "smart_pip"};
++          for (const char* name : kCrbBuiltins) {
++            base::FilePath ext_dir =
++                exe_dir.AppendASCII("crb_extensions").AppendASCII(name);
++            std::string manifest_json;
++            if (base::ReadFileToString(ext_dir.AppendASCII("manifest.json"),
++                                       &manifest_json) &&
++                !manifest_json.empty()) {
++              found.emplace_back(std::move(manifest_json), std::move(ext_dir));
++            }
++          }
++          return found;
++        }),
++        base::BindOnce(
++            [](base::WeakPtr<ComponentLoader> self,
++               std::vector<std::pair<std::string, base::FilePath>> items) {
++              if (!self) return;
++              for (auto& [manifest_json, ext_dir] : items) {
++                self->Add(manifest_json, ext_dir);
++              }
++            },
++            weak_factory_.GetWeakPtr()));
++  }
++
+ // http://crbug.com/41070702
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
+   AddNetworkSpeechSynthesisExtension();
+diff --git a/chrome/browser/resources/downloads/item.css b/chrome/browser/resources/downloads/item.css
+index 71ae0c1a76..2e880f398c 100644
+--- a/chrome/browser/resources/downloads/item.css
++++ b/chrome/browser/resources/downloads/item.css
+@@ -87,13 +87,21 @@ cr-button {
+ }
+ 
+ #date {
+-  font-size: 0.875rem;
+-  font-weight: 400;
+-  letter-spacing: .25px;
+-  margin: 21px auto 6px;
+-  padding-bottom: 4px;
+-  padding-top: 8px;
++  font-size: 0.78rem;
++  font-weight: 700;
++  letter-spacing: 0.04em;
++  text-transform: uppercase;
++  color: #6b7280;
++  margin: 18px auto 6px;
++  padding: 6px 2px 4px;
+   width: var(--downloads-card-width);
++  max-width: calc(100% - 2 * var(--downloads-card-margin));
++}
++
++@media (prefers-color-scheme: dark) {
++  #date {
++    color: #9ca3af;
++  }
+ }
+ 
+ #date:empty {
+@@ -101,35 +109,61 @@ cr-button {
+ }
+ 
+ #content {
+-  border-radius: var(--cr-card-border-radius);
++  border-radius: 12px;
++  border: 1px solid #e2e5ea;
++  border-left: 3px solid #9ca3af;
+   margin: 6px auto;
+-  min-height: 75px;
++  min-height: 78px;
+   width: var(--downloads-card-width);
+   max-width: calc(100% - 2 * var(--downloads-card-margin));
++  transition: border-color 140ms ease, box-shadow 140ms ease;
+ }
+ 
+ #main-content {
+   display: flex;
+   flex: none;
++  align-items: center;
+ }
+ 
+ #content.is-active {
+-  background-color: var(--cr-card-background-color);
+-  box-shadow: var(--cr-card-shadow);
++  background-color: #fff;
++  border-color: #e2e5ea;
++  border-left-color: #2563eb;
++  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05);
++}
++
++#content.is-active:hover {
++  border-color: #bfdbfe;
++  border-left-color: #2563eb;
++  box-shadow: 0 4px 12px rgba(17, 24, 39, 0.07);
+ }
+ 
+ @media (prefers-color-scheme: light) {
+   #content:not(.is-active) {
+-    /* GM3 color for "filled cards" */
+-    background-color: rgb(221, 227, 234);
++    background-color: #eef0f4;
++    border-color: #e2e5ea;
++    border-left-color: #9ca3af;
+   }
+ }
+ 
+ @media (prefers-color-scheme: dark) {
++  #content {
++    border-color: #282d38;
++  }
++  #content.is-active {
++    background-color: #181b22;
++    border-color: #282d38;
++    border-left-color: #3b82f6;
++    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
++  }
++  #content.is-active:hover {
++    border-color: #3b4b6b;
++    border-left-color: #60a5fa;
++  }
+   #content:not(.is-active) {
+-    /* GM3 color for "filled cards" */
+-    background-color: rgb(51, 53, 55);
+-    border-color: var(--google-grey-800);
++    background-color: #151820;
++    border-color: #242934;
++    border-left-color: #4b5563;
+   }
+ }
+ 
+@@ -138,10 +172,10 @@ cr-button {
+   flex: 1;
+   flex-direction: column;
+   min-width: 0;  /* This allows #fileLink to elide correctly. */
+-  padding-bottom: 16px;
++  padding-bottom: 14px;
+   padding-inline-end: 16px;
+-  padding-inline-start: var(--downloads-card-margin);
+-  padding-top: 18px;
++  padding-inline-start: 4px;
++  padding-top: 14px;
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+@@ -166,16 +200,30 @@ cr-button {
+ }
+ 
+ .icon-wrapper {
+-  align-self: start;
++  align-self: center;
+   flex: none;
++  display: flex;
++  align-items: center;
+   justify-content: center;
+-  margin: 18px 24px;
++  width: 44px;
++  height: 44px;
++  border-radius: 10px;
++  background: #eff6ff;
++  border: 1px solid #dbeafe;
++  margin: 14px 16px;
++}
++
++@media (prefers-color-scheme: dark) {
++  .icon-wrapper {
++    background: rgba(59, 130, 246, 0.14);
++    border-color: rgba(59, 130, 246, 0.25);
++  }
+ }
+ 
+ .icon,
+ #file-icon-wrapper {
+-  height: 32px;
+-  width: 32px;
++  height: 28px;
++  width: 28px;
+ }
+ 
+ #file-icon-wrapper {
+@@ -242,7 +290,8 @@ cr-button {
+ 
+ #name,
+ #fileLink {
+-  font-weight: 500;
++  font-size: 14px;
++  font-weight: 600;
+   max-width: 100%;
+   overflow: hidden;
+   text-align: start;
+@@ -262,9 +311,21 @@ cr-button {
+ }
+ 
+ #tag {
+-  color: #5a5a5a;
+-  font-weight: 500;
+-  margin-inline-start: 12px;
++  color: #4b5563;
++  background: #eef0f4;
++  border-radius: 999px;
++  padding: 2px 8px;
++  font-size: 11px;
++  font-weight: 600;
++  margin-inline-start: 10px;
++  flex-shrink: 0;
++}
++
++@media (prefers-color-scheme: dark) {
++  #tag {
++    color: #cbd5e1;
++    background: #252a36;
++  }
+ }
+ 
+ #initiator-origin {
+@@ -296,16 +357,18 @@ cr-button {
+ }
+ 
+ #progress {
+-  /* TODO(dbeam): border-radius on container and progress bar. */
+-  --cr-progress-active-color: var(--google-blue-600);
+-  --cr-progress-container-color: rgb(223, 222, 223);
++  --cr-progress-active-color: #2563eb;
++  --cr-progress-container-color: #e5e7eb;
++  height: 6px;
++  border-radius: 999px;
++  overflow: hidden;
+   width: auto;
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+   #progress {
+-    --cr-progress-active-color: var(--google-blue-300);
+-    --cr-progress-container-color: var(--google-grey-800);
++    --cr-progress-active-color: #3b82f6;
++    --cr-progress-container-color: #282d38;
+   }
+ }
+ 
+diff --git a/chrome/browser/resources/downloads/manager.css b/chrome/browser/resources/downloads/manager.css
+index 5d92f27829..8923c3b3e6 100644
+--- a/chrome/browser/resources/downloads/manager.css
++++ b/chrome/browser/resources/downloads/manager.css
+@@ -20,33 +20,126 @@
+   height: 100%;
+   overflow: hidden;
+   z-index: 0;
++  background: #f5f6f8;
++  color: #111827;
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+   :host {
++    background: #111318;
+     color: var(--cr-secondary-text-color);
+   }
+ }
+ 
+ #toolbar {
+   z-index: 1;
+-  --cr-toolbar-center-basis: 680px;
+-  --cr-toolbar-field-max-width: var(--cr-toolbar-center-basis);
++  --cr-toolbar-center-basis: 880px;
++  --cr-toolbar-field-max-width: 560px;
+   --cr-toolbar-field-width: 100%;
+   --cr-toolbar-header-white-space: nowrap;
++  --cr-toolbar-search-field-background: #eef0f4;
++  --color-toolbar-search-field-background: #eef0f4;
++  --color-toolbar-search-field-foreground: #111827;
++  --color-toolbar-search-field-foreground-placeholder: #6b7280;
++}
++
++@media (prefers-color-scheme: dark) {
++  #toolbar {
++    --cr-toolbar-search-field-background: #20242e;
++    --color-toolbar-search-field-background: #20242e;
++    --color-toolbar-search-field-foreground: #f3f4f6;
++    --color-toolbar-search-field-foreground-placeholder: #9ca3af;
++  }
+ }
+ 
+ downloads-item,
+ #downloadsList,
+-cr-toast-manager {
+-  --downloads-card-margin: 24px;
+-  --downloads-card-width: clamp(550px, 80%, 680px);
++cr-toast-manager,
++.crb-dl-banner {
++  --downloads-card-margin: 20px;
++  --downloads-card-width: clamp(580px, 84%, 880px);
+   --cr-toast-max-width: var(--downloads-card-width);
+ }
+ 
++.crb-dl-banner {
++  width: var(--downloads-card-width);
++  max-width: calc(100% - 2 * var(--downloads-card-margin));
++  margin: 16px auto 4px;
++  padding: 12px 16px;
++  border-radius: 12px;
++  background: #fff;
++  border: 1px solid #e2e5ea;
++  border-left: 4px solid #2563eb;
++  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05);
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  flex-wrap: wrap;
++}
++
++.crb-dl-banner-text {
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++}
++
++.crb-dl-banner-text strong {
++  font-size: 13.5px;
++  font-weight: 700;
++  color: #111827;
++}
++
++.crb-dl-banner-text span {
++  font-size: 12px;
++  color: #6b7280;
++}
++
++.crb-dl-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  height: 32px;
++  padding: 0 14px;
++  border-radius: 8px;
++  background: #2563eb;
++  color: #fff;
++  font-size: 12.5px;
++  font-weight: 600;
++  text-decoration: none;
++  white-space: nowrap;
++  transition: background 120ms ease;
++}
++
++.crb-dl-btn:hover {
++  background: #1d4ed8;
++}
++
++@media (prefers-color-scheme: dark) {
++  .crb-dl-banner {
++    background: #181b22;
++    border-color: #282d38;
++    border-left-color: #3b82f6;
++    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
++  }
++  .crb-dl-banner-text strong {
++    color: #f3f4f6;
++  }
++  .crb-dl-banner-text span {
++    color: #9ca3af;
++  }
++  .crb-dl-btn {
++    background: #3b82f6;
++  }
++  .crb-dl-btn:hover {
++    background: #2563eb;
++  }
++}
++
+ #downloadsList {
+   min-width: calc(
+     var(--downloads-card-width) + 2 * var(--downloads-card-margin));
++  padding-bottom: 28px;
+ }
+ 
+ #no-downloads,
+@@ -67,19 +160,31 @@ cr-toast-manager {
+ 
+ #no-downloads {
+   align-items: center;
+-  color: #6e6e6e;
++  color: #6b7280;
+   display: flex;
+-  font-size: 123.1%;
+-  font-weight: 500;
++  font-size: 15px;
++  font-weight: 600;
+   justify-content: center;
+-  /* To avoid overlapping with the header, we need this min-height
+-   * until bug 596743 is fixed. */
+   min-height: min-content;
++  text-align: center;
++  padding: 24px;
++}
++
++#no-downloads > div {
++  background: #fff;
++  border: 1px solid #e2e5ea;
++  border-radius: 16px;
++  padding: 36px 48px;
++  box-shadow: 0 1px 3px rgba(17, 24, 39, 0.05);
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+   #no-downloads {
+-    color: var(--cr-secondary-text-color);
++    color: #9ca3af;
++  }
++  #no-downloads > div {
++    background: #181b22;
++    border-color: #282d38;
+   }
+ }
+ 
+@@ -87,8 +192,8 @@ cr-toast-manager {
+   background: url(images/no_downloads.svg) no-repeat
+       center center;
+   background-size: contain;
+-  height: 144px;
+-  margin-bottom: 32px;
++  height: 128px;
++  margin-bottom: 20px;
+ }
+ 
+ #mainContainer {
+diff --git a/chrome/browser/resources/downloads/manager.html.ts b/chrome/browser/resources/downloads/manager.html.ts
+index 56c186f68e..35c83e8675 100644
+--- a/chrome/browser/resources/downloads/manager.html.ts
++++ b/chrome/browser/resources/downloads/manager.html.ts
+@@ -25,6 +25,13 @@ export function getHtml(this: DownloadsManagerElement) {
+     @save-dangerous-click="${this.onSaveDangerousClick_}">
+   <div class="cr-scrollable-top-shadow"></div>
+   <managed-footnote ?hidden="${this.inSearchMode_}"></managed-footnote>
++  <div class="crb-dl-banner" ?hidden="${this.inSearchMode_}">
++    <div class="crb-dl-banner-text">
++      <strong>Tăng tốc tải xuống đa luồng</strong>
++      <span>Chia tới 16 luồng, tạm dừng và tải tiếp đúng vị trí khi gián đoạn</span>
++    </div>
++    <a class="crb-dl-btn" href="chrome://crb-downloads/">Mở trình tải đa luồng</a>
++  </div>
+   <cr-infinite-list id="downloadsList" .items="${this.items_}" role="grid"
+       aria-rowcount="${this.items_.length}" ?hidden="${!this.hasDownloads_}"
+       .scrollTarget="${this.listScrollTarget_}"
+diff --git a/chrome/browser/resources/downloads/toolbar.css b/chrome/browser/resources/downloads/toolbar.css
+index e8e328c23e..bfbccf8734 100644
+--- a/chrome/browser/resources/downloads/toolbar.css
++++ b/chrome/browser/resources/downloads/toolbar.css
+@@ -12,7 +12,16 @@
+ :host {
+   align-items: center;
+   display: flex;
+-  min-height: 56px;
++  min-height: 60px;
++  background: #fff;
++  border-bottom: 1px solid #e2e5ea;
++}
++
++@media (prefers-color-scheme: dark) {
++  :host {
++    background: #181b22;
++    border-bottom-color: #282d38;
++  }
+ }
+ 
+ #toolbar {
+@@ -22,4 +31,15 @@
+ 
+ #clearAll {
+   white-space: nowrap;
++  border-radius: 8px;
++  font-weight: 600;
++  --cr-button-text-color: #dc2626;
++  border-color: rgba(220, 38, 38, 0.35);
++}
++
++@media (prefers-color-scheme: dark) {
++  #clearAll {
++    --cr-button-text-color: #f87171;
++    border-color: rgba(248, 113, 113, 0.38);
++  }
+ }
+diff --git a/chrome/browser/resources/settings/people_page/people_page.html.ts b/chrome/browser/resources/settings/people_page/people_page.html.ts
+index 62ecdd2164..92cc59b1bd 100644
+--- a/chrome/browser/resources/settings/people_page/people_page.html.ts
++++ b/chrome/browser/resources/settings/people_page/people_page.html.ts
+@@ -90,11 +90,7 @@ export function getHtml(this: SettingsPeoplePageElement) {
+         ?hidden="${this.shouldHideSyncSetupLinkRow_()}">
+     </cr-link-row>
+ 
+-    <cr-link-row id="google-services" label="$i18n{googleServicesPageTitle}"
+-        @click="${this.onGoogleServicesClick_}"
+-        role-description="$i18n{subpageArrowRoleDescription}"
+-        ?hidden="${!this.shouldHideSyncSetupLinkRow_()}">
+-    </cr-link-row>
++    <!-- Google services row removed in CRBrowser -->
+ 
+ <if expr="not is_chromeos">
+     ${this.signinAllowed_ ? html`
+diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
+index 92b104aed3..7154492bfc 100644
+--- a/chrome/browser/ui/toolbar/app_menu_model.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model.cc
+@@ -1294,6 +1294,7 @@ constexpr int kCrbCmdCookies = 59905;
+ constexpr int kCrbCmdShield = 59906;
+ constexpr int kCrbCmdMemory = 59907;
+ constexpr int kCrbCmdMcp = 59908;
++constexpr int kCrbCmdDownloads = 59909;
+ 
+ const char* UrlForCrbCommand(int command_id) {
+   switch (command_id) {
+@@ -1313,6 +1314,8 @@ const char* UrlForCrbCommand(int command_id) {
+       return "chrome://crb-memory/";
+     case kCrbCmdMcp:
+       return "chrome://crb-mcp/";
++    case kCrbCmdDownloads:
++      return "chrome://crb-downloads/";
+     default:
+       return nullptr;
+   }
+@@ -1329,6 +1332,7 @@ class CrbToolsSubMenuModel : public ui::SimpleMenuModel,
+     AddItem(kCrbCmdSessions, u"Quản lý phiên");
+     AddItem(kCrbCmdProxy, u"Quản lý Proxy");
+     AddItem(kCrbCmdCookies, u"Quản lý Cookie");
++    AddItem(kCrbCmdDownloads, u"Tải xuống đa luồng");
+     AddSeparator(ui::NORMAL_SEPARATOR);
+     AddItem(kCrbCmdShield, u"Chặn quảng cáo");
+     AddItem(kCrbCmdMemory, u"Quản lý bộ nhớ");
+diff --git a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+index 10007e5de2..aa2f802bf3 100644
+--- a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
++++ b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+@@ -847,6 +847,8 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+                    kGlobeIcon);
+           add_tool(u"Quản lý Cookie", "chrome://crb-cookies/",
+                    vector_icons::kCookieIcon);
++          add_tool(u"Tải xuống đa luồng", "chrome://crb-downloads/",
++                   vector_icons::kDownloadIcon);
+           add_tool(u"Chặn quảng cáo", "chrome://crb-shield/",
+                    kPrivacyTipIcon);
+           add_tool(u"Quản lý bộ nhớ", "chrome://crb-memory/",
+diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+index 0634aa0629..db1ea57880 100644
+--- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+@@ -9,6 +9,7 @@
+ #include "build/build_config.h"
+ #include "chrome/browser/browser_actuator/internals/browser_actuator_internals_ui.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_ui.h"
++#include "chrome/browser/crb_containers/downloads_ui.h"
+ #include "chrome/browser/crb_containers/m5_cookies_ui.h"
+ #include "chrome/browser/crb_containers/m5_home_ui.h"
+ #include "chrome/browser/crb_containers/m5_shield_ui.h"
+@@ -342,6 +343,7 @@ void RegisterChromeWebUIConfigs() {
+   map.AddWebUIConfig(std::make_unique<UsbInternalsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<user_actions_ui::UserActionsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<VersionUIConfig>());
++  map.AddWebUIConfig(std::make_unique<crb_containers::CrbDownloadsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbCookiesUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbHomeUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbShieldUIConfig>());
+-- 
+2.55.0.windows.3
+

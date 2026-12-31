@@ -1,0 +1,91 @@
+{
+  "manifest_version": 3,
+  "name": "CRBrowser Smart PiP",
+  "short_name": "Smart PiP",
+  "version": "2.0.0",
+  "description": "Phát cửa sổ nổi thông minh: rạp phim drama cho TikTok, danh sách phát cho YouTube và PiP gọn gàng cho mọi trang video.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.tiktok.com/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.tiktok.com/*"
+      ],
+      "css": [
+        "player.css"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*"
+      ],
+      "css": [
+        "generic-pip.css"
+      ],
+      "js": [
+        "youtube-pip.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "exclude_matches": [
+        "https://www.tiktok.com/*",
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*"
+      ],
+      "css": [
+        "generic-pip.css"
+      ],
+      "js": [
+        "generic-pip.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "player.css",
+        "generic-pip.css",
+        "icons/icon32.png",
+        "icons/icon48.png",
+        "icons/icon128.png"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ]
+    }
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA09WwnVZgkpbPkmCoxXjC9UCwGSImZ/TE4jUUlxFbyHet1f4YmsgjKnC5GW65unMMR06UypYy8WKbgH2b8Yu9+OTHey3+VsEUy62oZ4b75oSfnd03Z2fz7xjDkxvZQj7dwxmfm5yccn8KlOzDTDaxNg9ELARK3hdxLR74Mk6IRoOfNfnkT4bbOYnm/h2ZvOlG2FqT93z7i0EIAfxJKItPSRG8l9gl/tzanFyf+EA5saXqnxyLQJfcqMFpJTaaGRyNDVxXsSytom8AiYl4NM5ORJJ7NnjDbmZ1XI7yO6XuoD4qXdSL2Bo8MKRMPj5gXUUDrQjaU1J60hHWLxLTZ50uxQIDAQAB"
+}

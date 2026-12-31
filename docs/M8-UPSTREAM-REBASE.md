@@ -26,6 +26,9 @@
 | `chrome/browser/ui/toolbar/app_menu_model.cc` & `chrome/browser/ui/views/app_menu/action_app_menu_manager.cc` | Nhúng chip `Đã đăng nhập`, trạng thái đồng bộ hợp nhất (Google/GitHub), `Trang chủ` và submenu `Công cụ & Tùy chỉnh` (8 trang) vào menu `⋮` |
 | `chrome/common/chrome_switches.h` | Cờ CLI kiểm thử `--crb-*` |
 | `extensions/browser/extension_prefs.cc` | Đặt mặc định `kBlockExternalExtensions = true` để chặn tiện ích bên thứ ba từ Windows Registry (vd. Yandex Search) |
+| `chrome/browser/extensions/component_loader.cc` & `chrome/browser/extensions/component_extensions_allowlist/allowlist.cc` | Tự nạp bất đồng bộ 2 extension tích hợp (`crb_extensions/streamflow` & `smart_pip`) với 2 ID cố định |
+| `chrome/browser/resources/settings/people_page/people_page.html.ts` | Xóa hàng `Google services` khỏi menu `chrome://settings` |
+| `chrome/browser/resources/downloads/{manager.html.ts,manager.css,toolbar.css,item.css}` | Tối ưu giao diện `chrome://downloads/` phẳng sáng/tối + lối tắt sang `chrome://crb-downloads/` |
 
 ## 3. Danh sách Patchset (`patches/`)
 1. `0001-feat-m3-MultiSession-parity-emoji-only-tabs-Automati.patch`
@@ -47,6 +50,7 @@
 17. `0017-feat-ui-semantic-accent-colors-for-cards-stats-secti.patch` (bổ sung màu nhấn phân cấp cho card, ô thống kê, section header, checkbox đang chọn, vòng avatar trạng thái và quick pills Trang chủ)
 18. `0018-feat-cookies-sync-group-cookies-by-platform-with-ded.patch` (nhóm cookie theo nền tảng eTLD+1 kèm gộp trùng & hiển thị chuỗi `key=value; ...`, favicon/logo thương hiệu, sao chép & dán nhanh header thay Xuất/Nhập tệp; yêu cầu nhập mật khẩu bảo vệ trước khi chọn Google Drive/GitHub; gộp `Giao diện & Trang chủ` vào `Cài đặt trình duyệt`; sửa icon đồng bộ tiêu đề cân đối)
 19. `0019-fix-extensions-block-third-party-external-registry-e.patch` (đặt mặc định `kBlockExternalExtensions = true` trong `extension_prefs.cc` để không tự nạp tiện ích bên thứ ba từ Windows Registry)
+20. `0020-feat-downloads-ext-IDM-multi-connection-downloader-r.patch` (tích hợp `multi_downloader.{h,cc}` & `chrome://crb-downloads/` tự tối ưu tối đa 16 luồng, nút màu + icon SVG riêng, tải tiếp `.crbpart`/`state.json`; thiết kế lại `chrome://downloads/`; xóa `Google services` khỏi `chrome://settings`; tự nạp built-in `streamflow` & `smart_pip`)
 
 ## 4. Quy trình nâng phiên bản Chromium mới
 1. **Sao lưu dữ liệu:** Chạy `scripts/snapshot-profile.ps1 -Mode backup`.

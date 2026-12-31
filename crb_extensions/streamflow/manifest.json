@@ -1,0 +1,66 @@
+{
+  "manifest_version": 3,
+  "name": "Tải Video Nhanh",
+  "version": "1.5.0",
+  "description": "Tự động phát hiện video, hiện nút tải trên đầu video và tải ngầm ngay trong popup.",
+  "permissions": [
+    "webRequest",
+    "declarativeNetRequestWithHostAccess",
+    "storage",
+    "tabs",
+    "downloads",
+    "sidePanel",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*",
+        "https://www.tiktok.com/*",
+        "https://www.facebook.com/*",
+        "https://fb.watch/*"
+      ],
+      "js": [
+        "page-extractors.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content-overlay.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    },
+    "default_title": "Tải Video Nhanh"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnZY42KUYv4yFt0KNN/1F64hOU4dJmjcrxEpduBnVKvONbK+isJ7vwzLaweq4xpy5TxeLZR/CDxsw0NcZPFPy6irc0leUtTjp2ylcQrG4UPGw2iISayh/dz/p5UuQIskRf+18UWklvD1NFLIURX/ZtC0gBx5+5RNY9i9a309xLb5Ru7ji7eg/aGfqG0ZFcvxaYIMXACHGf/LfG1ZaDC4grakCiNxoAMnFpBRJOuUXUiu2/CgiQh++3ofEDZ/vheDKB0ETm7Ob4d8WtmvSOzWv4kHH2k7al2gwOomjQxA/by+mWc0FpV28Ybgo5kikFHtR1tswafUDpgse1Fnc84hXzQIDAQAB"
+}

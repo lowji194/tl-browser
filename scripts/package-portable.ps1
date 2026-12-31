@@ -61,7 +61,7 @@ Get-ChildItem $ReleaseDir -Filter "*.manifest" -File | ForEach-Object {
   Copy-Item $_.FullName -Destination $OutDir -Force
 }
 
-foreach ($dirName in @("locales", "MEIPreload", "PrivacySandboxAttestationsPreloaded")) {
+foreach ($dirName in @("locales", "MEIPreload", "PrivacySandboxAttestationsPreloaded", "crb_extensions")) {
   $srcDir = Join-Path $ReleaseDir $dirName
   if (Test-Path $srcDir) {
     Copy-Item $srcDir -Destination (Join-Path $OutDir $dirName) -Recurse -Force
@@ -75,7 +75,7 @@ setlocal
 set "APP_DIR=%~dp0"
 set "DATA_DIR=%APP_DIR%user-data"
 if not exist "%DATA_DIR%" mkdir "%DATA_DIR%"
-start "" "%APP_DIR%chrome.exe" --user-data-dir="%DATA_DIR%" --no-first-run --no-default-browser-check %*
+start "" "%APP_DIR%chrome.exe" --user-data-dir="%DATA_DIR%" --no-first-run --no-default-browser-check --no-pings --disk-cache-size=536870912 %*
 '@
 Set-Content -Path (Join-Path $OutDir "run-portable.cmd") -Value $launcher -Encoding ASCII
 

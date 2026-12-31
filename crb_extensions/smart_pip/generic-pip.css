@@ -1,0 +1,128 @@
+/* Shared flat, crisp Document PiP styling for YouTube & Generic video sites */
+.crb-pip-body {
+  margin: 0;
+  background: #0d1016;
+  color: #f3f4f6;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  user-select: none;
+}
+.crb-pip-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.crb-pip-stage video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.crb-pip-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  background: #141820;
+  border-top: 1px solid #262c38;
+  flex-shrink: 0;
+}
+.crb-pip-grp {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.crb-pip-btn {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 7px;
+  border: 1px solid #2f3746;
+  border-radius: 6px;
+  background: #1d232f;
+  color: #f3f4f6;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-family: inherit;
+}
+.crb-pip-btn:hover { background: #293244; border-color: #3b82f6; }
+.crb-pip-btn.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+.crb-pip-btn svg { width: 14px; height: 14px; display: block; }
+.crb-pip-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #e5e7eb;
+  padding: 5px 9px;
+  background: #141820;
+  border-bottom: 1px solid #262c38;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+.crb-pip-drawer {
+  max-height: 180px;
+  overflow-y: auto;
+  background: #11151d;
+  border-top: 1px solid #262c38;
+  display: none;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+.crb-pip-drawer.open { display: flex; }
+.crb-pl-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: none;
+  border-bottom: 1px solid #1d232f;
+  background: transparent;
+  color: #d1d5db;
+  text-align: left;
+  font-size: 11.5px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.crb-pl-item:hover { background: #1d232f; color: #fff; }
+.crb-pl-item.active { background: rgba(37, 99, 235, 0.22); color: #93c5fd; font-weight: 600; }
+.crb-pl-idx { min-width: 20px; color: #9ca3af; font-variant-numeric: tabular-nums; }
+.crb-pl-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Floating PiP trigger pill for generic video sites (Facebook, etc.) */
+.crb-float-pip-btn {
+  position: fixed;
+  z-index: 2147483646;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid #363c4a;
+  background: #181b22;
+  color: #f3f4f6;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease, background 0.12s ease;
+}
+.crb-float-pip-btn.visible { opacity: 1; pointer-events: auto; }
+.crb-float-pip-btn:hover { background: #2563eb; border-color: #2563eb; }
+.crb-float-pip-btn svg { width: 14px; height: 14px; }

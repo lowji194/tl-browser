@@ -1,0 +1,1136 @@
+/* Giao diện Rạp Phim Ngắn & cửa sổ nổi */
+.rpm-root,
+.rpm-pip-body {
+  --rpm-bg: #0c0d11;
+  --rpm-surface: #15171e;
+  --rpm-surface-2: #1d202a;
+  --rpm-surface-3: #272b38;
+  --rpm-border: rgba(255, 255, 255, 0.1);
+  --rpm-border-strong: rgba(255, 255, 255, 0.2);
+  --rpm-text: #f5f6fa;
+  --rpm-text-dim: #a5acc0;
+  --rpm-accent: #ff4f6d;
+  --rpm-accent-hover: #ff647f;
+  --rpm-accent-soft: rgba(255, 79, 109, 0.16);
+  --rpm-ok: #30c48d;
+  --rpm-warn: #f5b642;
+  --rpm-radius: 10px;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: var(--rpm-text);
+  box-sizing: border-box;
+}
+
+.rpm-root *,
+.rpm-pip-body * {
+  box-sizing: border-box;
+}
+
+/* Nút mở nhanh nổi trên trang */
+.rpm-launcher {
+  position: fixed;
+  right: 20px;
+  bottom: 24px;
+  z-index: 2147483000;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ff4f6d, #d93657);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 79, 109, 0.25);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+}
+
+.rpm-launcher:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.06);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.52), 0 0 0 2px rgba(255, 79, 109, 0.35);
+}
+
+.rpm-launcher svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+.rpm-launcher-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.rpm-launcher[hidden] {
+  display: none !important;
+}
+
+/* Nút nhúng trực tiếp trong thanh điều khiển video của TikTok */
+.rpm-inline-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  margin-right: 6px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 79, 109, 0.55);
+  background: rgba(255, 79, 109, 0.22);
+  color: #fff;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.rpm-inline-trigger:hover {
+  background: rgba(255, 79, 109, 0.38);
+  border-color: rgba(255, 120, 145, 0.85);
+  transform: translateY(-1px);
+}
+
+.rpm-inline-trigger:active {
+  transform: translateY(0);
+}
+
+.rpm-inline-trigger svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.rpm-inline-trigger[hidden] {
+  display: none !important;
+}
+
+.rpm-inline-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.32);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.rpm-inline-badge:empty {
+  display: none;
+}
+
+.rpm-launcher-badge:empty {
+  display: none;
+}
+
+/* Màn hình Rạp Phim toàn trang */
+.rpm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483500;
+  display: flex;
+  flex-direction: column;
+  background: var(--rpm-bg);
+  color: var(--rpm-text);
+  overflow: hidden;
+}
+
+.rpm-overlay[hidden] {
+  display: none !important;
+}
+
+.rpm-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 56px;
+  padding: 0 18px;
+  background: var(--rpm-surface);
+  border-bottom: 1px solid var(--rpm-border);
+  flex-shrink: 0;
+}
+
+.rpm-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rpm-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #ff4f6d, #ff814f);
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.rpm-brand-mark svg {
+  width: 16px;
+  height: 16px;
+}
+
+.rpm-title-group {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rpm-series-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--rpm-text);
+}
+
+.rpm-series-sub {
+  font-size: 12px;
+  color: var(--rpm-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rpm-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.rpm-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.rpm-stage-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #07080b;
+  position: relative;
+}
+
+.rpm-pip-placeholder {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex: 1;
+  padding: 28px;
+  text-align: center;
+  color: var(--rpm-text-dim);
+  background: radial-gradient(circle at 50% 40%, #1a1d28 0%, #090a0e 70%);
+}
+
+.rpm-pip-placeholder.is-active {
+  display: flex;
+}
+
+.rpm-pip-placeholder h3 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--rpm-text);
+}
+
+.rpm-pip-placeholder p {
+  margin: 0;
+  max-width: 380px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Hộp trình phát dùng chung cho cả Rạp Phim lẫn Document PiP */
+.rpm-player-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: #050608;
+  color: var(--rpm-text);
+  overflow: hidden;
+  user-select: none;
+}
+
+.rpm-video-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  overflow: hidden;
+}
+
+.rpm-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+  display: block;
+}
+
+/* Thanh thông tin nằm riêng phía trên video, không đè hình */
+.rpm-stage-hud {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--rpm-surface);
+  border-bottom: 1px solid var(--rpm-border);
+  flex-shrink: 0;
+}
+
+.rpm-hud-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rpm-hud-ep {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(15, 17, 23, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 4px 9px;
+  border-radius: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.rpm-hud-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rpm-hud-lang {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(48, 196, 141, 0.22);
+  border: 1px solid rgba(48, 196, 141, 0.45);
+  color: #9df0cf;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.rpm-hud-lang.is-fallback {
+  background: rgba(245, 182, 66, 0.2);
+  border-color: rgba(245, 182, 66, 0.45);
+  color: #ffd98a;
+}
+
+/* Thanh gợi ý xem tiếp tập đang dở */
+.rpm-resume-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: rgba(255, 79, 109, 0.14);
+  border-bottom: 1px solid rgba(255, 79, 109, 0.35);
+  color: #ffd7de;
+  font-size: 12px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.rpm-resume-banner[hidden] {
+  display: none !important;
+}
+
+.rpm-resume-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rpm-resume-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.rpm-resume-go {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+.rpm-resume-x {
+  width: 26px;
+  height: 26px;
+}
+
+/* Trạng thái tải / lỗi */
+.rpm-status-pill {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  background: rgba(12, 13, 17, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.rpm-status-pill[hidden] {
+  display: none !important;
+}
+
+.rpm-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: var(--rpm-accent);
+  border-radius: 50%;
+  animation: rpm-spin 0.7s linear infinite;
+}
+
+@keyframes rpm-spin {
+  to { transform: rotate(360deg); }
+}
+
+.rpm-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  z-index: 12;
+  padding: 7px 13px;
+  border-radius: 8px;
+  background: rgba(18, 20, 27, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.rpm-toast.is-visible {
+  opacity: 1;
+}
+
+/* Thanh điều khiển chính */
+.rpm-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 10px;
+  background: var(--rpm-surface);
+  border-top: 1px solid var(--rpm-border);
+  flex-shrink: 0;
+}
+
+.rpm-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rpm-time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--rpm-text-dim);
+  min-width: 36px;
+  text-align: center;
+}
+
+.rpm-seek {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--rpm-surface-3);
+  outline: none;
+  cursor: pointer;
+}
+
+.rpm-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--rpm-accent);
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.rpm-ctrl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rpm-ctrl-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+/* Nút chuẩn thống nhất */
+.rpm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--rpm-border);
+  background: var(--rpm-surface-2);
+  color: var(--rpm-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.rpm-btn svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.rpm-btn:hover:not(:disabled) {
+  background: var(--rpm-surface-3);
+  border-color: var(--rpm-border-strong);
+}
+
+.rpm-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.rpm-btn-icon {
+  width: 32px;
+  padding: 0;
+}
+
+.rpm-btn-primary {
+  background: var(--rpm-accent);
+  border-color: transparent;
+  color: #fff;
+}
+
+.rpm-btn-primary:hover:not(:disabled) {
+  background: var(--rpm-accent-hover);
+  border-color: transparent;
+}
+
+.rpm-btn-active {
+  background: var(--rpm-accent-soft);
+  border-color: rgba(255, 79, 109, 0.5);
+  color: #ff9eb0;
+}
+
+/* Dropdown tùy chỉnh có mũi tên SVG */
+.rpm-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.rpm-select {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 32px;
+  padding: 0 26px 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--rpm-border);
+  background: var(--rpm-surface-2);
+  color: var(--rpm-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  outline: none;
+}
+
+.rpm-select:hover {
+  border-color: var(--rpm-border-strong);
+  background: var(--rpm-surface-3);
+}
+
+.rpm-select:focus-visible {
+  border-color: var(--rpm-accent);
+}
+
+.rpm-select option {
+  background: #171a22;
+  color: #f5f6fa;
+}
+
+.rpm-select-arrow {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  color: var(--rpm-text-dim);
+}
+
+.rpm-select-arrow svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+
+/* Phối màu riêng biệt, dịu mắt cho từng nút chức năng */
+#rpm-btn-play {
+  background: linear-gradient(135deg, #ff5470, #e03756);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+#rpm-btn-play:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+#rpm-btn-prev,
+#rpm-btn-next {
+  background: #202430;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #e4e8f5;
+}
+
+#rpm-btn-eplist {
+  background: rgba(96, 138, 255, 0.16);
+  border-color: rgba(96, 138, 255, 0.42);
+  color: #b9cdff;
+}
+
+#rpm-btn-eplist:hover:not(:disabled) {
+  background: rgba(96, 138, 255, 0.26);
+  border-color: rgba(130, 165, 255, 0.6);
+}
+
+#rpm-sel-rate {
+  background: rgba(245, 182, 66, 0.14);
+  border-color: rgba(245, 182, 66, 0.4);
+  color: #ffd88a;
+}
+
+#rpm-sel-rate:hover {
+  background: rgba(245, 182, 66, 0.22);
+  border-color: rgba(245, 182, 66, 0.58);
+}
+
+#rpm-sel-rate + .rpm-select-arrow {
+  color: #ffd88a;
+}
+
+#rpm-sel-lang {
+  background: rgba(48, 196, 141, 0.14);
+  border-color: rgba(48, 196, 141, 0.4);
+  color: #9df0cf;
+}
+
+#rpm-sel-lang:hover {
+  background: rgba(48, 196, 141, 0.22);
+  border-color: rgba(48, 196, 141, 0.58);
+}
+
+#rpm-sel-lang + .rpm-select-arrow {
+  color: #9df0cf;
+}
+
+#rpm-btn-mute {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.34);
+  color: #a5dcff;
+}
+
+#rpm-btn-mute.is-muted {
+  background: rgba(244, 63, 94, 0.18);
+  border-color: rgba(244, 63, 94, 0.46);
+  color: #fda4af;
+}
+
+#rpm-btn-fit {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.44);
+  color: #7dd3fc;
+}
+
+#rpm-btn-fit:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: rgba(125, 211, 252, 0.65);
+}
+
+#rpm-btn-pip.rpm-btn-active,
+#rpm-top-pip.rpm-btn-active {
+  background: rgba(168, 85, 247, 0.22);
+  border-color: rgba(168, 85, 247, 0.56);
+  color: #d8b4fe;
+}
+
+#rpm-btn-pip:not(.rpm-btn-active) {
+  background: rgba(168, 85, 247, 0.12);
+  border-color: rgba(168, 85, 247, 0.34);
+  color: #c4b5fd;
+}
+
+#rpm-btn-back-host {
+  background: rgba(251, 146, 60, 0.14);
+  border-color: rgba(251, 146, 60, 0.4);
+  color: #fdba74;
+}
+
+#rpm-btn-back-host:hover:not(:disabled) {
+  background: rgba(251, 146, 60, 0.25);
+  border-color: rgba(253, 186, 116, 0.62);
+}
+
+.rpm-volume-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rpm-volume {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 60px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--rpm-surface-3);
+  outline: none;
+  cursor: pointer;
+}
+
+.rpm-volume::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #fff;
+  cursor: pointer;
+}
+
+/* Ngăn chọn tập trực tiếp trong cửa sổ PiP */
+.rpm-pip-drawer {
+  position: absolute;
+  inset: 0 0 0 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  background: rgba(12, 13, 17, 0.96);
+  backdrop-filter: blur(10px);
+}
+
+.rpm-pip-drawer[hidden] {
+  display: none !important;
+}
+
+.rpm-pip-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rpm-border);
+  background: var(--rpm-surface);
+  flex-shrink: 0;
+}
+
+.rpm-pip-drawer-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rpm-pip-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 14px;
+}
+
+/* Cột bên phải trong chế độ Rạp Phim */
+.rpm-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--rpm-surface);
+  border-left: 1px solid var(--rpm-border);
+}
+
+.rpm-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rpm-border);
+  flex-shrink: 0;
+}
+
+.rpm-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--rpm-text-dim);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rpm-tab svg {
+  width: 14px;
+  height: 14px;
+}
+
+.rpm-tab.is-active {
+  background: var(--rpm-surface-2);
+  border-color: var(--rpm-border);
+  color: var(--rpm-text);
+}
+
+.rpm-side-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.rpm-side-pane[hidden] {
+  display: none !important;
+}
+
+/* Bộ lọc cụm tập (1-30, 31-60...) */
+.rpm-range-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.rpm-range-chip {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--rpm-border);
+  background: var(--rpm-surface-2);
+  color: var(--rpm-text-dim);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rpm-range-chip.is-active {
+  background: var(--rpm-accent-soft);
+  border-color: rgba(255, 79, 109, 0.55);
+  color: #ffb3c1;
+}
+
+.rpm-ep-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.rpm-ep-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 4px;
+  border-radius: 8px;
+  border: 1px solid var(--rpm-border);
+  background: var(--rpm-surface-2);
+  color: var(--rpm-text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.rpm-ep-btn:hover {
+  background: var(--rpm-surface-3);
+  border-color: var(--rpm-border-strong);
+}
+
+.rpm-ep-btn.is-watched {
+  color: var(--rpm-text-dim);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.rpm-ep-btn.is-current {
+  background: var(--rpm-accent);
+  border-color: transparent;
+  color: #fff;
+}
+
+/* Danh sách phim gợi ý */
+.rpm-rec-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.rpm-rec-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--rpm-border);
+  background: var(--rpm-surface-2);
+  color: var(--rpm-text);
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.rpm-rec-card:hover {
+  border-color: var(--rpm-border-strong);
+  transform: translateY(-1px);
+}
+
+.rpm-rec-cover {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  background: #101218;
+  display: block;
+}
+
+.rpm-rec-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px;
+}
+
+.rpm-rec-name {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.rpm-rec-meta {
+  font-size: 11px;
+  color: var(--rpm-text-dim);
+}
+
+/* Tối ưu riêng cho cửa sổ Document PiP nhỏ gọn */
+.rpm-pip-body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  background: #050608;
+}
+
+.rpm-pip-body .rpm-stage-hud {
+  padding: 6px 10px;
+}
+
+.rpm-pip-body .rpm-controls {
+  padding: 6px 8px 8px;
+  gap: 5px;
+}
+
+.rpm-pip-body .rpm-btn {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.rpm-pip-body .rpm-btn-icon {
+  width: 28px;
+  padding: 0;
+}
+
+.rpm-pip-body .rpm-select {
+  height: 28px;
+  font-size: 11px;
+  padding: 0 24px 0 8px;
+}
+
+.rpm-pip-body .rpm-select-arrow {
+  right: 7px;
+  width: 11px;
+  height: 11px;
+}
+
+.rpm-pip-body .rpm-select-arrow svg {
+  width: 11px;
+  height: 11px;
+}
+
+.rpm-pip-body .rpm-volume {
+  width: 46px;
+}
+
+.rpm-pip-body .rpm-ep-grid {
+  grid-template-columns: repeat(auto-fill, minmax(46px, 1fr));
+}
+
+.rpm-pip-body .rpm-ep-btn {
+  height: 32px;
+  font-size: 11px;
+}
+
+.rpm-pip-body .rpm-ctrl-row {
+  gap: 4px;
+}
+
+/* Nút vừa khung & tay nắm kéo khóa tỉ lệ riêng cho cửa sổ PiP */
+.rpm-pip-only {
+  display: none;
+}
+
+.rpm-pip-body .rpm-pip-only {
+  display: inline-flex;
+}
+
+.rpm-btn[hidden],
+.rpm-pip-body #rpm-btn-pip {
+  display: none !important;
+}
+
+.rpm-pip-resize-grip {
+  display: none;
+}
+
+.rpm-pip-body .rpm-pip-resize-grip {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  width: 18px;
+  height: 18px;
+  padding: 2px;
+  cursor: nwse-resize;
+  color: rgba(255, 255, 255, 0.55);
+  touch-action: none;
+}
+
+.rpm-pip-body .rpm-pip-resize-grip:hover {
+  color: #ff6b86;
+}
+
+.rpm-pip-body .rpm-pip-resize-grip svg {
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+@media (max-width: 960px) {
+  .rpm-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(280px, 56vh) 1fr;
+  }
+
+  .rpm-sidebar {
+    border-left: none;
+    border-top: 1px solid var(--rpm-border);
+  }
+}
+
+@media (max-width: 480px) {
+  .rpm-topbar {
+    padding: 0 10px;
+  }
+
+  .rpm-ep-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .rpm-volume {
+    display: none;
+  }
+}

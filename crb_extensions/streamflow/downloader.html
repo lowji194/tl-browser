@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tải Video Nhanh - Trình Tải Video</title>
+  <link rel="stylesheet" href="downloader.css">
+</head>
+<body>
+  <div class="container">
+    <header class="app-header">
+      <div class="logo">
+        <span class="logo-icon">⚡</span>
+        <h1>Tải Video Nhanh</h1>
+      </div>
+      <span class="badge" id="codecBadge">Video</span>
+    </header>
+
+    <main class="main-card">
+      <div class="video-info">
+        <h2 id="videoTitle" class="video-title">Đang phân tích video...</h2>
+        <div class="meta-row">
+          <div class="meta-item">
+            <span class="meta-label">Thời lượng:</span>
+            <span id="videoDuration" class="meta-val">Đang tính...</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Tổng phân đoạn:</span>
+            <span id="videoSegments" class="meta-val">---</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Dung lượng ước tính:</span>
+            <span id="videoEstimatedSize" class="meta-val">Đang tính...</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Khu vực chọn chất lượng (nếu là master playlist) -->
+      <div id="qualitySelectionBox" class="quality-box" style="display: none;">
+        <label for="qualitySelect">Chọn độ phân giải tải về:</label>
+        <select id="qualitySelect" class="quality-select"></select>
+        <button id="startDownloadBtn" class="btn btn-primary">Bắt đầu tải</button>
+      </div>
+
+      <!-- Khu vực thanh tiến trình -->
+      <div class="progress-section">
+        <div class="progress-header">
+          <span id="statusText" class="status-text">Đang chuẩn bị dữ liệu...</span>
+          <span id="progressPercent" class="progress-percent">0%</span>
+        </div>
+
+        <div class="progress-bar-wrapper">
+          <div id="progressBar" class="progress-bar" style="width: 0%;"></div>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-title">Đã tải</span>
+            <span id="downloadedSegments" class="stat-value">0 / 0 seg</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-title">Dung lượng</span>
+            <span id="downloadedSize" class="stat-value">0.0 MB</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-title">Tốc độ</span>
+            <span id="downloadSpeed" class="stat-value">0.0 MB/s</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-title">Còn lại (ETA)</span>
+            <span id="timeRemaining" class="stat-value">--:--</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Nút điều khiển -->
+      <div class="controls-row">
+        <button id="pauseResumeBtn" class="btn btn-secondary" disabled>⏸ Tạm dừng</button>
+        <button id="cancelBtn" class="btn btn-danger" disabled>✖ Hủy tải</button>
+      </div>
+
+      <!-- Log tiến trình nhỏ gọn -->
+      <div class="log-box" id="logBox">
+        <div class="log-item">[Hệ thống] Sẵn sàng tải video...</div>
+      </div>
+    </main>
+  </div>
+
+  <script src="m3u8-parser.js"></script>
+  <script src="mp4-muxer.js"></script>
+  <script src="hls-downloader.js"></script>
+  <script src="downloader.js"></script>
+</body>
+</html>
