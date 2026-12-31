@@ -1,0 +1,73 @@
+{
+  "started_at": "2026-12-31T09:21:57.227Z",
+  "runs": [
+    {
+      "run": 0,
+      "beforeMem": {
+        "count": 23,
+        "working_set_mb": 1608.4,
+        "private_commit_mb": 852
+      },
+      "afterMem": {
+        "count": 23,
+        "working_set_mb": 1622.4,
+        "private_commit_mb": 839.2
+      },
+      "deltaPrivateCommitMb": -12.8,
+      "deltaWorkingSetMb": 14,
+      "discardedCount": 3,
+      "protectedCount": 3,
+      "draftDetected": true,
+      "draftPreserved": true,
+      "wakeMs": 7
+    },
+    {
+      "run": 1,
+      "beforeMem": {
+        "count": 23,
+        "working_set_mb": 1621.9,
+        "private_commit_mb": 862.2
+      },
+      "afterMem": {
+        "count": 23,
+        "working_set_mb": 1632.7,
+        "private_commit_mb": 840.3
+      },
+      "deltaPrivateCommitMb": -21.9,
+      "deltaWorkingSetMb": 10.8,
+      "discardedCount": 3,
+      "protectedCount": 3,
+      "draftDetected": true,
+      "draftPreserved": true,
+      "wakeMs": 6
+    },
+    {
+      "run": 2,
+      "beforeMem": {
+        "count": 23,
+        "working_set_mb": 1618.6,
+        "private_commit_mb": 859.9
+      },
+      "afterMem": {
+        "count": 23,
+        "working_set_mb": 1629.9,
+        "private_commit_mb": 845.7
+      },
+      "deltaPrivateCommitMb": -14.2,
+      "deltaWorkingSetMb": 11.3,
+      "discardedCount": 3,
+      "protectedCount": 3,
+      "draftDetected": true,
+      "draftPreserved": true,
+      "wakeMs": 8
+    }
+  ],
+  "median_before_private_mb": 859.9,
+  "median_after_private_mb": 840.3,
+  "median_delta_private_mb": -14.2,
+  "median_wake_ms": 7,
+  "all_drafts_protected": true,
+  "all_discarded_clean": true,
+  "errors": [],
+  "all_ok": true
+}
