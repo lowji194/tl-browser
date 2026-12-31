@@ -234,16 +234,94 @@
   }
 
   function injectYouTubeButton() {
+    // 1. Inside player control bar (visible on hover / fullscreen)
     const controls = document.querySelector('.ytp-right-controls');
-    if (!controls || controls.querySelector('#crb-yt-pip-btn')) return;
-    const btn = document.createElement('button');
-    btn.id = 'crb-yt-pip-btn';
-    btn.className = 'ytp-button';
-    btn.title = 'Cửa sổ nổi PiP (Alt+P)';
-    btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:44px;height:100%;vertical-align:top;';
-    btn.innerHTML = ICON_PIP.replace('<svg ', '<svg width="22" height="22" ');
-    btn.onclick = (e) => { e.stopPropagation(); openSmartYouTubePiP(); };
-    controls.insertBefore(btn, controls.firstChild);
+    if (controls && !controls.querySelector('#crb-yt-pip-btn')) {
+      const btn = document.createElement('button');
+      btn.id = 'crb-yt-pip-btn';
+      btn.className = 'ytp-button';
+      btn.title = 'Cửa sổ nổi PiP (Alt+P)';
+      btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:44px;height:100%;vertical-align:top;';
+      btn.innerHTML = ICON_PIP.replace('<svg ', '<svg width="22" height="22" ');
+      btn.onclick = (e) => { e.stopPropagation(); openSmartYouTubePiP(); };
+      controls.insertBefore(btn, controls.firstChild);
+    }
+
+    // 2. Always-visible crisp PiP button right next to Share / Download / Save
+    const actionsRow = document.querySelector('ytd-watch-metadata #actions ytd-menu-renderer #top-level-buttons-computed') ||
+      document.querySelector('ytd-watch-metadata #top-level-buttons-computed');
+    if (actionsRow) {
+      let ab = actionsRow.querySelector('#crb-yt-pip-action-btn');
+      const isPl = getPlaylistItems().length > 0 || new URLSearchParams(location.search).has('list');
+      const wantLabel = isPl ? 'PiP • DS' : 'PiP';
+      if (!ab) {
+        ab = document.createElement('button');
+        ab.id = 'crb-yt-pip-action-btn';
+        ab.type = 'button';
+        ab.title = isPl ? 'Mở cửa sổ nổi kèm danh sách phát (Alt+P)' : 'Mở cửa sổ nổi PiP (Alt+P)';
+        ab.style.cssText = [
+          'display:inline-flex',
+          'align-items:center',
+          'gap:6px',
+          'height:36px',
+          'padding:0 14px',
+          'margin-left:8px',
+          'border:none',
+          'border-radius:18px',
+          'background:#2563eb',
+          'color:#fff',
+          'font-family:"Segoe UI Variable Text","Segoe UI",Roboto,Arial,sans-serif',
+          'font-size:13px',
+          'font-weight:600',
+          'cursor:pointer',
+          'white-space:nowrap',
+          'flex-shrink:0'
+        ].join(';');
+        ab.innerHTML = `${ICON_PIP.replace('<svg ', '<svg width="16" height="16" ')}<span>${wantLabel}</span>`;
+        ab.onmouseenter = () => { ab.style.background = '#1d4ed8'; };
+        ab.onmouseleave = () => { ab.style.background = '#2563eb'; };
+        ab.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openSmartYouTubePiP(); };
+        actionsRow.appendChild(ab);
+      } else {
+        const sp = ab.querySelector('span');
+        if (sp && sp.textContent !== wantLabel) sp.textContent = wantLabel;
+      }
+    }
+
+    // 3. Also show compact floating PiP badge in top-right corner of #movie_player on hover
+    const player = document.querySelector('#movie_player');
+    if (player && !player.querySelector('#crb-yt-pip-corner')) {
+      const cb = document.createElement('button');
+      cb.id = 'crb-yt-pip-corner';
+      cb.type = 'button';
+      cb.title = 'Cửa sổ nổi PiP (Alt+P)';
+      cb.style.cssText = [
+        'position:absolute',
+        'top:12px',
+        'right:12px',
+        'z-index:60',
+        'height:30px',
+        'padding:0 10px',
+        'border-radius:999px',
+        'border:1px solid #363c4a',
+        'background:rgba(24,27,34,0.92)',
+        'color:#f3f4f6',
+        'font-family:"Segoe UI",Roboto,sans-serif',
+        'font-size:12px',
+        'font-weight:600',
+        'display:inline-flex',
+        'align-items:center',
+        'gap:5px',
+        'cursor:pointer',
+        'opacity:0',
+        'transition:opacity .15s ease'
+      ].join(';');
+      cb.innerHTML = `${ICON_PIP.replace('<svg ', '<svg width="14" height="14" ')}<span>PiP</span>`;
+      cb.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openSmartYouTubePiP(); };
+      player.addEventListener('pointerenter', () => { cb.style.opacity = '1'; });
+      player.addEventListener('pointerleave', () => { cb.style.opacity = '0'; });
+      player.appendChild(cb);
+    }
   }
 
   document.addEventListener('keydown', (e) => {
