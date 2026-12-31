@@ -66,10 +66,15 @@
       }
       .ib svg { width: 15px; height: 15px; display: block; }
       .menu {
-        display: none; flex-direction: column; min-width: 242px; max-width: 318px; max-height: 360px; overflow-y: auto;
+        display: none; flex-direction: column; min-width: 248px; max-width: 326px; max-height: 360px; overflow-y: auto;
         background: #fff; color: #111827; border: 1px solid #e2e5ea; border-radius: 10px;
         box-shadow: 0 12px 28px rgba(0,0,0,0.32); padding: 6px 0;
+        scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent;
       }
+      .menu::-webkit-scrollbar { width: 6px; }
+      .menu::-webkit-scrollbar-track { background: transparent; }
+      .menu::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+      .menu::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
       .menu.open { display: flex; }
       .m-head {
         display: flex; align-items: center; justify-content: space-between;
@@ -340,6 +345,13 @@
   window.addEventListener('message', (ev) => {
     if (ev.source !== window || !ev.data || ev.data.type !== 'crb-sfp:page-media') return;
     pageItems = Array.isArray(ev.data.items) ? ev.data.items : [];
+    try {
+      chrome.runtime.sendMessage({
+        action: 'setPageLinks',
+        title: ev.data.title || '',
+        items: pageItems
+      }).catch(() => {});
+    } catch {}
     if (menuOpen) renderMenu();
     updatePosition();
   });

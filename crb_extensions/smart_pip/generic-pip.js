@@ -76,6 +76,31 @@
     try { pipWin.resizeTo(Math.round(tw + fw), Math.round(th + fh)); } catch {}
   }
 
+  function buildSpeedDropdown(doc, video) {
+    const wrap = doc.createElement('div');
+    wrap.className = 'crb-dd';
+    const btn = doc.createElement('button');
+    btn.type = 'button'; btn.className = 'crb-dd-btn'; btn.title = 'Tốc độ phát';
+    const lbl = doc.createElement('span'); lbl.textContent = `${video.playbackRate}x`;
+    btn.appendChild(lbl);
+    btn.insertAdjacentHTML('beforeend', ICON_CHEVRON);
+    const menu = doc.createElement('div'); menu.className = 'crb-dd-menu';
+    const opts = RATES.map((r) => {
+      const o = doc.createElement('button'); o.type = 'button'; o.className = 'crb-dd-opt'; o.textContent = `${r}x`;
+      o.onclick = (e) => { e.stopPropagation(); video.playbackRate = r; wrap.classList.remove('open'); syncRate(); };
+      menu.appendChild(o);
+      return { r, el: o };
+    });
+    const syncRate = () => {
+      const cur = video.playbackRate;
+      lbl.textContent = `${cur}x`;
+      for (const it of opts) it.el.classList.toggle('is-selected', Math.abs(it.r - cur) < 0.01);
+    };
+    btn.onclick = (e) => { e.stopPropagation(); wrap.classList.toggle('open'); };
+    wrap.appendChild(btn); wrap.appendChild(menu); syncRate();
+    return { wrap, syncRate, close: () => wrap.classList.remove('open') };
+  }
+
   async function openGenericPiP(video) {
     if (!video) return;
     if (activePip) { try { activePip.close(); } catch {} return; }
@@ -145,24 +170,13 @@
     bPlay.onclick = () => { if (video.paused) video.play().catch(() => {}); else video.pause(); };
     left.appendChild(bPlay);
 
-    const rateWrap = pipWin.document.createElement('div'); rateWrap.className = 'crb-select-wrap';
-    const selRate = pipWin.document.createElement('select'); selRate.className = 'crb-select'; selRate.title = 'Tốc độ phát';
-    for (const r of RATES) {
-      const opt = pipWin.document.createElement('option');
-      opt.value = String(r); opt.textContent = `${r}x`;
-      if (Math.abs(video.playbackRate - r) < 0.01) opt.selected = true;
-      selRate.appendChild(opt);
-    }
-    if (!RATES.some((r) => Math.abs(video.playbackRate - r) < 0.01)) selRate.value = '1';
-    selRate.onchange = () => { video.playbackRate = Number(selRate.value) || 1; };
-    const arrow = pipWin.document.createElement('span'); arrow.className = 'crb-select-arrow'; arrow.innerHTML = ICON_CHEVRON;
-    rateWrap.appendChild(selRate); rateWrap.appendChild(arrow);
+    const speedDd = buildSpeedDropdown(pipWin.document, video);
 
     const volWrap = pipWin.document.createElement('div'); volWrap.className = 'crb-vol-wrap';
     const bMute = mk(video.muted ? ICON_MUTE : ICON_VOL, 'Bật / Tắt tiếng (M)', 'mute icon-only' + (video.muted ? ' is-muted' : ''));
     const volSlider = pipWin.document.createElement('input');
-    volSlider.type = 'range'; volSlider.className = 'crb-volume'; volSlider.min = '0'; volSlider.max = '1'; volSlider.step = '0.05';
-    volSlider.value = String(video.muted ? 0 : video.volume);
+    volSlider.type = 'range'; volSlider.className = 'crb-volume'; volSlider.min = '0'; volSlider.max = '100'; volSlider.step = '1';
+    volSlider.value = String(video.muted ? 0 : Math.round(video.volume * 100));
     paintRange(volSlider, (video.muted ? 0 : video.volume) * 100, '#38bdf8');
     let lastVol = video.volume > 0 ? video.volume : 0.8;
     bMute.onclick = () => {
@@ -170,7 +184,7 @@
       else { lastVol = video.volume; video.muted = true; }
     };
     volSlider.oninput = () => {
-      const v = Number(volSlider.value);
+      const v = Number(volSlider.value) / 100;
       video.volume = v; video.muted = v === 0;
       if (v > 0) lastVol = v;
       paintRange(volSlider, v * 100, '#38bdf8');
@@ -181,10 +195,12 @@
     bFit.onclick = () => fit(pipWin, video, pipWin.innerWidth);
     const bBack = mk(ICON_BACK, 'Quay lại trang', 'back icon-only');
     bBack.onclick = () => pipWin.close();
-    right.appendChild(rateWrap); right.appendChild(volWrap); right.appendChild(bFit); right.appendChild(bBack);
+    right.appendChild(speedDd.wrap); right.appendChild(volWrap); right.appendChild(bFit); right.appendChild(bBack);
     bar.appendChild(left); bar.appendChild(right);
     controls.appendChild(bar);
     pipWin.document.body.appendChild(controls);
+
+    pipWin.document.addEventListener('click', () => speedDd.close());
 
     const grip = pipWin.document.createElement('div'); grip.className = 'crb-pip-grip'; grip.innerHTML = ICON_GRIP;
     pipWin.document.body.appendChild(grip);
@@ -218,24 +234,20 @@
       const muted = video.muted || video.volume === 0;
       bMute.innerHTML = muted ? ICON_MUTE : ICON_VOL;
       bMute.classList.toggle('is-muted', muted);
-      const val = muted ? 0 : video.volume;
-      volSlider.value = String(val);
-      paintRange(volSlider, val * 100, '#38bdf8');
-    };
-    const syncRate = () => {
-      const m = RATES.find((r) => Math.abs(video.playbackRate - r) < 0.01);
-      if (m) selRate.value = String(m);
+      const pct = muted ? 0 : Math.round(video.volume * 100);
+      volSlider.value = String(pct);
+      paintRange(volSlider, pct, '#38bdf8');
     };
     video.addEventListener('play', syncIcon);
     video.addEventListener('pause', syncIcon);
     video.addEventListener('timeupdate', syncTime);
     video.addEventListener('volumechange', syncVol);
-    video.addEventListener('ratechange', syncRate);
+    video.addEventListener('ratechange', speedDd.syncRate);
     syncTime();
     setTimeout(() => fit(pipWin, video, pipWin.innerWidth), 120);
 
     pipWin.addEventListener('keydown', (e) => {
-      if (e.target && e.target.tagName === 'SELECT') return;
+      if (e.key === 'Escape') { speedDd.close(); return; }
       if (e.code === 'Space') { e.preventDefault(); bPlay.click(); }
       else if (e.key === 'ArrowLeft') { video.currentTime = Math.max(0, video.currentTime - 5); }
       else if (e.key === 'ArrowRight') { video.currentTime = Math.min(video.duration || 0, video.currentTime + 5); }
@@ -248,7 +260,7 @@
       video.removeEventListener('pause', syncIcon);
       video.removeEventListener('timeupdate', syncTime);
       video.removeEventListener('volumechange', syncVol);
-      video.removeEventListener('ratechange', syncRate);
+      video.removeEventListener('ratechange', speedDd.syncRate);
       restoreVideo();
     });
   }

@@ -46,6 +46,17 @@
         "https://m.youtube.com/*"
       ],
       "js": [
+        "yt-bridge.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*"
+      ],
+      "js": [
         "youtube-pip.js"
       ],
       "run_at": "document_idle"

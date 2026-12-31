@@ -1790,13 +1790,59 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.action === 'setPageLinks' && Array.isArray(message.items)) {
+    const tabId = sender && sender.tab ? sender.tab.id : -1;
+    if (tabId >= 0) {
+      const frameId = sender && Number.isInteger(sender.frameId) ? sender.frameId : 0;
+      const key = `tab_${tabId}`;
+      const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+      (async () => {
+        const data = await storage.get(key);
+        const existing = Array.isArray(data[key]) ? data[key] : [];
+        const kept = existing.filter((x) => !x || x.fromPageExtractor !== true);
+        const mapped = message.items
+          .filter((it) => it && it.url && it.category !== 'sub')
+          .map((it) => ({
+            id: it.id || `pg-${Math.random().toString(36).slice(2, 9)}`,
+            url: it.url,
+            audioUrl: it.audioUrl || '',
+            type: it.type || 'mp4',
+            format: it.format || (it.type === 'hls' ? 'HLS' : (it.category === 'audio' ? 'AUDIO' : 'MP4')),
+            category: it.category || 'video',
+            tier: it.tier || 'HD',
+            quality: it.quality || '',
+            qualityLabel: it.qualityLabel || (it.sizeLabel ? `${it.tier} ${it.quality}` : it.tier),
+            contentLength: Number(it.contentLength || it.size || 0),
+            sizeLabel: it.sizeLabel || '',
+            ext: it.ext || (it.type === 'hls' ? '.m3u8' : '.mp4'),
+            title: it.title || message.title || 'Video',
+            filename: it.filename || '',
+            referer: it.referer || (sender.tab && sender.tab.url) || '',
+            isDirect: it.isDirect !== undefined ? it.isDirect : it.type !== 'hls',
+            useNativeMulti: it.useNativeMulti !== undefined ? it.useNativeMulti : it.type !== 'hls',
+            frameId,
+            time: timeStr,
+            fromPageExtractor: true
+          }));
+        const merged = [...mapped, ...kept].slice(0, 60);
+        await storage.set({ [key]: merged });
+        updateBadge(tabId, merged.length);
+        chrome.runtime.sendMessage({ action: 'linksUpdated', tabId, links: merged }).catch(() => {});
+        sendResponse({ success: true, count: mapped.length });
+      })();
+      return true;
+    }
+    sendResponse({ success: false });
+    return false;
+  }
+
   if (message.action === 'crbMultiDownload' && message.url) {
     const qs = new URLSearchParams({
       auto: '1',
       url: String(message.url),
       name: String(message.filename || ''),
       ref: String(message.referer || ''),
-      conns: String(message.connections || 8)
+      conns: String(message.connections || 16)
     });
     if (message.audioUrl) qs.set('audio', String(message.audioUrl));
     chrome.tabs.create({ url: `chrome://downloads/?${qs.toString()}` }, () => {

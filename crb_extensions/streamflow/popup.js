@@ -334,6 +334,22 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
       }
 
+      if (item.useNativeMulti && item.type !== 'hls' && item.type !== 'dash') {
+        btn.disabled = true;
+        chrome.runtime.sendMessage({
+          action: 'crbMultiDownload',
+          url: item.url,
+          audioUrl: item.audioUrl || '',
+          filename: item.filename || item.title || '',
+          referer: item.referer || '',
+          connections: 16
+        }, () => {
+          btn.disabled = false;
+          showToast('Đã gửi sang trình tải xuống!');
+        });
+        return;
+      }
+
       btn.disabled = true;
       chrome.runtime.sendMessage(
         { action: 'startDownloadJob', item, variantUrl, audioUrl },
