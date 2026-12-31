@@ -1,0 +1,26 @@
+From f99bc258fd7a1fa113cd51cba27c25f692c62733 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 19:54:38 +0700
+Subject: [PATCH] fix(extensions): block third-party external registry
+ extensions by default
+
+---
+ extensions/browser/extension_prefs.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/extensions/browser/extension_prefs.cc b/extensions/browser/extension_prefs.cc
+index bee775affc..e6adfa4f56 100644
+--- a/extensions/browser/extension_prefs.cc
++++ b/extensions/browser/extension_prefs.cc
+@@ -2340,7 +2340,7 @@ void ExtensionPrefs::RegisterProfilePrefs(
+   registry->RegisterBooleanPref(pref_names::kAppFullscreenAllowed, true);
+ #endif
+ 
+-  registry->RegisterBooleanPref(pref_names::kBlockExternalExtensions, false);
++  registry->RegisterBooleanPref(pref_names::kBlockExternalExtensions, true);
+   registry->RegisterIntegerPref(pref_names::kExtensionUnpublishedAvailability,
+                                 0);
+   registry->RegisterListPref(pref_names::kExtensionInstallTypeBlocklist);
+-- 
+2.55.0.windows.3
+

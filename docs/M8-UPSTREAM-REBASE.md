@@ -25,6 +25,7 @@
 | `chrome/browser/ui/views/profiles/profile_menu_view.cc` | Hiển thị tài khoản Google Drive hoặc GitHub đang bật (ảnh đại diện thật) & lối tắt `Trang chủ` trong menu Avatar |
 | `chrome/browser/ui/toolbar/app_menu_model.cc` & `chrome/browser/ui/views/app_menu/action_app_menu_manager.cc` | Nhúng chip `Đã đăng nhập`, trạng thái đồng bộ hợp nhất (Google/GitHub), `Trang chủ` và submenu `Công cụ & Tùy chỉnh` (8 trang) vào menu `⋮` |
 | `chrome/common/chrome_switches.h` | Cờ CLI kiểm thử `--crb-*` |
+| `extensions/browser/extension_prefs.cc` | Đặt mặc định `kBlockExternalExtensions = true` để chặn tiện ích bên thứ ba từ Windows Registry (vd. Yandex Search) |
 
 ## 3. Danh sách Patchset (`patches/`)
 1. `0001-feat-m3-MultiSession-parity-emoji-only-tabs-Automati.patch`
@@ -45,6 +46,7 @@
 16. `0016-feat-ui-sync-flat-browser-UI-with-colored-icon-butto.patch` (giao diện trình duyệt phẳng sắc nét bỏ hoàn toàn pastel/kính mờ, button phân màu + icon SVG riêng, dọn sạch câu chữ hậu trường, gắn `Ov23linmjnBWUuzdj9J1` cho GitHub Device Flow, mật khẩu E2EE riêng cho Google Drive & GitHub, chip mặc định ưu tiên tên profile khi chưa đăng nhập đồng bộ)
 17. `0017-feat-ui-semantic-accent-colors-for-cards-stats-secti.patch` (bổ sung màu nhấn phân cấp cho card, ô thống kê, section header, checkbox đang chọn, vòng avatar trạng thái và quick pills Trang chủ)
 18. `0018-feat-cookies-sync-group-cookies-by-platform-with-ded.patch` (nhóm cookie theo nền tảng eTLD+1 kèm gộp trùng & hiển thị chuỗi `key=value; ...`, favicon/logo thương hiệu, sao chép & dán nhanh header thay Xuất/Nhập tệp; yêu cầu nhập mật khẩu bảo vệ trước khi chọn Google Drive/GitHub; gộp `Giao diện & Trang chủ` vào `Cài đặt trình duyệt`; sửa icon đồng bộ tiêu đề cân đối)
+19. `0019-fix-extensions-block-third-party-external-registry-e.patch` (đặt mặc định `kBlockExternalExtensions = true` trong `extension_prefs.cc` để không tự nạp tiện ích bên thứ ba từ Windows Registry)
 
 ## 4. Quy trình nâng phiên bản Chromium mới
 1. **Sao lưu dữ liệu:** Chạy `scripts/snapshot-profile.ps1 -Mode backup`.
