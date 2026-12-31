@@ -469,6 +469,7 @@
       openSmartYouTubePiP();
     }
   });
+  window.addEventListener('crb:open-pip', () => openSmartYouTubePiP());
 
   setInterval(injectYouTubeButton, 1200);
   window.addEventListener('yt-navigate-finish', () => setTimeout(injectYouTubeButton, 400));

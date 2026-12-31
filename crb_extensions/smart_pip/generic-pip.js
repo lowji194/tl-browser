@@ -205,16 +205,11 @@
     });
   }
 
-  document.addEventListener('pointerover', (e) => {
-    const v = e.target && e.target.closest ? e.target.closest('video') : null;
-    if (v) { hoveredVideo = v; clearTimeout(hideTimer); positionFor(v); }
-  }, true);
-  document.addEventListener('pointerout', (e) => {
-    if (e.target && e.target.tagName === 'VIDEO') {
-      clearTimeout(hideTimer);
-      hideTimer = setTimeout(() => { if (!btnFloat.matches(':hover')) btnFloat.classList.remove('visible'); }, 1500);
-    }
-  }, true);
-  btnFloat.addEventListener('click', (e) => { e.stopPropagation(); btnFloat.classList.remove('visible'); openGenericPiP(pickBestVideo()); });
+  // Unified pinned bar on top-left of every video (provided by streamflow)
+  // triggers PiP via `crb:open-pip`; hide duplicate standalone button.
+  btnFloat.style.display = 'none';
+  window.addEventListener('crb:open-pip', (e) => {
+    openGenericPiP((e.detail && e.detail.video) || pickBestVideo());
+  });
   document.addEventListener('keydown', (e) => { if (e.altKey && e.key.toLowerCase() === 'p') { e.preventDefault(); openGenericPiP(pickBestVideo()); } });
 })();
