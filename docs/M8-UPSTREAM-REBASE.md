@@ -18,7 +18,7 @@
 | `chrome/browser/ui/tab_ui_helper.cc` | Gắn emoji nhận diện trước tiêu đề tab strip (không sửa DOM) |
 | `chrome/browser/ui/views/location_bar/location_bar_view.{h,cc}` | Gắn `SessionChipView` phẳng kiểu GPM |
 | `chrome/browser/ui/views/tabs/tab.cc` | Vạch màu 3px trên đỉnh tab phiên |
-| `chrome/browser/ui/views/toolbar/toolbar_view.cc` | Gắn 3 nút: `ThemeToolbarButton`, `ProxyToolbarButton`, `ContainerToolbarButton` |
+| `chrome/browser/ui/views/toolbar/toolbar_view.cc` | Gắn 2 nút: `ThemeToolbarButton`, `ProxyToolbarButton` (đã gộp nút phiên vào `SessionChipView`) |
 | `chrome/browser/ui/webui/chrome_web_ui_configs.cc` | Đăng ký `crb-sessions`, `crb-proxy`, `crb-mcp`, `crb-home`, `crb-shield`, `crb-cookies`, `crb-memory`, `crb-sync` |
 | `chrome/browser/search/search.cc` | Tab mới mặc định mở thẳng `chrome://crb-home/` |
 | `chrome/browser/ui/views/profiles/profile_menu_view.cc` | Hiển thị tài khoản Google Drive hoặc GitHub đang bật (ảnh đại diện thật) & lối tắt `Trang chủ` trong menu Avatar |
@@ -38,6 +38,7 @@
 10. `0010-feat-sync-s2-HTTPS-E2EE-cloud-sync-client-DPAPI-toke.patch`
 11. `0011-feat-sync-ui-Google-Drive-OAuth-PKCE-appDataFolder-e.patch`
 12. `0012-feat-sync-unified-Google-GitHub-sync-real-avatars-pa.patch` (thêm `github_gist_sync.{h,cc}`, tải ảnh đại diện thật Google/GitHub, chọn 1 trong 2, nhúng `Desktop client 1` Client ID trong `brand_config.h`, bỏ mật khẩu lưu & 2 ô tùy chọn, tự đồng bộ 1 lần/ngày kèm mật khẩu proxy)
+13. `0013-feat-ui-sync-auto-close-OAuth-callback-tab-and-merge.patch` (tự đóng tab callback sau đăng nhập Google thành công, gộp biểu tượng/chấm màu phiên, `Alt+T` và auto-snapshot vào thẳng `SessionChipView`, bỏ nút trùng `ContainerToolbarButton` trên thanh công cụ)
 
 ## 4. Quy trình nâng phiên bản Chromium mới
 1. **Sao lưu dữ liệu:** Chạy `scripts/snapshot-profile.ps1 -Mode backup`.

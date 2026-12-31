@@ -1,0 +1,391 @@
+From 3ae43a2ece6a35ceb5da89a7f071e5e594b615df Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 18:54:25 +0700
+Subject: [PATCH] feat(ui,sync): auto-close OAuth callback tab and merge
+ session button into chip
+
+---
+ .../crb_containers/google_drive_sync.cc       |  42 +++++-
+ .../crb_containers/session_chip_view.cc       | 131 ++++++++++++++++--
+ .../crb_containers/session_chip_view.h        |  20 +++
+ .../browser/ui/views/toolbar/toolbar_view.cc  |   3 -
+ 4 files changed, 184 insertions(+), 12 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/google_drive_sync.cc b/chrome/browser/crb_containers/google_drive_sync.cc
+index 9a37e29e5f..8b960c50c5 100644
+--- a/chrome/browser/crb_containers/google_drive_sync.cc
++++ b/chrome/browser/crb_containers/google_drive_sync.cc
+@@ -44,7 +44,10 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #include "chrome/browser/ui/singleton_tabs.h"
++#include "chrome/browser/ui/tabs/tab_enums.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "content/public/browser/storage_partition.h"
++#include "content/public/browser/web_contents.h"
+ #include "crypto/random.h"
+ #include "net/base/url_util.h"
+ #include "net/http/http_response_headers.h"
+@@ -260,7 +263,8 @@ h1{margin:0 0 8px;font-size:20px;color:#15803d}p{margin:0;font-size:14px;color:#
+ @media(prefers-color-scheme:dark){body{background:#0b1120;color:#f1f5f9}
+ .card{background:#1e293b;border-color:rgba(255,255,255,.12)}h1{color:#4ade80}p{color:#cbd5e1}}
+ </style></head><body><div class="card"><h1>Đăng nhập thành công</h1>
+-<p>Tài khoản Google đã liên kết để đồng bộ. Bạn có thể đóng tab này.</p></div></body></html>)HTML";
++<p>Tài khoản Google đã liên kết để đồng bộ. Tab này sẽ tự đóng.</p></div>
++<script>setTimeout(function(){try{window.close();}catch(e){}},600);</script></body></html>)HTML";
+ 
+ constexpr char kCallbackHtmlErr[] = R"HTML(<!doctype html>
+ <html lang="vi"><head><meta charset="utf-8"><title>Đăng nhập không thành công</title>
+@@ -492,6 +496,39 @@ int ExtractHttpCode(const network::SimpleURLLoader* loader) {
+   return loader->ResponseInfo()->headers->response_code();
+ }
+ 
++void CloseOAuthCallbackTabs(std::string redirect_prefix) {
++  if (redirect_prefix.empty()) {
++    return;
++  }
++  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++      [&](BrowserWindowInterface* bwi) {
++        if (!bwi || !bwi->GetTabStripModel()) {
++          return true;
++        }
++        TabStripModel* tsm = bwi->GetTabStripModel();
++        // Close matching callback tabs from back to front; never close the
++        // sole remaining tab in a window.
++        for (int i = tsm->count() - 1; i >= 0; --i) {
++          if (tsm->count() <= 1) {
++            break;
++          }
++          content::WebContents* wc = tsm->GetWebContentsAt(i);
++          if (!wc) {
++            continue;
++          }
++          const std::string committed = wc->GetLastCommittedURL().spec();
++          const std::string visible = wc->GetVisibleURL().spec();
++          if (base::StartsWith(committed, redirect_prefix,
++                               base::CompareCase::SENSITIVE) ||
++              base::StartsWith(visible, redirect_prefix,
++                               base::CompareCase::SENSITIVE)) {
++            tsm->CloseWebContentsAt(i, TabCloseTypes::CLOSE_NONE);
++          }
++        }
++        return true;
++      });
++}
++
+ void OpenUrlInBrowser(BrowserWindowInterface* browser,
+                       Profile* /*profile*/,
+                       const GURL& url) {
+@@ -592,6 +629,9 @@ class OAuthSignInFlow : public base::RefCounted<OAuthSignInFlow> {
+       FinishError(res.error);
+       return;
+     }
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++        FROM_HERE, base::BindOnce(&CloseOAuthCallbackTabs, redirect_uri_),
++        base::Milliseconds(700));
+     if (progress_) {
+       progress_.Run("Đang hoàn tất liên kết tài khoản Google...");
+     }
+diff --git a/chrome/browser/crb_containers/session_chip_view.cc b/chrome/browser/crb_containers/session_chip_view.cc
+index 86f0af266f..b6ef95eeb5 100644
+--- a/chrome/browser/crb_containers/session_chip_view.cc
++++ b/chrome/browser/crb_containers/session_chip_view.cc
+@@ -10,8 +10,10 @@
+ #include "base/functional/bind.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "base/time/time.h"
+ #include "cc/paint/paint_flags.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/container_tab_data.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -23,10 +25,12 @@
+ #include "components/prefs/pref_service.h"
+ #include "components/proxy_config/proxy_config_pref_names.h"
+ #include "content/public/browser/web_contents.h"
++#include "ui/base/accelerators/accelerator.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/models/image_model.h"
+ #include "ui/color/color_id.h"
+ #include "ui/color/color_provider.h"
++#include "ui/events/keycodes/keyboard_codes.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/color_utils.h"
+ #include "ui/gfx/font.h"
+@@ -36,13 +40,15 @@
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/border.h"
+ #include "ui/views/controls/label.h"
++#include "ui/views/focus/focus_manager.h"
+ 
+ namespace crb_containers {
+ 
+ namespace {
+ 
+-constexpr int kChipMaxWidth = 380;
+-constexpr int kChipHorizontalPadding = 10;
++constexpr int kChipMaxWidth = 396;
++constexpr int kChipLeftPadding = 26;
++constexpr int kChipRightPadding = 10;
+ 
+ std::string GetProfileDisplayName(Profile* profile) {
+   if (!profile) {
+@@ -117,16 +123,19 @@ SessionChipView::SessionChipView(BrowserWindowInterface* browser)
+   SetHorizontalAlignment(gfx::ALIGN_CENTER);
+   SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel());
+   SetBorder(views::CreateEmptyBorder(
+-      gfx::Insets::VH(0, kChipHorizontalPadding)));
++      gfx::Insets::TLBR(0, kChipLeftPadding, 0, kChipRightPadding)));
+   SetBackground(nullptr);
+   label()->SetElideBehavior(gfx::ELIDE_TAIL);
+   label()->SetFontList(
+       label()->font_list().DeriveWithWeight(gfx::Font::Weight::MEDIUM));
+   label()->SetAutoColorReadabilityEnabled(false);
+-  SetTooltipText(u"Thông tin hồ sơ và phiên hiện tại");
+-  GetViewAccessibility().SetName(u"Thông tin hồ sơ và phiên");
++  SetTooltipText(u"Quản lý phiên (Alt+T)");
++  GetViewAccessibility().SetName(u"Quản lý phiên");
+   SetVisible(false);
+ 
++  if (browser_ && browser_->GetTabStripModel()) {
++    browser_->GetTabStripModel()->AddObserver(this);
++  }
+   AddRegistryObserver(this);
+   if (g_browser_process && g_browser_process->profile_manager()) {
+     g_browser_process->profile_manager()
+@@ -137,6 +146,9 @@ SessionChipView::SessionChipView(BrowserWindowInterface* browser)
+ 
+ SessionChipView::~SessionChipView() {
+   RemoveRegistryObserver(this);
++  if (browser_ && browser_->GetTabStripModel()) {
++    browser_->GetTabStripModel()->RemoveObserver(this);
++  }
+   if (g_browser_process && g_browser_process->profile_manager()) {
+     g_browser_process->profile_manager()
+         ->GetProfileAttributesStorage()
+@@ -144,6 +156,71 @@ SessionChipView::~SessionChipView() {
+   }
+ }
+ 
++void SessionChipView::AddedToWidget() {
++  views::LabelButton::AddedToWidget();
++  if (!accel_registered_) {
++    if (views::FocusManager* fm = GetFocusManager()) {
++      fm->RegisterAccelerator(
++          ui::Accelerator(ui::VKEY_T, ui::EF_ALT_DOWN),
++          ui::AcceleratorManager::kNormalPriority, this);
++      accel_registered_ = true;
++    }
++  }
++}
++
++void SessionChipView::RemovedFromWidget() {
++  if (accel_registered_) {
++    if (views::FocusManager* fm = GetFocusManager()) {
++      fm->UnregisterAccelerator(
++          ui::Accelerator(ui::VKEY_T, ui::EF_ALT_DOWN), this);
++    }
++    accel_registered_ = false;
++  }
++  views::LabelButton::RemovedFromWidget();
++}
++
++bool SessionChipView::AcceleratorPressed(const ui::Accelerator& accelerator) {
++  if (accelerator.key_code() == ui::VKEY_T && accelerator.IsAltDown() &&
++      !accelerator.IsCtrlDown() && !accelerator.IsShiftDown()) {
++    OnChipPressed();
++    return true;
++  }
++  return views::LabelButton::AcceleratorPressed(accelerator);
++}
++
++bool SessionChipView::CanHandleAccelerators() const {
++  return true;
++}
++
++void SessionChipView::ScheduleSnapshotSave() {
++  if (!browser_) {
++    return;
++  }
++  save_timer_.Start(FROM_HERE, base::Milliseconds(400),
++                    base::BindOnce(&SaveSessionTabsSnapshot,
++                                   base::Unretained(browser_.get())));
++}
++
++void SessionChipView::OnTabStripModelChanged(
++    TabStripModel* /*tab_strip_model*/,
++    const TabStripModelChange& change,
++    const TabStripSelectionChange& selection) {
++  if (selection.active_tab_changed()) {
++    RefreshActiveTab();
++  }
++  if (change.type() != TabStripModelChange::kSelectionOnly) {
++    ScheduleSnapshotSave();
++  }
++}
++
++void SessionChipView::OnTabChangedAt(tabs::TabInterface* /*tab*/,
++                                     TabChangeType change_type) {
++  if (change_type == TabChangeType::kAll ||
++      change_type == TabChangeType::kLoadingOnly) {
++    ScheduleSnapshotSave();
++  }
++}
++
+ gfx::Size SessionChipView::CalculatePreferredSize(
+     const views::SizeBounds& available_size) const {
+   gfx::Size size = views::LabelButton::CalculatePreferredSize(available_size);
+@@ -166,6 +243,43 @@ void SessionChipView::OnPaintBackground(gfx::Canvas* canvas) {
+   const gfx::RectF bounds(GetLocalBounds());
+   const float radius = bounds.height() / 2.0f;
+   canvas->DrawRoundRect(bounds, radius, flags);
++
++  // Merged session indicator inside the left padding of the chip (replaces the
++  // redundant toolbar button): solid session accent dot when in a session, or
++  // layered-sessions mini logo on default tabs.
++  const float cx = 14.0f;
++  const float cy = bounds.height() / 2.0f;
++  if (has_active_session_) {
++    cc::PaintFlags dot;
++    dot.setAntiAlias(true);
++    dot.setColor(current_accent_);
++    canvas->DrawCircle(gfx::PointF(cx, cy), 4.6f, dot);
++  } else {
++    const SkColor fg = is_dark ? SkColorSetRGB(165, 180, 252)
++                               : SkColorSetRGB(67, 56, 202);
++    const SkColor bg_back = is_dark ? SkColorSetRGB(49, 46, 129)
++                                    : SkColorSetRGB(224, 231, 255);
++    gfx::RectF back(cx - 3.6f, cy - 4.8f, 8.2f, 7.0f);
++    cc::PaintFlags back_fill;
++    back_fill.setAntiAlias(true);
++    back_fill.setColor(bg_back);
++    canvas->DrawRoundRect(back, 1.8f, back_fill);
++
++    cc::PaintFlags stroke;
++    stroke.setAntiAlias(true);
++    stroke.setStyle(cc::PaintFlags::kStroke_Style);
++    stroke.setStrokeWidth(1.3f);
++    stroke.setColor(fg);
++    canvas->DrawRoundRect(back, 1.8f, stroke);
++
++    gfx::RectF front(cx - 5.2f, cy - 2.2f, 8.2f, 7.0f);
++    cc::PaintFlags front_fill;
++    front_fill.setAntiAlias(true);
++    front_fill.setColor(is_dark ? SkColorSetRGB(41, 42, 45)
++                                : SkColorSetRGB(255, 255, 255));
++    canvas->DrawRoundRect(front, 1.8f, front_fill);
++    canvas->DrawRoundRect(front, 1.8f, stroke);
++  }
+ }
+ 
+ void SessionChipView::OnThemeChanged() {
+@@ -216,11 +330,12 @@ void SessionChipView::UpdateForWebContents(content::WebContents* web_contents) {
+ 
+   std::string text = GetProfileDisplayName(profile);
+   std::string proxy_label;
+-  bool in_session = false;
++  has_active_session_ = false;
+ 
+   if (web_contents) {
+     if (auto* data = ContainerTabData::FromWebContents(web_contents)) {
+-      in_session = true;
++      has_active_session_ = true;
++      current_accent_ = data->accent_color();
+       if (!data->display_name().empty()) {
+         text += " | " + data->display_name();
+       }
+@@ -231,7 +346,7 @@ void SessionChipView::UpdateForWebContents(content::WebContents* web_contents) {
+     }
+   }
+ 
+-  if (!in_session) {
++  if (!has_active_session_) {
+     proxy_label = FormatProxyIpForChip(GetDefaultProfileProxyServer(profile));
+   }
+ 
+diff --git a/chrome/browser/crb_containers/session_chip_view.h b/chrome/browser/crb_containers/session_chip_view.h
+index 35a513d72c..3c7709dbcc 100644
+--- a/chrome/browser/crb_containers/session_chip_view.h
++++ b/chrome/browser/crb_containers/session_chip_view.h
+@@ -6,9 +6,11 @@
+ #define CHROME_BROWSER_CRB_CONTAINERS_SESSION_CHIP_VIEW_H_
+ 
+ #include "base/memory/raw_ptr.h"
++#include "base/timer/timer.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/container_toolbar_button.h"
+ #include "chrome/browser/profiles/profile_attributes_storage_observer.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/views/controls/button/label_button.h"
+ 
+@@ -25,6 +27,7 @@ namespace crb_containers {
+ //   - Default tab: "<Profile Name>[ | <Proxy IP>]"
+ // Updates dynamically whenever the active tab changes.
+ class SessionChipView : public views::LabelButton,
++                        public TabStripModelObserver,
+                         public ContainerRegistryObserver,
+                         public ProfileAttributesStorageObserver {
+   METADATA_HEADER(SessionChipView, views::LabelButton)
+@@ -38,9 +41,21 @@ class SessionChipView : public views::LabelButton,
+   void UpdateForWebContents(content::WebContents* web_contents);
+   gfx::Size CalculatePreferredSize(
+       const views::SizeBounds& available_size) const override;
++  void AddedToWidget() override;
++  void RemovedFromWidget() override;
++  bool AcceleratorPressed(const ui::Accelerator& accelerator) override;
++  bool CanHandleAccelerators() const override;
+   void OnPaintBackground(gfx::Canvas* canvas) override;
+   void OnThemeChanged() override;
+ 
++  // TabStripModelObserver:
++  void OnTabStripModelChanged(
++      TabStripModel* tab_strip_model,
++      const TabStripModelChange& change,
++      const TabStripSelectionChange& selection) override;
++  void OnTabChangedAt(tabs::TabInterface* tab,
++                      TabChangeType change_type) override;
++
+   // ContainerRegistryObserver:
+   void OnContainersChanged(const base::FilePath& profile_path) override;
+ 
+@@ -51,8 +66,13 @@ class SessionChipView : public views::LabelButton,
+  private:
+   void RefreshActiveTab();
+   void OnChipPressed();
++  void ScheduleSnapshotSave();
+ 
+   raw_ptr<BrowserWindowInterface> browser_;
++  SkColor current_accent_ = SkColorSetRGB(79, 70, 229);
++  bool has_active_session_ = false;
++  bool accel_registered_ = false;
++  base::OneShotTimer save_timer_;
+   SessionsBubbleController bubble_;
+ };
+ 
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 9eeee1dd74..b8588146e1 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -107,7 +107,6 @@
+ #include "chrome/browser/ui/views/toolbar/reload_button.h"
+ #include "chrome/browser/ui/views/toolbar/split_tabs_button.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_button.h"
+-#include "chrome/browser/crb_containers/container_toolbar_button.h"
+ #include "chrome/browser/crb_containers/proxy_toolbar_button.h"
+ #include "chrome/browser/crb_containers/theme_toolbar_button.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_controller.h"
+@@ -605,8 +604,6 @@ void ToolbarView::Init() {
+         std::make_unique<crb_containers::ThemeToolbarButton>(browser_));
+     AddChildView(
+         std::make_unique<crb_containers::ProxyToolbarButton>(browser_));
+-    AddChildView(
+-        std::make_unique<crb_containers::ContainerToolbarButton>(browser_));
+     avatar_ = AddChildView(std::make_unique<AvatarToolbarButton>(browser_));
+     bool show_avatar_toolbar_button =
+         AvatarToolbarButtonInterface::CanShowForProfile(browser_->GetProfile());
+-- 
+2.55.0.windows.3
+
