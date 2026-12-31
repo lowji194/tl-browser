@@ -1,0 +1,667 @@
+From 66f5fda740326bff80533e7e0bc9993821a10fea Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 22:52:07 +0700
+Subject: [PATCH] crb: fully disable Tab Groups & Organizer Panel, redesign
+ Proxy Detail modal
+
+---
+ .../crb_containers/proxy_webui_assets.h       | 212 +++++++++++++++---
+ .../browser/ui/browser_command_controller.cc  |  51 +----
+ chrome/browser/ui/browser_commands.cc         |  32 +--
+ .../tabs/organizer/organizer_panel_utils.cc   |   2 +-
+ .../saved_tab_groups/saved_tab_group_utils.cc |   8 +-
+ chrome/browser/ui/tabs/tab_menu_model.cc      |  49 +---
+ chrome/browser/ui/tabs/tab_strip_model.cc     |  51 +----
+ .../tab_groups_organizer_page_handler.cc      |  61 +----
+ 8 files changed, 212 insertions(+), 254 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index 32598b533e..c60d1f7581 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -165,16 +165,29 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+ 
+   <!-- MODAL CHI TIẾT PROXY -->
+   <div id="detail-overlay" class="modal-overlay hidden">
+-    <div class="modal-card">
+-      <div class="add-card-head">
+-        <strong class="sec-title">Chi tiết Proxy</strong>
++    <div class="modal-card" role="dialog" aria-modal="true">
++      <div class="detail-hero" id="detail-hero">
++        <div class="detail-hero-left">
++          <div class="detail-ico" id="detail-ico"></div>
++          <div class="detail-titles">
++            <strong id="detail-title" class="detail-title">Proxy</strong>
++            <div class="detail-sub-badges" id="detail-sub-badges"></div>
++          </div>
++        </div>
+         <button type="button" id="btn-detail-close" class="icon-btn" aria-label="Đóng">
+           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+         </button>
+       </div>
+       <div id="detail-body" class="detail-body"></div>
+-      <div class="add-actions">
+-        <button type="button" id="btn-detail-ok" class="ghost-btn sm">Đóng</button>
++      <div class="detail-foot">
++        <button type="button" id="btn-detail-recheck" class="ghost-btn sm icon-text-btn">
++          <svg id="detail-recheck-ico" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
++          <span>Kiểm tra lại</span>
++        </button>
++        <div class="detail-foot-right">
++          <button type="button" id="btn-detail-activate" class="blue-btn sm">Kích hoạt</button>
++          <button type="button" id="btn-detail-ok" class="ghost-btn sm">Đóng</button>
++        </div>
+       </div>
+     </div>
+   </div>
+@@ -493,17 +506,90 @@ select { cursor: pointer; font-weight: 600; }
+ 
+ /* Detail Modal */
+ .modal-overlay {
+-  position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
+-  display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50;
++  position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5);
++  display: flex; align-items: center; justify-content: center; padding: 14px; z-index: 50;
+ }
+ .modal-card {
+-  width: 100%; max-width: 340px; background: var(--surface); border: 1px solid var(--border);
+-  border-radius: 13px; padding: 14px; box-shadow: var(--shadow-md); display: flex; flex-direction: column; gap: 10px;
++  width: 100%; max-width: 380px; background: var(--surface); border: 1px solid var(--border);
++  border-radius: 14px; overflow: hidden; box-shadow: var(--shadow-md); display: flex; flex-direction: column;
++}
++.detail-hero {
++  display: flex; align-items: center; justify-content: space-between; gap: 10px;
++  padding: 13px 14px; border-bottom: 1px solid var(--border);
++  background: var(--surface-subtle);
++}
++.detail-hero.live { background: var(--green-soft); border-bottom-color: var(--green-border); }
++.detail-hero.dead { background: var(--red-soft); border-bottom-color: var(--red-border); }
++.detail-hero-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
++.detail-ico {
++  width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;
++  background: var(--surface); border: 1px solid var(--border); color: var(--muted);
++  display: inline-flex; align-items: center; justify-content: center;
++}
++.detail-hero.live .detail-ico { color: var(--green-text); border-color: var(--green-border); }
++.detail-hero.dead .detail-ico { color: var(--red-text); border-color: var(--red-border); }
++.detail-titles { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
++.detail-title {
++  font-family: var(--font-display); font-size: 13.5px; font-weight: 700; color: var(--text);
++  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+ }
+-.detail-body { display: flex; flex-direction: column; gap: 6px; }
+-.detail-kv { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; padding: 5px 0; border-bottom: 1px solid var(--border); }
+-.detail-kv span { color: var(--muted); }
+-.detail-kv strong { color: var(--text); text-align: right; word-break: break-all; }
++.detail-sub-badges { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
++.detail-status-pill {
++  display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 700;
++  padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border);
++  background: var(--surface); color: var(--muted);
++}
++.detail-status-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #94a3b8; }
++.detail-status-pill.live { color: var(--green-text); border-color: var(--green-border); }
++.detail-status-pill.live::before { background: #10b981; }
++.detail-status-pill.dead { color: var(--red-text); border-color: var(--red-border); }
++.detail-status-pill.dead::before { background: #ef4444; }
++
++.detail-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
++.detail-kpis { display: grid; grid-template-columns: 1.25fr 1fr; gap: 8px; }
++.kpi-box {
++  background: var(--surface-subtle); border: 1px solid var(--border);
++  border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; min-width: 0;
++}
++.kpi-lbl { font-size: 10.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
++.kpi-val-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
++.kpi-val {
++  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
++  font-size: 12.5px; font-weight: 700; color: var(--text);
++  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
++}
++.kpi-val.live { color: var(--green-text); }
++.kpi-val.warn { color: #d97706; }
++.kpi-val.dead { color: var(--red-text); }
++@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .kpi-val.warn { color: #fbbf24; } }
++:root[data-theme="dark"] .kpi-val.warn { color: #fbbf24; }
++
++.copy-mini {
++  width: 22px; height: 22px; border: 1px solid transparent; border-radius: 6px;
++  background: transparent; color: var(--muted); cursor: pointer; flex-shrink: 0;
++  display: inline-flex; align-items: center; justify-content: center;
++}
++.copy-mini:hover { background: var(--surface); border-color: var(--border); color: var(--text); }
++
++.detail-grid {
++  background: var(--surface-subtle); border: 1px solid var(--border);
++  border-radius: 10px; padding: 2px 10px; display: flex; flex-direction: column;
++}
++.detail-kv {
++  display: flex; align-items: center; justify-content: space-between; gap: 10px;
++  font-size: 12px; padding: 7px 0; border-bottom: 1px solid var(--border);
++}
++.detail-kv:last-child { border-bottom: none; }
++.detail-k { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 500; flex-shrink: 0; }
++.detail-k svg { width: 13px; height: 13px; opacity: 0.85; }
++.detail-v { display: inline-flex; align-items: center; gap: 5px; color: var(--text); font-weight: 600; text-align: right; min-width: 0; }
++.detail-v.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; }
++.detail-foot {
++  display: flex; align-items: center; justify-content: space-between; gap: 8px;
++  padding: 10px 14px; border-top: 1px solid var(--border); background: var(--surface);
++}
++.detail-foot-right { display: flex; align-items: center; gap: 6px; }
++.detail-empty-hint { color: var(--muted); font-weight: 500; }
+ 
+ .spin { animation: crb-spin 0.9s linear infinite; }
+ @keyframes crb-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@@ -629,19 +715,69 @@ function renderExceptionChips() {
+   mk("px-only-chips", draftProxyEx, "proxy");
+ }
+ 
+-function openDetail(item) {
++let activeDetailId = "";
++
++function copyText(text, label) {
++  if (!text) return;
++  navigator.clipboard?.writeText(text).then(() => showToast(`Đã sao chép ${label}`)).catch(() => {});
++}
++
++function renderDetailModal(item) {
++  if (!item) return;
++  const pp = state.proxy_policy || {};
++  const isActive = pp.mode !== "direct" && item.id === pp.active_proxy_id;
++  const isChecking = checkingIds.has(item.id);
++  const st = isChecking ? "checking" : (item.status === "live" ? "live" : (item.status === "dead" ? "dead" : "unknown"));
++  const sc = (item.scheme || "http").toLowerCase();
++  const hostPort = `${item.host || ""}:${item.port || ""}`;
++
++  const hero = document.getElementById("detail-hero");
++  hero.className = "detail-hero" + (st === "live" ? " live" : (st === "dead" ? " dead" : ""));
++  document.getElementById("detail-ico").innerHTML =
++    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>';
++  document.getElementById("detail-title").textContent = item.label || hostPort;
++
++  const statusText = st === "checking" ? "Đang đo..." : (st === "live" ? "Hoạt động" : (st === "dead" ? "Lỗi kết nối" : "Chưa kiểm tra"));
++  document.getElementById("detail-sub-badges").innerHTML =
++    `<span class="detail-status-pill ${st === "live" ? "live" : (st === "dead" ? "dead" : "")}">${esc(statusText)}</span>` +
++    `<span class="scheme-badge ${sc === "socks5" ? "socks5" : ""}">${esc(sc.toUpperCase())}</span>` +
++    (isActive ? '<span class="active-pill">✓ Đang dùng</span>' : "");
++
++  const lat = item.latency_ms;
++  const latCls = lat >= 0 ? (lat < 350 ? "live" : (lat < 900 ? "warn" : "dead")) : "";
++  const latText = lat >= 0 ? `${lat} ms` : "—";
++  const countryText = item.country ? `${item.country} · ` : "";
++  const copySvg = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
++
+   const body = document.getElementById("detail-body");
+-  const rows = [
+-    ["Nhãn", item.label || "—"],
+-    ["Giao thức", (item.scheme || "http").toUpperCase()],
+-    ["Máy chủ", `${item.host || ""}:${item.port || ""}`],
+-    ["Tài khoản", item.has_auth ? (item.username || "Đã cấu hình") : "Không"],
+-    ["Trạng thái", item.status === "live" ? "Hoạt động" : (item.status === "dead" ? "Lỗi kết nối" : "Chưa kiểm tra")],
+-    ["IP ra", item.exit_ip || "—"],
+-    ["Quốc gia", item.country || "—"],
+-    ["Độ trễ", item.latency_ms >= 0 ? `${item.latency_ms} ms` : "—"],
+-  ];
+-  body.innerHTML = rows.map(([k, v]) => `<div class="detail-kv"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join("");
++  body.innerHTML =
++    `<div class="detail-kpis">` +
++      `<div class="kpi-box"><span class="kpi-lbl">IP công khai</span><div class="kpi-val-row"><span class="kpi-val ${st === "live" ? "live" : ""}">${esc(item.exit_ip || "—")}</span>` +
++      (item.exit_ip ? `<button type="button" class="copy-mini" id="d-copy-ip" title="Sao chép IP">${copySvg}</button>` : "") +
++      `</div></div>` +
++      `<div class="kpi-box"><span class="kpi-lbl">Vùng &amp; Độ trễ</span><div class="kpi-val-row"><span class="kpi-val ${latCls}">${esc(lat >= 0 ? countryText + latText : (item.country || "—"))}</span></div></div>` +
++    `</div>` +
++    `<div class="detail-grid">` +
++      `<div class="detail-kv"><span class="detail-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/></svg>Máy chủ</span><span class="detail-v mono">${esc(hostPort)}<button type="button" class="copy-mini" id="d-copy-host" title="Sao chép máy chủ">${copySvg}</button></span></div>` +
++      `<div class="detail-kv"><span class="detail-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>Tài khoản</span><span class="detail-v ${item.has_auth ? "mono" : "detail-empty-hint"}">${esc(item.has_auth ? (item.username || "Đã cấu hình") : "Không xác thực")}</span></div>` +
++      `<div class="detail-kv"><span class="detail-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z"/><path d="M7 7h.01"/></svg>Nhãn</span><span class="detail-v ${item.label ? "" : "detail-empty-hint"}">${esc(item.label || "Chưa đặt nhãn")}</span></div>` +
++      `<div class="detail-kv"><span class="detail-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>Trạng thái dùng</span><span class="detail-v">${isActive ? '<span class="active-pill">Đang kích hoạt</span>' : '<span class="detail-empty-hint">Dự phòng</span>'}</span></div>` +
++    `</div>`;
++
++  const cIp = document.getElementById("d-copy-ip");
++  if (cIp) cIp.onclick = () => copyText(item.exit_ip, "IP");
++  const cHost = document.getElementById("d-copy-host");
++  if (cHost) cHost.onclick = () => copyText(hostPort, "máy chủ");
++
++  const reIco = document.getElementById("detail-recheck-ico");
++  if (reIco) reIco.classList.toggle("spin", isChecking);
++  const btnAct = document.getElementById("btn-detail-activate");
++  btnAct.classList.toggle("hidden", isActive);
++}
++
++function openDetail(item) {
++  activeDetailId = item.id;
++  renderDetailModal(item);
+   document.getElementById("detail-overlay").classList.remove("hidden");
+ }
+ 
+@@ -818,6 +954,10 @@ window.crbReceiveProxyProbe = (res) => {
+     it.latency_ms = res.latency_ms;
+   }
+   renderProxyList();
++  if (activeDetailId && !document.getElementById("detail-overlay").classList.contains("hidden")) {
++    const cur = (state.proxy_policy?.proxy_list || []).find((x) => x.id === activeDetailId);
++    if (cur) renderDetailModal(cur);
++  }
+ };
+ 
+ // Tabs
+@@ -911,8 +1051,26 @@ document.getElementById("px-btn-refresh-ip").onclick = () => {
+ };
+ 
+ // Detail modal
+-document.getElementById("btn-detail-close").onclick = () => document.getElementById("detail-overlay").classList.add("hidden");
+-document.getElementById("btn-detail-ok").onclick = () => document.getElementById("detail-overlay").classList.add("hidden");
++const closeDetailModal = () => {
++  activeDetailId = "";
++  document.getElementById("detail-overlay").classList.add("hidden");
++};
++document.getElementById("btn-detail-close").onclick = closeDetailModal;
++document.getElementById("btn-detail-ok").onclick = closeDetailModal;
++document.getElementById("detail-overlay").onclick = (e) => { if (e.target.id === "detail-overlay") closeDetailModal(); };
++document.getElementById("btn-detail-recheck").onclick = () => {
++  if (!activeDetailId) return;
++  checkingIds.add(activeDetailId);
++  const cur = (state.proxy_policy?.proxy_list || []).find((x) => x.id === activeDetailId);
++  if (cur) renderDetailModal(cur);
++  renderProxyList();
++  send("check_proxy", { id: activeDetailId });
++};
++document.getElementById("btn-detail-activate").onclick = () => {
++  if (!activeDetailId) return;
++  send("activate_proxy", { id: activeDetailId });
++  closeDetailModal();
++};
+ 
+ // Exceptions
+ document.getElementById("px-ex-save").onclick = () => {
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index 9c46985bfe..daab2d6b81 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -1442,47 +1442,14 @@ void BrowserCommandController::HandleCommandWithDisposition(
+       GroupTab(browser_);
+       break;
+ 
+-    // Tab group commands.
++    // Tab group commands (disabled across CRBrowser).
+     case IDC_FOCUS_NEXT_TAB_GROUP:
+-      if (base::i18n::IsRTL()) {
+-        FocusPreviousTabGroup(browser_);
+-      } else {
+-        FocusNextTabGroup(browser_);
+-      }
+-      base::UmaHistogramEnumeration("TabGroups.Shortcuts",
+-                                    TabGroupShortcut::kFocusNextTabGroup);
+-      break;
+     case IDC_FOCUS_PREV_TAB_GROUP:
+-      if (base::i18n::IsRTL()) {
+-        FocusNextTabGroup(browser_);
+-      } else {
+-        FocusPreviousTabGroup(browser_);
+-      }
+-      base::UmaHistogramEnumeration("TabGroups.Shortcuts",
+-                                    TabGroupShortcut::kFocusPrevTabGroup);
+-      break;
+     case IDC_CLOSE_TAB_GROUP:
+-      CloseTabGroup(browser_);
+-      base::UmaHistogramEnumeration("TabGroups.Shortcuts",
+-                                    TabGroupShortcut::kCloseTabGroup);
+-      break;
+     case IDC_CREATE_NEW_TAB_GROUP:
+-      CreateNewTabGroup(browser_);
+-      base::UmaHistogramEnumeration("TabGroups.Shortcuts",
+-                                    TabGroupShortcut::kCreateNewTabGroup);
+-      break;
+     case IDC_ADD_NEW_TAB_TO_GROUP:
+-      AddNewTabToGroup(browser_);
+-      base::UmaHistogramEnumeration("TabGroups.Shortcuts",
+-                                    TabGroupShortcut::kAddNewTabToGroup);
+-      break;
+     case IDC_GROUP_UNGROUPED_TABS:
+-      GroupAllUngroupedTabs(browser_);
+-      base::RecordAction(
+-          base::UserMetricsAction("TabGroups_GroupAllUngroupedTabs"));
+-      break;
+     case IDC_ADD_NEW_TAB_RECENT_GROUP:
+-      AddNewTabToRecentGroup(browser_);
+       break;
+     case IDC_WINDOW_CLOSE_TABS_TO_RIGHT:
+       CloseTabsToRight(browser_);
+@@ -1816,14 +1783,14 @@ void BrowserCommandController::InitCommandState() {
+                                          can_reload);
+   command_updater_->UpdateCommandEnabled(IDC_RELOAD_CLEARING_CACHE, can_reload);
+ 
+-  // Tab group commands
+-  command_updater_->UpdateCommandEnabled(IDC_ADD_NEW_TAB_TO_GROUP, true);
+-  command_updater_->UpdateCommandEnabled(IDC_CREATE_NEW_TAB_GROUP, true);
+-  command_updater_->UpdateCommandEnabled(IDC_FOCUS_NEXT_TAB_GROUP, true);
+-  command_updater_->UpdateCommandEnabled(IDC_FOCUS_PREV_TAB_GROUP, true);
+-  command_updater_->UpdateCommandEnabled(IDC_CLOSE_TAB_GROUP, true);
+-  command_updater_->UpdateCommandEnabled(IDC_GROUP_UNGROUPED_TABS, true);
+-  command_updater_->UpdateCommandEnabled(IDC_ADD_NEW_TAB_RECENT_GROUP, true);
++  // Tab group commands (disabled across CRBrowser).
++  command_updater_->UpdateCommandEnabled(IDC_ADD_NEW_TAB_TO_GROUP, false);
++  command_updater_->UpdateCommandEnabled(IDC_CREATE_NEW_TAB_GROUP, false);
++  command_updater_->UpdateCommandEnabled(IDC_FOCUS_NEXT_TAB_GROUP, false);
++  command_updater_->UpdateCommandEnabled(IDC_FOCUS_PREV_TAB_GROUP, false);
++  command_updater_->UpdateCommandEnabled(IDC_CLOSE_TAB_GROUP, false);
++  command_updater_->UpdateCommandEnabled(IDC_GROUP_UNGROUPED_TABS, false);
++  command_updater_->UpdateCommandEnabled(IDC_ADD_NEW_TAB_RECENT_GROUP, false);
+ 
+   // Omnibox commands
+   command_updater_->UpdateCommandEnabled(IDC_SHOW_FULL_URLS, true);
+diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
+index 99a8ccd83b..81ac944274 100644
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -1794,9 +1794,7 @@ void PinTab(BrowserWindowInterface* browser) {
+ }
+ 
+ void GroupTab(BrowserWindowInterface* browser) {
+-  browser->GetTabStripModel()->ExecuteContextMenuCommand(
+-      browser->GetTabStripModel()->active_index(),
+-      TabStripModel::ContextMenuCommand::CommandToggleGrouped);
++  (void)browser;
+ }
+ 
+ void NewSplitTab(BrowserWindowInterface* browser,
+@@ -1822,37 +1820,15 @@ void NewSplitTab(BrowserWindowInterface* browser,
+ }
+ 
+ void AddNewTabToGroup(BrowserWindowInterface* browser) {
+-  if (!browser->GetTabStripModel()->SupportsTabGroups()) {
+-    return;
+-  }
+-
+-  int index = browser->GetTabStripModel()->active_index();
+-  std::optional<tab_groups::TabGroupId> group_id =
+-      browser->GetTabStripModel()->GetTabGroupForTab(index);
+-  if (!group_id) {
+-    return;
+-  }
+-
+-  AddTabAt(browser, GURL(), -1, true, group_id);
++  (void)browser;
+ }
+ 
+ void CreateNewTabGroup(BrowserWindowInterface* browser) {
+-  NewTab(browser, NewTabTypes::kNewTabCommand);
+-  browser->GetTabStripModel()->ExecuteContextMenuCommand(
+-      browser->GetTabStripModel()->active_index(),
+-      TabStripModel::ContextMenuCommand::CommandAddToNewGroupFromMenuItem);
++  (void)browser;
+ }
+ 
+ void CloseTabGroup(BrowserWindowInterface* browser) {
+-  TabStripModel* const tab_strip_model = browser->GetTabStripModel();
+-  const int index = tab_strip_model->active_index();
+-  std::optional<tab_groups::TabGroupId> group_id =
+-      tab_strip_model->GetTabGroupForTab(index);
+-  if (!group_id || tab_strip_model->IsEphemeralTabGroup(group_id.value())) {
+-    return;
+-  }
+-
+-  tab_strip_model->CloseAllTabsInGroup(group_id.value());
++  (void)browser;
+ }
+ 
+ void FocusNextTabGroup(BrowserWindowInterface* browser) {
+diff --git a/chrome/browser/ui/tabs/organizer/organizer_panel_utils.cc b/chrome/browser/ui/tabs/organizer/organizer_panel_utils.cc
+index c021f85d83..f6e546bdd6 100644
+--- a/chrome/browser/ui/tabs/organizer/organizer_panel_utils.cc
++++ b/chrome/browser/ui/tabs/organizer/organizer_panel_utils.cc
+@@ -12,7 +12,7 @@ BASE_FEATURE(kOrganizerPanel, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kOrganizerPanelForeignTabs, base::FEATURE_DISABLED_BY_DEFAULT);
+ 
+ bool IsOrganizerPanelFeatureEnabled() {
+-  return base::FeatureList::IsEnabled(kOrganizerPanel);
++  return false;
+ }
+ 
+ bool IsOrganizerPanelForeignTabsEnabled() {
+diff --git a/chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.cc b/chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.cc
+index 111ab35bf6..2e975be99e 100644
+--- a/chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.cc
++++ b/chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.cc
+@@ -173,12 +173,8 @@ namespace tab_groups {
+ 
+ // static
+ bool SavedTabGroupUtils::IsEnabledForProfile(Profile* profile) {
+-  if (!profile) {
+-    return false;
+-  }
+-
+-  return tab_groups::TabGroupSyncServiceFactory::GetForProfile(profile) !=
+-         nullptr;
++  (void)profile;
++  return false;
+ }
+ 
+ // static
+diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
+index 001dffea4e..666e7864c3 100644
+--- a/chrome/browser/ui/tabs/tab_menu_model.cc
++++ b/chrome/browser/ui/tabs/tab_menu_model.cc
+@@ -434,54 +434,7 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+     }
+   }
+ 
+-  if (ExistingTabGroupSubMenuModel::ShouldShowSubmenu(
+-          tab_strip_, context_tab, tab_menu_model_delegate_)) {
+-    // Create submenu with existing groups
+-    add_to_existing_group_submenu_ =
+-        std::make_unique<ExistingTabGroupSubMenuModel>(
+-            delegate(), tab_menu_model_delegate_, tab_strip_, context_tab);
+-    AddSubMenu(TabStripModel::CommandAddToExistingGroup,
+-               l10n_util::GetPluralStringFUTF16(IDS_TAB_CXMENU_ADD_TAB_TO_GROUP,
+-                                                num_tabs),
+-               add_to_existing_group_submenu_.get());
+-    if (features::IsMenuSimplificationEnabled()) {
+-      SetIconForCommandId(
+-          TabStripModel::CommandAddToExistingGroup,
+-          ui::ImageModel::FromVectorIcon(
+-              features::IsRoundedIconsEnabled()
+-                  ? kGridViewIcon
+-                  : kSavedTabGroupBarEverythingOldIcon,
+-              ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
+-    }
+-  } else {
+-    AddItem(TabStripModel::CommandAddToNewGroup,
+-            l10n_util::GetPluralStringFUTF16(
+-                IDS_TAB_CXMENU_ADD_TAB_TO_NEW_GROUP, num_tabs));
+-    SetElementIdentifierAt(GetItemCount() - 1, kAddToNewGroupItemIdentifier);
+-    if (features::IsMenuSimplificationEnabled()) {
+-      SetIconForCommandId(
+-          TabStripModel::CommandAddToNewGroup,
+-          ui::ImageModel::FromVectorIcon(
+-              features::IsRoundedIconsEnabled()
+-                  ? kGridViewIcon
+-                  : kSavedTabGroupBarEverythingOldIcon,
+-              ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
+-    }
+-  }
+-
+-  for (tabs::TabHandle tab : tabs) {
+-    tabs::TabInterface* t = tab.Get();
+-    if (t) {
+-      std::optional<tab_groups::TabGroupId> group = t->GetGroup();
+-      if (group.has_value() &&
+-          !tab_strip_->IsEphemeralTabGroup(group.value())) {
+-        AddItemWithStringId(TabStripModel::CommandRemoveFromGroup,
+-                            IDS_TAB_CXMENU_REMOVE_TAB_FROM_GROUP);
+-        break;
+-      }
+-    }
+-  }
+-
++  // Tab groups disabled across CRBrowser.
+   if (ExistingWindowSubMenuModel::ShouldShowSubmenu(tab_strip_->profile())) {
+     // Create submenu with existing windows
+     add_to_existing_window_submenu_ = ExistingWindowSubMenuModel::Create(
+diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
+index 071f220548..4652924e8c 100644
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -2199,19 +2199,9 @@ void TabStripModel::AddToExistingGroup(const std::vector<int> indices,
+ 
+ void TabStripModel::AddToGroupForRestore(const std::vector<int>& indices,
+                                          const tab_groups::TabGroupId& group) {
+-  ReentrancyCheck reentrancy_check(&reentrancy_guard_);
+-
+-  CHECK(group_model_, base::NotFatalUntil::M162);
+-  if (!group_model_) {
+-    return;
+-  }
+-
+-  const bool group_exists = group_model_->ContainsTabGroup(group);
+-  if (group_exists) {
+-    AddToExistingGroupImpl(indices, group);
+-  } else {
+-    AddToNewGroupImpl(indices, group);
+-  }
++  (void)indices;
++  (void)group;
++  return;
+ }
+ 
+ void TabStripModel::RemoveFromGroup(const std::vector<int>& indices) {
+@@ -2923,7 +2913,7 @@ bool TabStripModel::IsContextMenuCommandEnabled(
+       return true;
+ 
+     case CommandToggleGrouped:
+-      return SupportsTabGroups();
++      return false;
+ 
+     case CommandSendTabToSelf:
+       return true;
+@@ -2934,7 +2924,7 @@ bool TabStripModel::IsContextMenuCommandEnabled(
+     case CommandAddToNewGroup:
+     case CommandAddToNewGroupFromMenuItem:
+     case CommandAddToExistingGroup:
+-      return SupportsTabGroups();
++      return false;
+ 
+     case CommandAddToSplit:
+     case CommandSwapWithActiveSplit:
+@@ -2942,35 +2932,10 @@ bool TabStripModel::IsContextMenuCommandEnabled(
+       return true;
+ 
+     case CommandRemoveFromGroup:
+-      return SupportsTabGroups();
+-
+-    case CommandToggleFocusGroup: {
+-      if (!SupportsTabGroups() ||
+-          !base::FeatureList::IsEnabled(features::kTabGroupsFocusing)) {
+-        return false;
+-      }
+-
+-      std::vector<tabs::TabHandle> tabs = GetTabsForCommand(context_tab);
+-      if (tabs.empty()) {
+-        return false;
+-      }
+-
+-      for (tabs::TabHandle tab : tabs) {
+-        tabs::TabInterface* tab_ptr = tab.Get();
+-        if (!tab_ptr ||
+-            static_cast<tabs::TabModel*>(tab_ptr)->owning_model() != this ||
+-            tab_ptr->IsPinned()) {
+-          return false;
+-        }
+-      }
+-
+-      if (GetCommonGroupForTabs(tabs).has_value()) {
+-        return true;
+-      }
++      return false;
+ 
+-      return base::FeatureList::IsEnabled(features::kNonGroupFocus) &&
+-             AreAllUngrouped(tabs);
+-    }
++    case CommandToggleFocusGroup:
++      return false;
+ 
+     case CommandMoveToExistingWindow:
+       return true;
+diff --git a/chrome/browser/ui/webui/organizer_panel/tab_groups_organizer_page_handler.cc b/chrome/browser/ui/webui/organizer_panel/tab_groups_organizer_page_handler.cc
+index 85f39e0940..218c585311 100644
+--- a/chrome/browser/ui/webui/organizer_panel/tab_groups_organizer_page_handler.cc
++++ b/chrome/browser/ui/webui/organizer_panel/tab_groups_organizer_page_handler.cc
+@@ -180,52 +180,7 @@ TabGroupsOrganizerPageHandler::~TabGroupsOrganizerPageHandler() {
+ 
+ void TabGroupsOrganizerPageHandler::GetTabGroups(
+     GetTabGroupsCallback callback) {
+-  std::vector<SortableTabGroup> sortable_groups;
+-
+-  if (tab_group_sync_service_) {
+-    std::vector<tab_groups::SavedTabGroup> groups =
+-        tab_group_sync_service_->GetAllGroups();
+-    for (const tab_groups::SavedTabGroup& group : groups) {
+-      if (group.saved_tabs().empty()) {
+-        continue;
+-      }
+-      base::Time last_used_time = GetLastUsedTime(group);
+-      sortable_groups.push_back({CreateMojoTabGroup(group), last_used_time});
+-    }
+-  }
+-
+-  if (ProfileBrowserCollection* browser_collection =
+-          ProfileBrowserCollection::GetForProfile(profile_)) {
+-    browser_collection->ForEach(
+-        [this, &sortable_groups](BrowserWindowInterface* browser) {
+-          TabStripModel* tab_strip_model = browser->GetTabStripModel();
+-          if (tab_strip_model && tab_strip_model->SupportsTabGroups()) {
+-            for (const tab_groups::TabGroupId& group_id :
+-                 tab_strip_model->group_model()->ListTabGroups()) {
+-              if (const TabGroup* tab_group = GetUnsavedTabGroup(group_id)) {
+-                base::Time last_used_time =
+-                    GetLastUsedTime(tab_strip_model, tab_group);
+-                sortable_groups.push_back(
+-                    {CreateMojoTabGroup(tab_group), last_used_time});
+-              }
+-            }
+-          }
+-          return true;
+-        });
+-  }
+-
+-  std::ranges::sort(sortable_groups,
+-                    [](const SortableTabGroup& a, const SortableTabGroup& b) {
+-                      return a.last_used_time > b.last_used_time;
+-                    });
+-
+-  std::vector<organizer_panel::mojom::TabGroupPtr> tab_groups;
+-  tab_groups.reserve(sortable_groups.size());
+-  for (SortableTabGroup& entry : sortable_groups) {
+-    tab_groups.push_back(std::move(entry.group));
+-  }
+-
+-  std::move(callback).Run(std::move(tab_groups));
++  std::move(callback).Run({});
+ }
+ 
+ void TabGroupsOrganizerPageHandler::OpenTabGroup(const std::string& id) {
+@@ -328,19 +283,7 @@ void TabGroupsOrganizerPageHandler::ShowContextMenu(
+                                   ui::mojom::MenuSourceType::kNone);
+ }
+ 
+-void TabGroupsOrganizerPageHandler::CreateNewTabGroup() {
+-  BrowserWindowInterface* browser =
+-      webui::GetBrowserWindowInterface(web_contents_);
+-  if (!browser) {
+-    return;
+-  }
+-
+-  base::RecordAction(
+-      base::UserMetricsAction("TabGroups_SavedTabGroups_"
+-                              "CreateNewGroupTriggeredFromOrganizerPanel"));
+-  chrome::BrowserCommandController::From(browser)->ExecuteCommand(
+-      IDC_CREATE_NEW_TAB_GROUP);
+-}
++void TabGroupsOrganizerPageHandler::CreateNewTabGroup() {}
+ 
+ bool TabGroupsOrganizerPageHandler::IsContextMenuRunningForTesting() const {
+   return context_menu_runner_ && context_menu_runner_->IsRunning();
+-- 
+2.55.0.windows.3
+
