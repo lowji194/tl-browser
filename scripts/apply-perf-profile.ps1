@@ -29,7 +29,7 @@ if ((Test-Path $prefPath) -and -not (Test-Path "$BackupDir\Preferences.orig")) {
 # Deep-merge helper preserving all existing user data, sync, cookies & extensions
 $jsMerge = @'
 const fs = require("fs");
-const [lsPath, prefPath] = process.argv.slice(1);
+const [lsPath, prefPath] = process.argv.slice(2);
 function readJson(p) {
   try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return {}; }
 }
@@ -80,4 +80,10 @@ merge(pf, {
 fs.writeFileSync(prefPath, JSON.stringify(pf), "utf8");
 console.log("APPLIED_PERF_OK=" + lsPath);
 '@
-node -e $jsMerge $lsPath $prefPath
+$tmpJs = [System.IO.Path]::GetTempFileName() + ".js"
+Set-Content -Path $tmpJs -Value $jsMerge -Encoding UTF8
+try {
+  node $tmpJs $lsPath $prefPath
+} finally {
+  Remove-Item $tmpJs -Force -ErrorAction SilentlyContinue
+}

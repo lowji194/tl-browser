@@ -905,6 +905,13 @@
     }
   }
 
+  window.addEventListener("crb:open-pip", (e) => {
+    if (dom) {
+      e.preventDefault();
+      togglePip();
+    }
+  });
+
   function togglePlayPause() {
     const v = dom.video;
     if (v.paused) {

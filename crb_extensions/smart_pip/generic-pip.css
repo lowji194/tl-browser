@@ -1,20 +1,38 @@
-/* Crisp, TikDrama-parity Document PiP styling for YouTube & Generic video sites */
-* { box-sizing: border-box; }
-html, body.crb-pip-body {
+/* Scoped strictly to Document PiP window (never injected into host web pages) */
+html.crb-pip-html,
+body.crb-pip-body {
+  --crb-bg: #0c0d11;
+  --crb-surface: #15171e;
+  --crb-surface-2: #1d202a;
+  --crb-surface-3: #272b38;
+  --crb-border: rgba(255, 255, 255, 0.1);
+  --crb-border-strong: rgba(255, 255, 255, 0.2);
+  --crb-text: #f5f6fa;
+  --crb-text-dim: #a5acc0;
+  --crb-accent: #ff4f6d;
+  --crb-accent-soft: rgba(255, 79, 109, 0.16);
   margin: 0;
   padding: 0;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #0b0e14;
-  color: #f3f4f6;
-  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  background: var(--crb-bg);
+  color: var(--crb-text);
+  font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+body.crb-pip-body,
+body.crb-pip-body * {
+  box-sizing: border-box;
+}
+
+body.crb-pip-body {
   display: flex;
   flex-direction: column;
   user-select: none;
 }
 
-.crb-pip-titlebar {
+body.crb-pip-body .crb-pip-titlebar {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -22,32 +40,35 @@ html, body.crb-pip-body {
   gap: 8px;
   height: 30px;
   padding: 0 10px;
-  background: #141821;
-  border-bottom: 1px solid #232a36;
+  background: var(--crb-surface);
+  border-bottom: 1px solid var(--crb-border);
   font-size: 11.5px;
   z-index: 10;
 }
-.crb-pip-title {
+
+body.crb-pip-body .crb-pip-title {
   flex: 1;
   min-width: 0;
   font-weight: 600;
-  color: #e5e7eb;
+  color: var(--crb-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.crb-pip-badge {
+
+body.crb-pip-body .crb-pip-badge {
   flex: 0 0 auto;
   font-size: 10.5px;
   font-weight: 700;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(37, 99, 235, 0.22);
-  color: #93c5fd;
+  background: rgba(96, 138, 255, 0.18);
+  border: 1px solid rgba(96, 138, 255, 0.42);
+  color: #b9cdff;
   font-variant-numeric: tabular-nums;
 }
 
-.crb-pip-stage {
+body.crb-pip-body .crb-pip-stage {
   position: relative;
   flex: 1 1 0%;
   min-width: 0;
@@ -58,7 +79,8 @@ html, body.crb-pip-body {
   align-items: center;
   justify-content: center;
 }
-.crb-pip-stage video {
+
+body.crb-pip-body .crb-pip-stage video {
   width: 100% !important;
   height: 100% !important;
   max-width: 100% !important;
@@ -77,163 +99,424 @@ html, body.crb-pip-body {
   background: #000 !important;
 }
 
-.crb-pip-controls {
+body.crb-pip-body .crb-pip-controls {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 6px 10px 8px;
-  background: #141821;
-  border-top: 1px solid #232a36;
+  padding: 6px 8px 8px;
+  background: var(--crb-surface);
+  border-top: 1px solid var(--crb-border);
   z-index: 10;
   position: relative;
 }
 
-.crb-seek-row {
+body.crb-pip-body .crb-seek-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
-.crb-time {
+
+body.crb-pip-body .crb-time {
   font-size: 10.5px;
-  color: #9ca3af;
+  color: var(--crb-text-dim);
   font-variant-numeric: tabular-nums;
   min-width: 34px;
 }
-.crb-time.end { text-align: right; }
-.crb-seek {
+
+body.crb-pip-body .crb-time.end {
+  text-align: right;
+}
+
+body.crb-pip-body .crb-seek {
+  -webkit-appearance: none;
+  appearance: none;
   flex: 1;
   min-width: 0;
-  height: 4px;
-  accent-color: #ef4444;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--crb-surface-3);
+  outline: none;
   cursor: pointer;
   margin: 0;
 }
 
-.crb-pip-bar {
+body.crb-pip-body .crb-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--crb-accent);
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+body.crb-pip-body .crb-pip-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
+  flex-wrap: wrap;
 }
-.crb-pip-grp {
+
+body.crb-pip-body .crb-pip-grp {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  flex-wrap: nowrap;
 }
-.crb-pip-btn {
-  height: 28px;
-  min-width: 28px;
-  padding: 0 7px;
-  border: 1px solid #2c3443;
-  border-radius: 7px;
-  background: #1e2430;
-  color: #f3f4f6;
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
+
+body.crb-pip-body .crb-pip-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  font-family: inherit;
-  white-space: nowrap;
-}
-.crb-pip-btn:hover { background: #293245; border-color: #3b82f6; }
-.crb-pip-btn.play {
-  background: #e11d48;
-  border-color: #e11d48;
-  color: #fff;
-  min-width: 32px;
-}
-.crb-pip-btn.play:hover { background: #be123c; border-color: #be123c; }
-.crb-pip-btn.active { background: #2563eb; border-color: #2563eb; color: #fff; }
-.crb-pip-btn.rate {
-  color: #fbbf24;
-  border-color: rgba(251, 191, 36, 0.35);
-  background: rgba(251, 191, 36, 0.12);
-}
-.crb-pip-btn.rate:hover { background: rgba(251, 191, 36, 0.22); }
-.crb-pip-btn.back {
-  color: #fdba74;
-  border-color: rgba(251, 146, 60, 0.35);
-  background: rgba(251, 146, 60, 0.1);
-}
-.crb-pip-btn svg { width: 14px; height: 14px; display: block; flex-shrink: 0; }
-
-.crb-pip-drawer {
-  flex: 0 0 auto;
-  max-height: 190px;
-  overflow-y: auto;
-  background: #0f131b;
-  border-top: 1px solid #232a36;
-  display: none;
-  flex-direction: column;
-  z-index: 10;
-}
-.crb-pip-drawer.open { display: flex; }
-.crb-pl-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  border: none;
-  border-bottom: 1px solid #1b212d;
-  background: transparent;
-  color: #d1d5db;
-  text-align: left;
-  font-size: 11.5px;
-  cursor: pointer;
-  font-family: inherit;
-}
-.crb-pl-item:hover { background: #1d2432; color: #fff; }
-.crb-pl-item.active {
-  background: rgba(37, 99, 235, 0.22);
-  color: #93c5fd;
+  gap: 5px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--crb-border);
+  background: var(--crb-surface-2);
+  color: var(--crb-text);
+  font-size: 11px;
   font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+  transition: background 0.14s ease, border-color 0.14s ease, filter 0.14s ease;
 }
-.crb-pl-idx { min-width: 22px; color: #9ca3af; font-variant-numeric: tabular-nums; }
-.crb-pl-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Corner aspect-ratio locked resize grip */
-.crb-pip-grip {
-  position: fixed;
-  right: 1px;
-  bottom: 1px;
+body.crb-pip-body .crb-pip-btn.icon-only {
+  width: 28px;
+  padding: 0;
+}
+
+body.crb-pip-body .crb-pip-btn:hover {
+  background: var(--crb-surface-3);
+  border-color: var(--crb-border-strong);
+}
+
+body.crb-pip-body .crb-pip-btn svg {
   width: 14px;
   height: 14px;
-  cursor: nwse-resize;
-  z-index: 30;
-  color: #9ca3af;
-  opacity: 0.72;
-  display: flex;
+  display: block;
+  flex-shrink: 0;
+}
+
+/* TikDrama-matched semantic colors */
+body.crb-pip-body .crb-pip-btn.play {
+  background: linear-gradient(135deg, #ff5470, #e03756);
+  border-color: transparent;
+  color: #fff;
+  min-width: 30px;
+}
+
+body.crb-pip-body .crb-pip-btn.play:hover {
+  filter: brightness(1.08);
+}
+
+body.crb-pip-body .crb-pip-btn.nav {
+  background: #202430;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #e4e8f5;
+}
+
+body.crb-pip-body .crb-pip-btn.list {
+  background: rgba(96, 138, 255, 0.16);
+  border-color: rgba(96, 138, 255, 0.42);
+  color: #b9cdff;
+}
+
+body.crb-pip-body .crb-pip-btn.list:hover,
+body.crb-pip-body .crb-pip-btn.list.active {
+  background: rgba(96, 138, 255, 0.28);
+  border-color: rgba(130, 165, 255, 0.65);
+  color: #dbe6ff;
+}
+
+/* Custom amber speed <select> */
+body.crb-pip-body .crb-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+body.crb-pip-body .crb-select {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 28px;
+  padding: 0 22px 0 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 182, 66, 0.4);
+  background: rgba(245, 182, 66, 0.14);
+  color: #ffd88a;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  outline: none;
+}
+
+body.crb-pip-body .crb-select:hover {
+  background: rgba(245, 182, 66, 0.22);
+  border-color: rgba(245, 182, 66, 0.58);
+}
+
+body.crb-pip-body .crb-select option {
+  background: #171a22;
+  color: #f5f6fa;
+}
+
+body.crb-pip-body .crb-select-arrow {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 11px;
+  height: 11px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
+  color: #ffd88a;
 }
-.crb-pip-grip:hover { opacity: 1; color: #fff; }
 
-/* Floating PiP trigger pill for generic video sites (Facebook, etc.) */
-.crb-float-pip-btn {
-  position: fixed;
-  z-index: 2147483646;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid #363c4a;
-  background: #181b22;
-  color: #f3f4f6;
-  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  font-size: 11.5px;
-  font-weight: 600;
+body.crb-pip-body .crb-select-arrow svg {
+  width: 11px;
+  height: 11px;
+  display: block;
+}
+
+/* Inline volume button + range slider */
+body.crb-pip-body .crb-vol-wrap {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  cursor: pointer;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.14s ease, background 0.12s ease;
 }
-.crb-float-pip-btn.visible { opacity: 1; pointer-events: auto; }
-.crb-float-pip-btn:hover { background: #2563eb; border-color: #2563eb; }
-.crb-float-pip-btn svg { width: 14px; height: 14px; }
+
+body.crb-pip-body .crb-pip-btn.mute {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.34);
+  color: #a5dcff;
+}
+
+body.crb-pip-body .crb-pip-btn.mute:hover {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(125, 211, 252, 0.56);
+}
+
+body.crb-pip-body .crb-pip-btn.mute.is-muted {
+  background: rgba(244, 63, 94, 0.18);
+  border-color: rgba(244, 63, 94, 0.46);
+  color: #fda4af;
+}
+
+body.crb-pip-body .crb-volume {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 56px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--crb-surface-3);
+  outline: none;
+  cursor: pointer;
+  margin: 0;
+}
+
+body.crb-pip-body .crb-volume::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+body.crb-pip-body .crb-pip-btn.fit {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.44);
+  color: #7dd3fc;
+}
+
+body.crb-pip-body .crb-pip-btn.fit:hover {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: rgba(125, 211, 252, 0.65);
+}
+
+body.crb-pip-body .crb-pip-btn.back {
+  background: rgba(251, 146, 60, 0.14);
+  border-color: rgba(251, 146, 60, 0.4);
+  color: #fdba74;
+}
+
+body.crb-pip-body .crb-pip-btn.back:hover {
+  background: rgba(251, 146, 60, 0.25);
+  border-color: rgba(253, 186, 116, 0.62);
+}
+
+/* Full overlay Playlist Modal matching TikDrama Episode Picker */
+body.crb-pip-body .crb-pip-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: none;
+  flex-direction: column;
+  background: rgba(12, 13, 17, 0.96);
+  backdrop-filter: blur(10px);
+}
+
+body.crb-pip-body .crb-pip-modal.open {
+  display: flex;
+}
+
+body.crb-pip-body .crb-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--crb-surface);
+  border-bottom: 1px solid var(--crb-border);
+  flex-shrink: 0;
+}
+
+body.crb-pip-body .crb-modal-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--crb-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.crb-pip-body .crb-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 14px;
+}
+
+body.crb-pip-body .crb-range-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+body.crb-pip-body .crb-range-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--crb-border);
+  background: var(--crb-surface-2);
+  color: var(--crb-text-dim);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+body.crb-pip-body .crb-range-chip.is-active {
+  background: var(--crb-accent-soft);
+  border-color: rgba(255, 79, 109, 0.55);
+  color: #ffb3c1;
+}
+
+body.crb-pip-body .crb-pl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+body.crb-pip-body .crb-pl-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--crb-border);
+  background: var(--crb-surface-2);
+  color: var(--crb-text);
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+body.crb-pip-body .crb-pl-item:hover {
+  background: var(--crb-surface-3);
+  border-color: var(--crb-border-strong);
+}
+
+body.crb-pip-body .crb-pl-item.active {
+  background: rgba(255, 79, 109, 0.16);
+  border-color: rgba(255, 79, 109, 0.55);
+  color: #fff;
+  font-weight: 600;
+}
+
+body.crb-pip-body .crb-pl-idx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--crb-text-dim);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+body.crb-pip-body .crb-pl-item.active .crb-pl-idx {
+  background: var(--crb-accent);
+  color: #fff;
+}
+
+body.crb-pip-body .crb-pl-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Corner aspect-ratio locked resize grip */
+body.crb-pip-body .crb-pip-grip {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  padding: 2px;
+  cursor: nwse-resize;
+  z-index: 30;
+  color: rgba(255, 255, 255, 0.55);
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  touch-action: none;
+}
+
+body.crb-pip-body .crb-pip-grip:hover {
+  color: #ff6b86;
+}
+
+@media (max-width: 390px) {
+  body.crb-pip-body .crb-volume {
+    width: 40px;
+  }
+}

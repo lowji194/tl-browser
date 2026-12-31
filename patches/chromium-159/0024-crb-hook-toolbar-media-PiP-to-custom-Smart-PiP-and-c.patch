@@ -1,0 +1,155 @@
+From ea9bec8ac5b833db845f53923faa122363a1e4c4 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 21:08:59 +0700
+Subject: [PATCH] crb: hook toolbar media PiP to custom Smart PiP and clean
+ builtin extension menu labels
+
+---
+ .../extensions/extensions_menu_view_model.cc  | 17 +++++-
+ .../media/session/media_session_impl.cc       | 60 +++++++++++++++++++
+ 2 files changed, 75 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/browser/ui/extensions/extensions_menu_view_model.cc b/chrome/browser/ui/extensions/extensions_menu_view_model.cc
+index b1fa79dc01..9c761ac7cc 100644
+--- a/chrome/browser/ui/extensions/extensions_menu_view_model.cc
++++ b/chrome/browser/ui/extensions/extensions_menu_view_model.cc
+@@ -45,6 +45,12 @@ namespace {
+ using PermissionsManager = extensions::PermissionsManager;
+ using SitePermissionsHelper = extensions::SitePermissionsHelper;
+ 
++bool IsCrbBuiltinExtension(const extensions::Extension& extension) {
++  return extension.location() == extensions::mojom::ManifestLocation::kComponent &&
++         (extension.id() == "kfcgagcfelbicgdbdgjbgfdoahajccbb" ||
++          extension.id() == "jbajpihigbaenghnojldjbiemhhbjdbb");
++}
++
+ // Returns true if the action name for `a` comes before the action name for `b`
+ // in an alphabetical, case-insensitive comparison.
+ bool SortActionsByName(const std::unique_ptr<ExtensionActionViewModel>& a,
+@@ -215,6 +221,11 @@ std::u16string GetSitePermissionsButtonText(
+     Profile& profile,
+     content::WebContents& web_contents,
+     SitePermissionsHelper::SiteInteraction site_interaction) {
++  if (IsCrbBuiltinExtension(extension) &&
++      web_contents.GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
++    return l10n_util::GetStringUTF16(
++        IDS_EXTENSIONS_MENU_MAIN_PAGE_EXTENSION_SITE_ACCESS_ON_ALL_SITES);
++  }
+   if (site_interaction == SitePermissionsHelper::SiteInteraction::kNone) {
+     return l10n_util::GetStringUTF16(
+         IDS_EXTENSIONS_MENU_MAIN_PAGE_EXTENSION_SITE_ACCESS_NONE);
+@@ -286,7 +297,8 @@ ExtensionsMenuViewModel::ControlState GetSitePermissionsButtonState(
+     Profile& profile,
+     const ToolbarActionsModel& toolbar_model,
+     content::WebContents& web_contents) {
+-  bool is_enterprise = extensions::ExtensionSystem::Get(&profile)
++  bool is_enterprise = !IsCrbBuiltinExtension(extension) &&
++                       extensions::ExtensionSystem::Get(&profile)
+                            ->management_policy()
+                            ->HasEnterpriseForcedAccess(extension);
+   auto site_interaction = SitePermissionsHelper(&profile).GetSiteInteraction(
+@@ -938,7 +950,8 @@ ExtensionsMenuViewModel::GetMenuEntryState(
+       *extension, *profile, *toolbar_model_, *web_contents);
+   entry_state.site_permissions_button = GetSitePermissionsButtonState(
+       *extension, *profile, *toolbar_model_, *web_contents);
+-  entry_state.is_enterprise = extensions::ExtensionSystem::Get(profile)
++  entry_state.is_enterprise = !IsCrbBuiltinExtension(*extension) &&
++                              extensions::ExtensionSystem::Get(profile)
+                                   ->management_policy()
+                                   ->HasEnterpriseForcedAccess(*extension);
+   entry_state.origin =
+diff --git a/content/browser/media/session/media_session_impl.cc b/content/browser/media/session/media_session_impl.cc
+index 4d45fb044c..82096210ab 100644
+--- a/content/browser/media/session/media_session_impl.cc
++++ b/content/browser/media/session/media_session_impl.cc
+@@ -13,6 +13,7 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/time/time.h"
+ #include "base/timer/timer.h"
++#include "base/values.h"
+ #include "build/build_config.h"
+ #include "components/url_formatter/url_formatter.h"
+ #include "content/browser/back_forward_cache/back_forward_cache_disable.h"
+@@ -32,6 +33,7 @@
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_contents_delegate.h"
+ #include "content/public/common/content_client.h"
++#include "content/public/common/isolated_world_ids.h"
+ #include "media/audio/audio_constants.h"
+ #include "media/audio/audio_device_description.h"
+ #include "media/base/media_content_type.h"
+@@ -44,6 +46,7 @@
+ #include "services/metrics/public/cpp/ukm_recorder.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"
++#include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom.h"
+ #include "third_party/blink/public/strings/grit/blink_strings.h"
+ #include "ui/gfx/favicon_size.h"
+ #include "ui/gfx/geometry/size.h"
+@@ -1340,6 +1343,63 @@ void MediaSessionImpl::ScrubTo(base::TimeDelta seek_time) {
+ }
+ 
+ void MediaSessionImpl::EnterPictureInPicture() {
++  if (web_contents() &&
++      web_contents()->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
++    if (auto* rfh = static_cast<RenderFrameHostImpl*>(
++            web_contents()->GetPrimaryMainFrame())) {
++      rfh->NotifyUserActivation(
++          blink::mojom::UserActivationNotificationType::kInteraction);
++      static constexpr char16_t kDispatchCustomPip[] =
++          u"(() => {"
++          u"  if (!document.querySelector('video')) return false;"
++          u"  const ev = new CustomEvent('crb:open-pip', { cancelable: true });"
++          u"  return !window.dispatchEvent(ev);"
++          u"})()";
++      rfh->ExecuteJavaScriptInIsolatedWorld(
++          kDispatchCustomPip,
++          base::BindOnce(
++              [](base::WeakPtr<MediaSessionImpl> self, base::Value result) {
++                if (!self) {
++                  return;
++                }
++                if (result.is_bool() && result.GetBool()) {
++                  return;
++                }
++                if (self->ShouldRouteAction(
++                        media_session::mojom::MediaSessionAction::
++                            kEnterPictureInPicture)) {
++                  self->DidReceiveAction(
++                      media_session::mojom::MediaSessionAction::
++                          kEnterPictureInPicture,
++                      blink::mojom::MediaSessionActionDetails::
++                          NewEnterPictureInPicture(
++                              blink::mojom::
++                                  MediaSessionEnterPictureInPictureDetails::New(
++                                      blink::mojom::
++                                          MediaSessionEnterPictureInPictureReason::
++                                              kUserAction)));
++                  self->uma_helper_.RecordEnterPictureInPicture(
++                      MediaSessionUmaHelper::EnterPictureInPictureType::
++                          kRegisteredManual);
++                  return;
++                }
++                if (self->normal_players_.size() != 1u) {
++                  return;
++                }
++                self->normal_players_.begin()
++                    ->first.observer->OnEnterPictureInPicture(
++                        self->normal_players_.begin()->first.player_id,
++                        std::nullopt);
++                self->uma_helper_.RecordEnterPictureInPicture(
++                    MediaSessionUmaHelper::EnterPictureInPictureType::
++                        kDefaultManual);
++              },
++              weak_factory_.GetWeakPtr()),
++          ISOLATED_WORLD_ID_CONTENT_END + 5);
++      return;
++    }
++  }
++
+   if (ShouldRouteAction(
+           media_session::mojom::MediaSessionAction::kEnterPictureInPicture)) {
+     DidReceiveAction(
+-- 
+2.55.0.windows.3
+

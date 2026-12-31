@@ -45,9 +45,6 @@
         "https://www.youtube.com/*",
         "https://m.youtube.com/*"
       ],
-      "css": [
-        "generic-pip.css"
-      ],
       "js": [
         "youtube-pip.js"
       ],
@@ -62,9 +59,6 @@
         "https://www.tiktok.com/*",
         "https://www.youtube.com/*",
         "https://m.youtube.com/*"
-      ],
-      "css": [
-        "generic-pip.css"
       ],
       "js": [
         "generic-pip.js"
