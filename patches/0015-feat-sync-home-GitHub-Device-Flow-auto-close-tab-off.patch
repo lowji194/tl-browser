@@ -1,0 +1,1204 @@
+From 640c69cd745f25dfd2dba9ec4f19f9c1a740a49a Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 19:13:25 +0700
+Subject: [PATCH] feat(sync,home): GitHub Device Flow auto-close tab, official
+ Drive/GitHub logos, auto shortcut favicon & title
+
+---
+ chrome/browser/crb_containers/brand_config.h  |   6 +
+ .../crb_containers/github_gist_sync.cc        | 342 +++++++++++++++-
+ .../browser/crb_containers/github_gist_sync.h |  14 +
+ chrome/browser/crb_containers/m5_home_ui.cc   | 377 +++++++++++++++++-
+ chrome/browser/crb_containers/m5_store.cc     |  19 +
+ chrome/browser/crb_containers/m5_store.h      |   3 +
+ chrome/browser/crb_containers/sync_ui.cc      | 126 ++++--
+ 7 files changed, 836 insertions(+), 51 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/brand_config.h b/chrome/browser/crb_containers/brand_config.h
+index b896418593..c20e6f923f 100644
+--- a/chrome/browser/crb_containers/brand_config.h
++++ b/chrome/browser/crb_containers/brand_config.h
+@@ -29,6 +29,12 @@ inline constexpr char kGoogleOAuthClientSecret[] =
+ inline constexpr char kGoogleOAuthClientSecret[] = "";
+ #endif
+ 
++// GitHub OAuth App Client ID (public, NO client_secret needed!) for
++// zero-paste GitHub Device Flow login with `gist read:user` scopes.
++// Create an OAuth App at https://github.com/settings/developers with
++// "Enable Device Flow" checked and paste its public Client ID here.
++inline constexpr char kGitHubOAuthClientId[] = "";
++
+ // Shared Light/Dark theme CSS variables for all M5 pages.
+ // Supports both system preference and explicit data-theme="light"|"dark".
+ inline constexpr char kSharedThemeCss[] = R"CSS(
+diff --git a/chrome/browser/crb_containers/github_gist_sync.cc b/chrome/browser/crb_containers/github_gist_sync.cc
+index 16b2e06dbb..370f07d41e 100644
+--- a/chrome/browser/crb_containers/github_gist_sync.cc
++++ b/chrome/browser/crb_containers/github_gist_sync.cc
+@@ -25,12 +25,20 @@
+ #include "base/time/time.h"
+ #include "base/values.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/crb_containers/brand_config.h"
+ #include "chrome/browser/crb_containers/proxy_crypto_win.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_attributes_entry.h"
+ #include "chrome/browser/profiles/profile_attributes_storage.h"
+ #include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/singleton_tabs.h"
++#include "chrome/browser/ui/tabs/tab_enums.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "content/public/browser/storage_partition.h"
++#include "content/public/browser/web_contents.h"
++#include "base/strings/escape.h"
+ #include "net/http/http_response_headers.h"
+ #include "net/traffic_annotation/network_traffic_annotation.h"
+ #include "services/network/public/cpp/resource_request.h"
+@@ -107,6 +115,79 @@ std::string GetGitHubApiBase() {
+   return "https://api.github.com";
+ }
+ 
++std::string GetGitHubAuthBase() {
++  const auto* cl = base::CommandLine::ForCurrentProcess();
++  if (cl && cl->HasSwitch(kGitHubTestBaseSwitch)) {
++    std::string b = cl->GetSwitchValueASCII(kGitHubTestBaseSwitch);
++    while (!b.empty() && b.back() == '/') b.pop_back();
++    if (base::StartsWith(b, "http://127.0.0.1",
++                         base::CompareCase::INSENSITIVE_ASCII)) {
++      return b;
++    }
++  }
++  return "https://github.com";
++}
++
++std::string ResolveGitHubClientId() {
++  std::string cid(kGitHubOAuthClientId);
++  if (!cid.empty()) return cid;
++  const auto* cl = base::CommandLine::ForCurrentProcess();
++  if (cl && cl->HasSwitch(kGitHubTestBaseSwitch)) {
++    return "mock_gh_client_id";
++  }
++  return "";
++}
++
++void OpenGitHubDeviceTab(BrowserWindowInterface* browser,
++                         Profile* profile,
++                         const GURL& url) {
++  BrowserWindowInterface* target = browser;
++  if (!target && profile) {
++    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++        [&](BrowserWindowInterface* bwi) {
++          if (bwi && bwi->GetProfile() == profile) {
++            target = bwi;
++            return false;
++          }
++          return true;
++        });
++  }
++  if (!target) {
++    target = GetLastActiveBrowserWindowInterfaceWithAnyProfile();
++  }
++  if (target) {
++    ShowSingletonTab(target, url);
++  }
++}
++
++void CloseGitHubDeviceTabs(std::string verification_uri) {
++  if (verification_uri.empty()) return;
++  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++      [&](BrowserWindowInterface* bwi) {
++        if (!bwi || !bwi->GetTabStripModel()) return true;
++        TabStripModel* tsm = bwi->GetTabStripModel();
++        for (int i = tsm->count() - 1; i >= 0; --i) {
++          if (tsm->count() <= 1) break;
++          content::WebContents* wc = tsm->GetWebContentsAt(i);
++          if (!wc) continue;
++          const std::string committed = wc->GetLastCommittedURL().spec();
++          const std::string visible = wc->GetVisibleURL().spec();
++          if (base::StartsWith(committed, verification_uri,
++                               base::CompareCase::INSENSITIVE_ASCII) ||
++              base::StartsWith(visible, verification_uri,
++                               base::CompareCase::INSENSITIVE_ASCII) ||
++              base::StartsWith(committed, "https://github.com/login/device",
++                               base::CompareCase::INSENSITIVE_ASCII) ||
++              base::StartsWith(committed,
++                               "https://github.com/login/oauth/authorize",
++                               base::CompareCase::INSENSITIVE_ASCII)) {
++            tsm->CloseWebContentsAt(i, TabCloseTypes::CLOSE_NONE);
++          }
++        }
++        return true;
++      });
++}
++
+ SkBitmap DecodeGhAvatar(const std::string& bytes) {
+   auto span = base::as_byte_span(bytes);
+   if (bytes.size() >= 8 && static_cast<uint8_t>(bytes[0]) == 0x89 &&
+@@ -212,10 +293,6 @@ class GitHubConnectJob : public base::RefCounted<GitHubConnectJob> {
+       FinishError("Vui lòng nhập mã truy cập GitHub (quyền gist).");
+       return;
+     }
+-    if (auto_sync_enabled_ && passphrase_.size() < 6) {
+-      FinishError("Cần nhập mật khẩu bảo vệ đồng bộ (tối thiểu 6 ký tự) để tự đồng bộ.");
+-      return;
+-    }
+ 
+     auto req = std::make_unique<network::ResourceRequest>();
+     req->url = GURL(GetGitHubApiBase() + "/user");
+@@ -337,6 +414,227 @@ class GitHubConnectJob : public base::RefCounted<GitHubConnectJob> {
+   std::unique_ptr<network::SimpleURLLoader> loader_;
+ };
+ 
++class GitHubDeviceFlow;
++GitHubDeviceFlow* g_active_device_flow = nullptr;
++
++class GitHubDeviceFlow : public base::RefCounted<GitHubDeviceFlow> {
++ public:
++  void Start(
++      base::WeakPtr<Profile> profile,
++      BrowserWindowInterface* browser,
++      std::string client_id,
++      base::RepeatingCallback<void(const std::string&,
++                                   const std::string&,
++                                   const std::string&)> on_code,
++      base::OnceCallback<void(GitHubSyncConfig, std::string)> done) {
++    profile_ = std::move(profile);
++    browser_ = browser;
++    client_id_ = std::move(client_id);
++    on_code_ = std::move(on_code);
++    done_ = std::move(done);
++
++    if (!profile_) {
++      FinishError("Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    auto* sp = profile_->GetDefaultStoragePartition();
++    if (!sp || !sp->GetURLLoaderFactoryForBrowserProcess()) {
++      FinishError("Không kết nối được tới GitHub.");
++      return;
++    }
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(GetGitHubAuthBase() + "/login/device/code");
++    req->method = "POST";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    req->headers.SetHeader("Accept", "application/json");
++    req->headers.SetHeader("User-Agent", "CRBrowser-Sync");
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    const std::string body =
++        "client_id=" + base::EscapeQueryParamValue(client_id_, false) +
++        "&scope=" + base::EscapeQueryParamValue("gist read:user", false);
++    loader_->AttachStringForUpload(body, "application/x-www-form-urlencoded");
++    loader_->SetAllowHttpErrorResults(true);
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&GitHubDeviceFlow::OnDeviceCode, this), 256 * 1024);
++  }
++
++  void Cancel() {
++    cancelled_ = true;
++    loader_.reset();
++    if (done_) {
++      FinishError("Đã hủy đăng nhập GitHub.");
++    }
++  }
++
++ private:
++  friend class base::RefCounted<GitHubDeviceFlow>;
++  ~GitHubDeviceFlow() = default;
++
++  void FinishError(const std::string& err) {
++    loader_.reset();
++    if (g_active_device_flow == this) {
++      g_active_device_flow = nullptr;
++      Release();
++    }
++    GitHubSyncConfig cfg;
++    if (profile_) cfg = GetGitHubSyncConfig(profile_->GetPath());
++    if (done_) std::move(done_).Run(std::move(cfg), err);
++  }
++
++  void OnDeviceCode(std::optional<std::string> body) {
++    const int code = ExtractGhCode(loader_.get());
++    loader_.reset();
++    if (cancelled_) return;
++    if (!profile_) {
++      FinishError("Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    if (code < 200 || code >= 300 || !body) {
++      FinishError("Không khởi tạo được đăng nhập GitHub. Vui lòng thử lại.");
++      return;
++    }
++    auto parsed =
++        base::JSONReader::Read(*body, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++    if (!parsed || !parsed->is_dict()) {
++      FinishError("Phản hồi đăng nhập GitHub không hợp lệ.");
++      return;
++    }
++    const auto& d = parsed->GetDict();
++    if (const auto* err = d.FindString("error")) {
++      FinishError("Đăng nhập GitHub không sẵn sàng: " + *err);
++      return;
++    }
++    if (const auto* dc = d.FindString("device_code")) device_code_ = *dc;
++    if (const auto* uc = d.FindString("user_code")) user_code_ = *uc;
++    if (const auto* vu = d.FindString("verification_uri")) {
++      verification_uri_ = *vu;
++    }
++    if (device_code_.empty() || user_code_.empty() ||
++        verification_uri_.empty()) {
++      FinishError("Thiếu thông tin xác nhận từ GitHub.");
++      return;
++    }
++    const int expires_in = d.FindInt("expires_in").value_or(900);
++    interval_sec_ = std::max(1, d.FindInt("interval").value_or(5));
++    deadline_ = base::TimeTicks::Now() + base::Seconds(expires_in);
++
++    if (on_code_) {
++      on_code_.Run(user_code_, verification_uri_,
++                   "Đang chờ bạn xác nhận đăng nhập trên trang GitHub...");
++    }
++    OpenGitHubDeviceTab(browser_, profile_.get(), GURL(verification_uri_));
++    ScheduleNextPoll();
++  }
++
++  void ScheduleNextPoll() {
++    if (cancelled_) return;
++    if (base::TimeTicks::Now() >= deadline_) {
++      FinishError("Mã đăng nhập GitHub đã hết hạn. Vui lòng thử lại.");
++      return;
++    }
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++        FROM_HERE, base::BindOnce(&GitHubDeviceFlow::PollToken, this),
++        base::Seconds(interval_sec_));
++  }
++
++  void PollToken() {
++    if (cancelled_ || !profile_) return;
++    auto* sp = profile_->GetDefaultStoragePartition();
++    if (!sp || !sp->GetURLLoaderFactoryForBrowserProcess()) {
++      FinishError("Mất kết nối tới GitHub.");
++      return;
++    }
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(GetGitHubAuthBase() + "/login/oauth/access_token");
++    req->method = "POST";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    req->headers.SetHeader("Accept", "application/json");
++    req->headers.SetHeader("User-Agent", "CRBrowser-Sync");
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    const std::string body =
++        "client_id=" + base::EscapeQueryParamValue(client_id_, false) +
++        "&device_code=" + base::EscapeQueryParamValue(device_code_, false) +
++        "&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code";
++    loader_->AttachStringForUpload(body, "application/x-www-form-urlencoded");
++    loader_->SetAllowHttpErrorResults(true);
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&GitHubDeviceFlow::OnPollResponse, this), 256 * 1024);
++  }
++
++  void OnPollResponse(std::optional<std::string> body) {
++    loader_.reset();
++    if (cancelled_) return;
++    if (!profile_) {
++      FinishError("Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    if (!body) {
++      ScheduleNextPoll();
++      return;
++    }
++    auto parsed =
++        base::JSONReader::Read(*body, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++    if (!parsed || !parsed->is_dict()) {
++      ScheduleNextPoll();
++      return;
++    }
++    const auto& d = parsed->GetDict();
++    if (const auto* tok = d.FindString("access_token"); tok && !tok->empty()) {
++      auto done_cb = std::move(done_);
++      if (g_active_device_flow == this) {
++        g_active_device_flow = nullptr;
++        Release();
++      }
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE,
++          base::BindOnce(&CloseGitHubDeviceTabs, verification_uri_),
++          base::Milliseconds(700));
++      ConnectGitHubWithToken(profile_.get(), *tok, "", true, true,
++                             std::move(done_cb));
++      return;
++    }
++    const std::string err =
++        d.FindString("error") ? *d.FindString("error") : "";
++    if (err == "authorization_pending") {
++      ScheduleNextPoll();
++      return;
++    }
++    if (err == "slow_down") {
++      interval_sec_ += 5;
++      ScheduleNextPoll();
++      return;
++    }
++    if (err == "access_denied") {
++      FinishError("Bạn đã từ chối quyền đăng nhập GitHub.");
++      return;
++    }
++    if (err == "expired_token") {
++      FinishError("Mã đăng nhập GitHub đã hết hạn. Vui lòng thử lại.");
++      return;
++    }
++    FinishError("Không xác thực được tài khoản GitHub. Vui lòng thử lại.");
++  }
++
++  base::WeakPtr<Profile> profile_;
++  raw_ptr<BrowserWindowInterface> browser_ = nullptr;
++  std::string client_id_;
++  std::string device_code_;
++  std::string user_code_;
++  std::string verification_uri_;
++  int interval_sec_ = 5;
++  base::TimeTicks deadline_;
++  bool cancelled_ = false;
++  base::RepeatingCallback<void(const std::string&,
++                               const std::string&,
++                               const std::string&)> on_code_;
++  base::OnceCallback<void(GitHubSyncConfig, std::string)> done_;
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++};
++
+ class GitHubGistJob : public base::RefCounted<GitHubGistJob> {
+  public:
+   void Run(bool is_push,
+@@ -687,6 +985,42 @@ void ConnectGitHubWithToken(
+            auto_sync_enabled, include_proxy_passwords, std::move(done));
+ }
+ 
++void StartGitHubDeviceSignIn(
++    Profile* profile,
++    BrowserWindowInterface* browser,
++    base::RepeatingCallback<void(const std::string&,
++                                 const std::string&,
++                                 const std::string&)> on_device_code,
++    base::OnceCallback<void(GitHubSyncConfig, std::string)> done) {
++  if (!profile) {
++    std::move(done).Run(GitHubSyncConfig(), "Không tìm thấy hồ sơ trình duyệt.");
++    return;
++  }
++  const std::string cid = ResolveGitHubClientId();
++  if (cid.empty()) {
++    std::move(done).Run(
++        GetGitHubSyncConfig(profile->GetPath()),
++        "Chưa gắn mã ứng dụng GitHub OAuth. Vui lòng cấu hình 1 lần trước khi đăng nhập GitHub.");
++    return;
++  }
++  CancelGitHubDeviceSignIn();
++  auto flow = base::MakeRefCounted<GitHubDeviceFlow>();
++  g_active_device_flow = flow.get();
++  flow->AddRef();
++  flow->Start(
++      profile->GetWeakPtr(), browser, cid, std::move(on_device_code),
++      std::move(done));
++}
++
++void CancelGitHubDeviceSignIn() {
++  if (g_active_device_flow) {
++    GitHubDeviceFlow* f = g_active_device_flow;
++    g_active_device_flow = nullptr;
++    f->Cancel();
++    f->Release();
++  }
++}
++
+ bool SaveGitHubSyncPrefs(const base::FilePath& profile_path,
+                          const std::string& passphrase,
+                          bool auto_sync_enabled,
+diff --git a/chrome/browser/crb_containers/github_gist_sync.h b/chrome/browser/crb_containers/github_gist_sync.h
+index 6372f6c652..85340131be 100644
+--- a/chrome/browser/crb_containers/github_gist_sync.h
++++ b/chrome/browser/crb_containers/github_gist_sync.h
+@@ -13,6 +13,7 @@
+ #include "chrome/browser/crb_containers/sync_manager.h"
+ #include "chrome/browser/crb_containers/sync_status.h"
+ 
++class BrowserWindowInterface;
+ class Profile;
+ 
+ namespace crb_containers {
+@@ -43,6 +44,19 @@ void ConnectGitHubWithToken(
+     bool include_proxy_passwords,
+     base::OnceCallback<void(GitHubSyncConfig, std::string error)> done);
+ 
++// Starts GitHub OAuth Device Flow (opens https://github.com/login/device,
++// polls for authorization, auto-closes the login tab on success, and fetches
++// real GitHub name + avatar). Uses only the public Client ID (no secret).
++void StartGitHubDeviceSignIn(
++    Profile* profile,
++    BrowserWindowInterface* browser,
++    base::RepeatingCallback<void(const std::string& user_code,
++                                 const std::string& verification_uri,
++                                 const std::string& status_msg)> on_device_code,
++    base::OnceCallback<void(GitHubSyncConfig, std::string error)> done);
++
++void CancelGitHubDeviceSignIn();
++
+ bool SaveGitHubSyncPrefs(const base::FilePath& profile_path,
+                          const std::string& passphrase,
+                          bool auto_sync_enabled,
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index 94281a1c60..5d16efd448 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -5,22 +5,40 @@
+ #include "chrome/browser/crb_containers/m5_home_ui.h"
+ 
+ #include <memory>
++#include <set>
+ #include <string>
+ #include <string_view>
+ #include <utility>
+ 
++#include "base/base64.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
+ #include "base/functional/bind.h"
+ #include "base/json/json_reader.h"
++#include "base/memory/ref_counted.h"
+ #include "base/memory/ref_counted_memory.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/escape.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/task/thread_pool.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/storage_partition.h"
+ #include "content/public/browser/web_ui.h"
+ #include "content/public/browser/web_ui_data_source.h"
+ #include "content/public/browser/web_ui_message_handler.h"
++#include "net/http/http_response_headers.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/simple_url_loader.h"
+ #include "services/network/public/mojom/content_security_policy.mojom.h"
++#include "services/network/public/mojom/url_response_head.mojom.h"
++#include "third_party/boringssl/src/include/openssl/sha.h"
++#include "url/gurl.h"
+ 
+ namespace crb_containers {
+ 
+@@ -63,9 +81,8 @@ inline constexpr char kHomeHtml[] = R"HTML(<!doctype html>
+   <div id="modal" class="modal hidden">
+     <form id="sc-form" class="modal-card">
+       <strong>Thêm lối tắt</strong>
+-      <input id="sc-title" type="text" placeholder="Tên (vd: Google)" required maxlength="24">
+-      <input id="sc-url" type="text" placeholder="https://..." required>
+-      <input id="sc-icon" type="text" placeholder="Emoji (vd: 🌐)" maxlength="8">
++      <input id="sc-url" type="text" placeholder="Địa chỉ web (vd: https://vnexpress.net)" required>
++      <input id="sc-title" type="text" placeholder="Tên hiển thị (bỏ trống sẽ tự lấy)" maxlength="32">
+       <div class="m-actions">
+         <button type="button" id="sc-cancel" class="ghost">Hủy</button>
+         <button type="submit" class="go-btn">Lưu</button>
+@@ -90,10 +107,16 @@ body { margin: 0; min-height: 100vh; font-family: var(--font-ui); color: var(--t
+ .search-box svg { color: var(--muted); flex-shrink: 0; }
+ .search-box input { flex: 1; border: none; background: transparent; color: var(--text); font-family: var(--font-ui); font-size: 14.5px; outline: none; }
+ .go-btn { border: none; background: var(--accent); color: #fff; padding: 8px 18px; border-radius: 999px; font-family: var(--font-ui); font-weight: 600; font-size: 13px; cursor: pointer; }
+-.grid { width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 10px; }
++.grid { width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 10px; }
+ .tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 8px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); color: var(--text); text-decoration: none; font-size: 12px; font-weight: 500; box-shadow: var(--shadow); transition: transform 120ms ease; cursor: pointer; }
+ .tile:hover { transform: translateY(-2px); }
+-.tile-icon { width: 38px; height: 38px; border-radius: 12px; background: var(--surface-subtle); display: flex; align-items: center; justify-content: center; font-size: 19px; }
++.tile-icon { width: 38px; height: 38px; border-radius: 12px; background: var(--surface-subtle); display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 700; color: var(--text-2); overflow: hidden; }
++.tile-icon img { width: 24px; height: 24px; object-fit: contain; display: block; border-radius: 5px; }
++.tile-icon svg { width: 24px; height: 24px; display: block; }
++.tile-title { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.tile-icon.gh-ico { color: #181717; }
++@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tile-icon.gh-ico { color: #f8fafc; } }
++:root[data-theme="dark"] .tile-icon.gh-ico { color: #f8fafc; }
+ .tile-del { position: absolute; top: 4px; right: 4px; border: none; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; opacity: 0; }
+ .tile:hover .tile-del { opacity: 0.85; }
+ .quick-pills { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+@@ -122,6 +145,19 @@ function applyTheme(t) {
+   document.querySelectorAll(".theme-seg button").forEach((b) => b.classList.toggle("active", b.dataset.theme === t));
+ }
+ 
++const BRAND_SVGS = {
++  "google.com": '<svg viewBox="0 0 24 24"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.4H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.8-2.1-6.8-5H1.2v3.1C3.2 21.4 7.3 24 12 24z"/><path fill="#FBBC05" d="M5.2 14.3c-.2-.7-.4-1.5-.4-2.3s.2-1.6.4-2.3V6.6H1.2C.4 8.2 0 10.1 0 12s.4 3.8 1.2 5.4l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4C18 1.2 15.2 0 12 0 7.3 0 3.2 2.6 1.2 6.6l4 3.1c1-2.9 3.6-4.9 6.8-4.9z"/></svg>',
++  "youtube.com": '<svg viewBox="0 0 24 24"><path fill="#FF0000" d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1C24 15.9 24 12 24 12s0-3.9-.5-5.8z"/><path fill="#FFF" d="M9.6 15.6V8.4l6.3 3.6-6.3 3.6z"/></svg>',
++  "mail.google.com": '<svg viewBox="0 0 24 24"><path fill="#4285F4" d="M2 6v12a2 2 0 0 0 2 2h2V10.5L12 15l6-4.5V20h2a2 2 0 0 0 2-2V6l-10 7.5L2 6z"/><path fill="#EA4335" d="M2 6l10 7.5L22 6a2 2 0 0 0-2-2h-.5L12 9.6 4.5 4H4a2 2 0 0 0-2 2z"/><path fill="#34A853" d="M18 10.5V20h2a2 2 0 0 0 2-2V6l-4 3v1.5z"/><path fill="#FBBC05" d="M2 6v12a2 2 0 0 0 2 2h2V10.5L2 7.5V6z"/></svg>',
++  "facebook.com": '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11.5" fill="#1877F2"/><path fill="#FFF" d="M16.1 15.4l.5-3.4h-3.2V9.8c0-.9.5-1.8 1.9-1.8h1.5V5.1s-1.3-.2-2.6-.2c-2.7 0-4.4 1.6-4.4 4.5V12H7v3.4h2.8v8.4c.6.1 1.1.2 1.8.2s1.2-.1 1.8-.2v-8.4h2.7z"/></svg>',
++  "shopee.vn": '<svg viewBox="0 0 24 24"><path fill="#EE4D2D" d="M19.8 7.5h-3.2a4.6 4.6 0 0 0-9.2 0H4.2a1 1 0 0 0-1 1.1l1.1 12.6A2 2 0 0 0 6.3 23h11.4a2 2 0 0 0 2-1.8l1.1-12.6a1 1 0 0 0-1-1.1zM12 4.5a3.1 3.1 0 0 1 3.1 3H8.9a3.1 3.1 0 0 1 3.1-3z"/><path fill="#FFF" d="M12 18.7c-2.1 0-3.3-.9-3.6-1.9l1.3-.5c.3.6 1.1 1.1 2.3 1.1 1 0 1.7-.4 1.7-1.1 0-.6-.5-1-1.9-1.3-1.8-.4-2.9-1-2.9-2.4 0-1.3 1.2-2.3 3-2.3 1.7 0 2.8.7 3.2 1.6l-1.2.5c-.3-.5-.9-.9-1.9-.9-1 0-1.6.4-1.6 1 0 .6.6.9 1.9 1.2 1.9.4 2.9 1 2.9 2.5 0 1.5-1.3 2.5-3.2 2.5z"/></svg>',
++  "github.com": '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg>',
++};
++
++function hostFromUrl(u) {
++  try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ""); } catch (e) { return ""; }
++}
++
+ window.crbReceiveHomeState = (s) => {
+   if (!s) return;
+   applyTheme(s.theme || "auto");
+@@ -130,16 +166,31 @@ window.crbReceiveHomeState = (s) => {
+   for (const sc of s.shortcuts || []) {
+     const a = document.createElement("a");
+     a.className = "tile"; a.href = sc.url;
+-    const ic = document.createElement("span"); ic.className = "tile-icon"; ic.textContent = sc.icon || "🔗";
+-    const lb = document.createElement("span"); lb.textContent = sc.title;
++    const host = hostFromUrl(sc.url);
++    const ic = document.createElement("span");
++    ic.className = "tile-icon" + (host === "github.com" ? " gh-ico" : "");
++    if (sc.icon_data) {
++      const im = document.createElement("img");
++      im.src = sc.icon_data;
++      im.alt = sc.title;
++      ic.appendChild(im);
++    } else if (BRAND_SVGS[host]) {
++      ic.innerHTML = BRAND_SVGS[host];
++    } else {
++      ic.textContent = (sc.title || host || "?").trim().charAt(0).toUpperCase();
++    }
++    const lb = document.createElement("span"); lb.className = "tile-title"; lb.textContent = sc.title;
+     const rm = document.createElement("button"); rm.type = "button"; rm.className = "tile-del"; rm.textContent = "✕";
+     rm.onclick = (e) => { e.preventDefault(); e.stopPropagation(); send("delete_shortcut", { id: sc.id }); };
+     a.appendChild(ic); a.appendChild(lb); a.appendChild(rm);
+     g.appendChild(a);
+   }
+   const add = document.createElement("button"); add.type = "button"; add.className = "tile";
+-  add.innerHTML = '<span class="tile-icon">+</span><span>Thêm</span>';
+-  add.onclick = () => document.getElementById("modal").classList.remove("hidden");
++  add.innerHTML = '<span class="tile-icon">+</span><span class="tile-title">Thêm</span>';
++  add.onclick = () => {
++    document.getElementById("modal").classList.remove("hidden");
++    setTimeout(() => document.getElementById("sc-url").focus(), 30);
++  };
+   g.appendChild(add);
+ };
+ 
+@@ -160,7 +211,6 @@ document.getElementById("sc-form").onsubmit = (e) => {
+   send("add_shortcut", {
+     title: document.getElementById("sc-title").value.trim(),
+     url: document.getElementById("sc-url").value.trim(),
+-    icon: document.getElementById("sc-icon").value.trim() || "🔗",
+   });
+   document.getElementById("modal").classList.add("hidden");
+   e.target.reset();
+@@ -199,6 +249,257 @@ bool ShouldHandleHome(const std::string& path) {
+          clean == "app.js";
+ }
+ 
++std::string NormalizeUrl(const std::string& raw) {
++  std::string s = std::string(base::TrimWhitespaceASCII(raw, base::TRIM_ALL));
++  if (s.empty()) return "";
++  if (!base::StartsWith(s, "http://", base::CompareCase::INSENSITIVE_ASCII) &&
++      !base::StartsWith(s, "https://", base::CompareCase::INSENSITIVE_ASCII)) {
++    s = "https://" + s;
++  }
++  return s;
++}
++
++std::string CleanHostNoWww(const GURL& g) {
++  std::string h = base::ToLowerASCII(std::string(g.host()));
++  if (base::StartsWith(h, "www.")) h = h.substr(4);
++  return h;
++}
++
++bool IsBuiltInBrandHost(const std::string& host) {
++  return host == "google.com" || host == "youtube.com" ||
++         host == "mail.google.com" || host == "facebook.com" ||
++         host == "shopee.vn" || host == "github.com";
++}
++
++std::string HostFallbackTitle(const std::string& host) {
++  std::string label = host;
++  if (const size_t dot = label.find('.'); dot != std::string::npos && dot > 0) {
++    label = label.substr(0, dot);
++  }
++  if (!label.empty()) {
++    label[0] = static_cast<char>(base::ToUpperASCII(label[0]));
++  }
++  return label.empty() ? host : label;
++}
++
++std::string HashHostKey(const std::string& host) {
++  unsigned char digest[SHA256_DIGEST_LENGTH];
++  SHA256(reinterpret_cast<const unsigned char*>(host.data()), host.size(),
++         digest);
++  return base::ToLowerASCII(base::HexEncode(digest)).substr(0, 24);
++}
++
++std::string DetectImageMime(const std::string& bytes) {
++  if (bytes.size() >= 8 && static_cast<uint8_t>(bytes[0]) == 0x89 &&
++      bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
++    return "image/png";
++  }
++  if (bytes.size() >= 3 && static_cast<uint8_t>(bytes[0]) == 0xFF &&
++      static_cast<uint8_t>(bytes[1]) == 0xD8) {
++    return "image/jpeg";
++  }
++  if (bytes.size() >= 4 && bytes[0] == 0 && bytes[1] == 0 &&
++      bytes[2] == 1 && bytes[3] == 0) {
++    return "image/x-icon";
++  }
++  if (bytes.size() >= 12 && bytes.substr(0, 4) == "RIFF" &&
++      bytes.substr(8, 4) == "WEBP") {
++    return "image/webp";
++  }
++  if (bytes.find("<svg") != std::string::npos) {
++    return "image/svg+xml";
++  }
++  return "";
++}
++
++base::FilePath FaviconCachePath(const base::FilePath& profile_path,
++                                const std::string& host) {
++  return profile_path.AppendASCII("crb_favicons")
++      .AppendASCII(HashHostKey(host) + ".img");
++}
++
++std::string LoadFaviconDataUrl(const base::FilePath& profile_path,
++                               const std::string& host) {
++  std::string raw;
++  if (!base::ReadFileToString(FaviconCachePath(profile_path, host), &raw) ||
++      raw.empty()) {
++    return "";
++  }
++  const std::string mime = DetectImageMime(raw);
++  if (mime.empty()) return "";
++  return "data:" + mime + ";base64," + base::Base64Encode(raw);
++}
++
++std::string ExtractTitleFromHtml(const std::string& html) {
++  const std::string lower = base::ToLowerASCII(html);
++  // 1. Prefer <meta property="og:site_name" content="...">
++  for (const char* marker : {"og:site_name", "application-name"}) {
++    size_t pos = lower.find(marker);
++    if (pos != std::string::npos) {
++      size_t cpos = lower.find("content=", pos);
++      size_t gt = lower.find('>', pos);
++      if (cpos != std::string::npos && cpos < gt) {
++        cpos += 8;
++        if (cpos < html.size() && (html[cpos] == '"' || html[cpos] == '\'')) {
++          const char q = html[cpos++];
++          const size_t end = html.find(q, cpos);
++          if (end != std::string::npos && end > cpos) {
++            std::string val = std::string(
++                base::TrimWhitespaceASCII(html.substr(cpos, end - cpos),
++                                          base::TRIM_ALL));
++            if (!val.empty() && val.size() <= 40) return val;
++          }
++        }
++      }
++    }
++  }
++  // 2. Fallback to <title>...</title>
++  const size_t t_open = lower.find("<title");
++  if (t_open != std::string::npos) {
++    const size_t gt = lower.find('>', t_open);
++    const size_t t_close = lower.find("</title>", gt == std::string::npos ? 0 : gt);
++    if (gt != std::string::npos && t_close != std::string::npos && t_close > gt) {
++      std::string raw = std::string(
++          base::TrimWhitespaceASCII(html.substr(gt + 1, t_close - gt - 1),
++                                    base::TRIM_ALL));
++      // Trim common site suffixes ("Title - Site" or "Title | Site")
++      for (const char* sep : {" | ", " - ", " – ", " — ", " · "}) {
++        const size_t sp = raw.find(sep);
++        if (sp != std::string::npos && sp >= 2 && sp <= 26) {
++          raw = std::string(base::TrimWhitespaceASCII(raw.substr(0, sp),
++                                                      base::TRIM_ALL));
++          break;
++        }
++      }
++      if (raw.size() > 28) raw.resize(28);
++      return raw;
++    }
++  }
++  return "";
++}
++
++class ShortcutMetaFetcher : public base::RefCounted<ShortcutMetaFetcher> {
++ public:
++  void FetchFavicon(base::WeakPtr<Profile> profile,
++                    std::string url_str,
++                    base::OnceClosure on_done) {
++    GURL g(url_str);
++    if (!profile || !g.is_valid() ||
++        (!g.SchemeIs("http") && !g.SchemeIs("https"))) {
++      if (on_done) std::move(on_done).Run();
++      return;
++    }
++    profile_ = std::move(profile);
++    host_ = CleanHostNoWww(g);
++    origin_ = g.DeprecatedGetOriginAsURL().spec();
++    on_done_ = std::move(on_done);
++
++    const std::string s2_url =
++        "https://www.google.com/s2/favicons?sz=64&domain_url=" +
++        base::EscapeQueryParamValue(origin_, false);
++    DownloadIcon(s2_url, /*tried_s2=*/true);
++  }
++
++  void FetchTitle(base::WeakPtr<Profile> profile,
++                  std::string url_str,
++                  base::OnceClosure on_done) {
++    GURL g(url_str);
++    if (!profile || !g.is_valid() ||
++        (!g.SchemeIs("http") && !g.SchemeIs("https"))) {
++      if (on_done) std::move(on_done).Run();
++      return;
++    }
++    profile_ = std::move(profile);
++    url_str_ = std::move(url_str);
++    on_done_ = std::move(on_done);
++
++    auto* sp = profile_->GetDefaultStoragePartition();
++    if (!sp || !sp->GetURLLoaderFactoryForBrowserProcess()) {
++      if (on_done_) std::move(on_done_).Run();
++      return;
++    }
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = g;
++    req->method = "GET";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&ShortcutMetaFetcher::OnHtmlLoaded, this), 96 * 1024);
++  }
++
++ private:
++  friend class base::RefCounted<ShortcutMetaFetcher>;
++  ~ShortcutMetaFetcher() = default;
++
++  void DownloadIcon(const std::string& icon_url, bool tried_s2) {
++    if (!profile_) {
++      if (on_done_) std::move(on_done_).Run();
++      return;
++    }
++    auto* sp = profile_->GetDefaultStoragePartition();
++    if (!sp || !sp->GetURLLoaderFactoryForBrowserProcess()) {
++      if (on_done_) std::move(on_done_).Run();
++      return;
++    }
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(icon_url);
++    req->method = "GET";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&ShortcutMetaFetcher::OnIconLoaded, this, tried_s2),
++        128 * 1024);
++  }
++
++  void OnIconLoaded(bool tried_s2, std::optional<std::string> body) {
++    loader_.reset();
++    if (!profile_) {
++      if (on_done_) std::move(on_done_).Run();
++      return;
++    }
++    if (body && !body->empty() && !DetectImageMime(*body).empty()) {
++      const base::FilePath dst = FaviconCachePath(profile_->GetPath(), host_);
++      base::ThreadPool::PostTaskAndReply(
++          FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
++          base::BindOnce(
++              [](base::FilePath p, std::string data) {
++                base::CreateDirectory(p.DirName());
++                base::WriteFile(p, data);
++              },
++              dst, std::move(*body)),
++          on_done_ ? std::move(on_done_) : base::OnceClosure());
++      return;
++    }
++    if (tried_s2 && !origin_.empty()) {
++      DownloadIcon(origin_ + "favicon.ico", /*tried_s2=*/false);
++      return;
++    }
++    if (on_done_) std::move(on_done_).Run();
++  }
++
++  void OnHtmlLoaded(std::optional<std::string> body) {
++    loader_.reset();
++    if (profile_ && body && !body->empty()) {
++      const std::string title = ExtractTitleFromHtml(*body);
++      if (!title.empty()) {
++        UpdateHomeShortcutTitle(profile_->GetPath(), url_str_, title);
++      }
++    }
++    if (on_done_) std::move(on_done_).Run();
++  }
++
++  base::WeakPtr<Profile> profile_;
++  std::string host_;
++  std::string origin_;
++  std::string url_str_;
++  base::OnceClosure on_done_;
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++};
++
+ class HomeMessageHandler : public content::WebUIMessageHandler {
+  public:
+   void RegisterMessages() override {
+@@ -212,6 +513,9 @@ class HomeMessageHandler : public content::WebUIMessageHandler {
+ 
+  private:
+   base::CallbackListSubscription theme_sub_;
++  std::set<std::string> attempted_hosts_;
++  base::WeakPtrFactory<HomeMessageHandler> weak_factory_{this};
++
+   void PushState() {
+     if (!IsJavascriptAllowed()) return;
+     Profile* profile = Profile::FromWebUI(web_ui());
+@@ -227,6 +531,22 @@ class HomeMessageHandler : public content::WebUIMessageHandler {
+       d.Set("title", s.title);
+       d.Set("url", s.url);
+       d.Set("icon", s.icon);
++      GURL g(s.url);
++      if (g.is_valid()) {
++        const std::string host = CleanHostNoWww(g);
++        if (!host.empty() && !IsBuiltInBrandHost(host)) {
++          const std::string icon_data =
++              LoadFaviconDataUrl(profile->GetPath(), host);
++          if (!icon_data.empty()) {
++            d.Set("icon_data", icon_data);
++          } else if (attempted_hosts_.insert(host).second) {
++            auto f = base::MakeRefCounted<ShortcutMetaFetcher>();
++            f->FetchFavicon(profile->GetWeakPtr(), s.url,
++                            base::BindOnce(&HomeMessageHandler::PushState,
++                                           weak_factory_.GetWeakPtr()));
++          }
++        }
++      }
+       sc.Append(std::move(d));
+     }
+     out.Set("shortcuts", std::move(sc));
+@@ -254,11 +574,35 @@ class HomeMessageHandler : public content::WebUIMessageHandler {
+       return;
+     }
+     if (action == "add_shortcut") {
+-      AddHomeShortcut(
+-          profile->GetPath(),
+-          p.FindString("title") ? *p.FindString("title") : "",
+-          p.FindString("url") ? *p.FindString("url") : "",
+-          p.FindString("icon") ? *p.FindString("icon") : "🔗");
++      const std::string raw_url =
++          p.FindString("url") ? *p.FindString("url") : "";
++      const std::string fixed_url = NormalizeUrl(raw_url);
++      if (fixed_url.empty()) {
++        PushState();
++        return;
++      }
++      GURL g(fixed_url);
++      const std::string host = g.is_valid() ? CleanHostNoWww(g) : "";
++      const std::string user_title =
++          p.FindString("title") ? std::string(base::TrimWhitespaceASCII(
++                                      *p.FindString("title"), base::TRIM_ALL))
++                                : "";
++      const std::string initial_title =
++          user_title.empty() ? HostFallbackTitle(host) : user_title;
++      AddHomeShortcut(profile->GetPath(), initial_title, fixed_url, "");
++      if (user_title.empty() && g.is_valid()) {
++        auto tf = base::MakeRefCounted<ShortcutMetaFetcher>();
++        tf->FetchTitle(profile->GetWeakPtr(), fixed_url,
++                       base::BindOnce(&HomeMessageHandler::PushState,
++                                      weak_factory_.GetWeakPtr()));
++      }
++      if (!host.empty() && !IsBuiltInBrandHost(host)) {
++        attempted_hosts_.insert(host);
++        auto icf = base::MakeRefCounted<ShortcutMetaFetcher>();
++        icf->FetchFavicon(profile->GetWeakPtr(), fixed_url,
++                          base::BindOnce(&HomeMessageHandler::PushState,
++                                         weak_factory_.GetWeakPtr()));
++      }
+       PushState();
+       return;
+     }
+@@ -282,6 +626,9 @@ CrbHomeUI::CrbHomeUI(content::WebUI* web_ui)
+       content::WebUIDataSource::CreateAndAdd(profile, kHomeHost);
+   source->SetRequestFilter(base::BindRepeating(&ShouldHandleHome),
+                            base::BindRepeating(&HandleHomeResource));
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::ImgSrc,
++      "img-src 'self' data: https:;");
+   source->OverrideContentSecurityPolicy(
+       network::mojom::CSPDirectiveName::ScriptSrc,
+       "script-src 'self' 'unsafe-inline';");
+diff --git a/chrome/browser/crb_containers/m5_store.cc b/chrome/browser/crb_containers/m5_store.cc
+index 468f1eb942..3edd90eb0b 100644
+--- a/chrome/browser/crb_containers/m5_store.cc
++++ b/chrome/browser/crb_containers/m5_store.cc
+@@ -252,6 +252,25 @@ void AddHomeShortcut(const base::FilePath& profile_path,
+   SaveToDisk(profile_path, cfg);
+ }
+ 
++void UpdateHomeShortcutTitle(const base::FilePath& profile_path,
++                             const std::string& url,
++                             const std::string& title) {
++  if (url.empty() || title.empty()) return;
++  auto& cache = GetCache();
++  base::AutoLock g(cache.lock);
++  auto& cfg = EnsureLoadedLocked(profile_path);
++  bool changed = false;
++  for (auto& s : cfg.shortcuts) {
++    if (s.url == url) {
++      s.title = title;
++      changed = true;
++    }
++  }
++  if (changed) {
++    SaveToDisk(profile_path, cfg);
++  }
++}
++
+ void DeleteHomeShortcut(const base::FilePath& profile_path,
+                         const std::string& id) {
+   auto& cache = GetCache();
+diff --git a/chrome/browser/crb_containers/m5_store.h b/chrome/browser/crb_containers/m5_store.h
+index b96acf9cbd..5847a7b7f7 100644
+--- a/chrome/browser/crb_containers/m5_store.h
++++ b/chrome/browser/crb_containers/m5_store.h
+@@ -35,6 +35,9 @@ void AddHomeShortcut(const base::FilePath& profile_path,
+                      const std::string& title,
+                      const std::string& url,
+                      const std::string& icon);
++void UpdateHomeShortcutTitle(const base::FilePath& profile_path,
++                             const std::string& url,
++                             const std::string& title);
+ void DeleteHomeShortcut(const base::FilePath& profile_path,
+                         const std::string& id);
+ 
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index 5a68b56f69..f17e6550c2 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -148,12 +148,16 @@ h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+ .prov-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+ .prov-card.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+ .prov-top { display: flex; align-items: center; gap: 11px; }
+-.prov-ico { width: 38px; height: 38px; border-radius: 11px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 17px; color: #fff; flex-shrink: 0; }
+-.prov-ico.google { background: linear-gradient(135deg, #2563eb, #0ea5e9); }
+-.prov-ico.github { background: linear-gradient(135deg, #1f2937, #4b5563); }
++.prov-ico { width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; background: var(--surface); border: 1px solid var(--border); }
++.prov-ico svg { width: 26px; height: 26px; display: block; }
++.prov-ico.github { color: #181717; }
++@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .prov-ico.github { color: #f8fafc; } }
++:root[data-theme="dark"] .prov-ico.github { color: #f8fafc; }
+ .prov-name { font-size: 15px; font-weight: 700; }
+ .prov-desc { font-size: 12px; color: var(--muted); line-height: 1.4; }
+-.gh-panel { margin-top: 14px; padding: 14px; border-radius: 14px; background: var(--surface-solid); border: 1px solid var(--border); }
++.gh-panel { margin-top: 14px; padding: 16px; border-radius: 14px; background: var(--surface-solid); border: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
++.gh-code { font-family: "Cascadia Mono", "Consolas", ui-monospace, monospace; font-size: 22px; font-weight: 800; letter-spacing: 0.12em; color: var(--text); padding: 6px 14px; border-radius: 10px; background: var(--accent-bg); border: 1px dashed var(--accent); user-select: all; }
++.gh-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+ 
+ .account-hero { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+ .account-id { display: flex; align-items: center; gap: 14px; min-width: 0; }
+@@ -224,7 +228,16 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+     <div class="providers">
+       <button type="button" class="prov-card" id="btn-choose-google">
+         <div class="prov-top">
+-          <div class="prov-ico google">G</div>
++          <div class="prov-ico google" aria-hidden="true">
++            <svg viewBox="0 0 87.3 78" xmlns="http://www.w3.org/2000/svg">
++              <path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da"/>
++              <path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z" fill="#00ac47"/>
++              <path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335"/>
++              <path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d"/>
++              <path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc"/>
++              <path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00"/>
++            </svg>
++          </div>
+           <div class="prov-name">Google Drive</div>
+         </div>
+         <div class="prov-desc">Đăng nhập một chạm bằng tài khoản Gmail. Dữ liệu lưu trong vùng riêng tư trên Google Drive của bạn.</div>
+@@ -232,18 +245,26 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+ 
+       <button type="button" class="prov-card" id="btn-choose-github">
+         <div class="prov-top">
+-          <div class="prov-ico github">H</div>
++          <div class="prov-ico github" aria-hidden="true">
++            <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" fill="currentColor">
++              <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/>
++            </svg>
++          </div>
+           <div class="prov-name">GitHub</div>
+         </div>
+-        <div class="prov-desc">Lưu trữ riêng tư trên tài khoản GitHub của bạn (Gist riêng tư). Tự động lấy tên và ảnh đại diện GitHub.</div>
++        <div class="prov-desc">Tự mở trang đăng nhập GitHub chính thức. Dữ liệu lưu trong Gist riêng tư kèm tên và ảnh đại diện GitHub.</div>
+       </button>
+     </div>
+ 
+-    <div id="gh-connect-panel" class="gh-panel hidden">
+-      <label class="field" for="gh-token">Mã truy cập GitHub (có quyền gist)</label>
+-      <div class="input-row">
+-        <input type="password" id="gh-token" placeholder="Dán mã truy cập GitHub của bạn" autocomplete="new-password" />
+-        <button type="button" class="btn primary ghost" id="btn-gh-connect" style="padding:0 18px;">Đăng nhập GitHub</button>
++    <div id="gh-device-box" class="gh-panel hidden">
++      <div>
++        <div class="acct-sub" style="margin-bottom:6px;">Nhập mã xác nhận này trên trang GitHub vừa mở:</div>
++        <div id="gh-user-code" class="gh-code">----</div>
++      </div>
++      <div class="gh-actions">
++        <button type="button" class="btn primary ghost" id="btn-gh-copy" style="padding:0 14px;">Sao chép mã</button>
++        <button type="button" class="btn ghost" id="btn-gh-reopen" style="padding:0 14px;">Mở trang GitHub</button>
++        <button type="button" class="btn danger" id="btn-gh-cancel">Hủy</button>
+       </div>
+     </div>
+     <div id="login-status" class="status hidden"></div>
+@@ -313,8 +334,7 @@ function showBox(id, text, kind) {
+   el.className = "status" + (kind ? " " + kind : "");
+ }
+ function setBusy(busy) {
+-  ["btn-choose-google", "btn-choose-github", "btn-gh-connect",
+-   "btn-pull", "btn-push", "btn-signout"]
++  ["btn-choose-google", "btn-choose-github", "btn-pull", "btn-push", "btn-signout"]
+     .forEach((id) => { const el = document.getElementById(id); if (el) el.disabled = busy; });
+ }
+ function readOpts() {
+@@ -406,25 +426,35 @@ window.crbReceiveSyncState = (s) => {
+     list.appendChild(row);
+   }
+ };
++let ghVerifyUrl = "";
+ window.crbSyncProgress = (msg) => {
+   showBox(activeProvider === "none" ? "login-status" : "sync-status", msg, "");
+ };
++window.crbGitHubDeviceCode = (info) => {
++  if (!info || !info.user_code) return;
++  ghVerifyUrl = info.verification_uri || "https://github.com/login/device";
++  document.getElementById("gh-user-code").textContent = info.user_code;
++  document.getElementById("gh-device-box").classList.remove("hidden");
++  document.getElementById("btn-choose-github").classList.add("selected");
++  try { navigator.clipboard.writeText(info.user_code); } catch (e) {}
++  showBox("login-status", info.message || "Đang chờ bạn xác nhận đăng nhập trên GitHub...", "");
++};
+ window.crbSyncDone = (r) => {
+   setBusy(false);
+   const op = r && r.op ? r.op : "";
+-  const isLogin = (op === "gd_signin" || op === "gh_connect");
++  const isLogin = (op === "gd_signin" || op === "gh_signin");
+   const target = isLogin ? "login-status" : "sync-status";
++  document.getElementById("gh-device-box").classList.add("hidden");
++  document.getElementById("btn-choose-github").classList.remove("selected");
+   if (!r || !r.ok) {
+     showBox(target, (r && r.error) ? r.error : "Thao tác không thành công.", "err");
+     return;
+   }
+   if (op === "gd_signin") {
+     showBox("sync-status", "Đã đăng nhập Google Drive thành công.", "ok");
+-  } else if (op === "gh_connect") {
++  } else if (op === "gh_signin") {
+     showBox("sync-status", "Đã đăng nhập GitHub thành công.", "ok");
+   } else if (op === "signout") {
+-    document.getElementById("gh-connect-panel").classList.add("hidden");
+-    document.getElementById("btn-choose-github").classList.remove("selected");
+     showBox("login-status", "Đã đăng xuất tài khoản đồng bộ.", "");
+   } else if (op === "push") {
+     showBox("sync-status",
+@@ -447,27 +477,34 @@ document.querySelectorAll(".theme-seg button").forEach((b) => {
+   b.onclick = () => { applyTheme(b.dataset.theme); send("set_theme", { theme: b.dataset.theme }); };
+ });
+ document.getElementById("btn-choose-google").onclick = () => {
+-  document.getElementById("gh-connect-panel").classList.add("hidden");
++  document.getElementById("gh-device-box").classList.add("hidden");
+   document.getElementById("btn-choose-github").classList.remove("selected");
++  send("gh_cancel", {});
+   setBusy(true);
+   showBox("login-status", "Đang mở trang đăng nhập Google...", "");
+   send("gd_signin", {});
+ };
+ document.getElementById("btn-choose-github").onclick = () => {
+   document.getElementById("btn-choose-github").classList.add("selected");
+-  document.getElementById("gh-connect-panel").classList.remove("hidden");
+-  document.getElementById("gh-token").focus();
+-};
+-document.getElementById("btn-gh-connect").onclick = () => {
+-  const tokEl = document.getElementById("gh-token");
+-  if (!tokEl.value.trim()) {
+-    showBox("login-status", "Vui lòng dán mã truy cập GitHub.", "err");
+-    return;
+-  }
+   setBusy(true);
+-  showBox("login-status", "Đang xác thực tài khoản GitHub...", "");
+-  send("gh_connect", { token: tokEl.value.trim() });
+-  tokEl.value = "";
++  showBox("login-status", "Đang kết nối tới GitHub...", "");
++  send("gh_signin", {});
++};
++document.getElementById("btn-gh-copy").onclick = () => {
++  const code = document.getElementById("gh-user-code").textContent.trim();
++  if (!code || code === "----") return;
++  try { navigator.clipboard.writeText(code); } catch (e) {}
++  showBox("login-status", "Đã sao chép mã xác nhận " + code + ".", "ok");
++};
++document.getElementById("btn-gh-reopen").onclick = () => {
++  if (ghVerifyUrl) window.open(ghVerifyUrl, "_blank");
++};
++document.getElementById("btn-gh-cancel").onclick = () => {
++  send("gh_cancel", {});
++  document.getElementById("gh-device-box").classList.add("hidden");
++  document.getElementById("btn-choose-github").classList.remove("selected");
++  setBusy(false);
++  showBox("login-status", "Đã hủy đăng nhập GitHub.", "");
+ };
+ document.getElementById("btn-push").onclick = () => {
+   setBusy(true);
+@@ -640,6 +677,18 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+     OnDone("gd_signin", std::move(s));
+   }
+ 
++  void OnGitHubDeviceCode(const std::string& user_code,
++                          const std::string& verification_uri,
++                          const std::string& msg) {
++    if (!IsJavascriptAllowed()) return;
++    base::DictValue d;
++    d.Set("user_code", user_code);
++    d.Set("verification_uri", verification_uri);
++    d.Set("message", msg);
++    CallJavascriptFunction("window.crbGitHubDeviceCode",
++                           base::Value(std::move(d)));
++  }
++
+   void OnGitHubConnectDone(Profile* profile,
+                            GitHubSyncConfig /*cfg*/,
+                            std::string err) {
+@@ -650,7 +699,7 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+     SyncSummary s;
+     s.ok = err.empty();
+     s.error = std::move(err);
+-    OnDone("gh_connect", std::move(s));
++    OnDone("gh_signin", std::move(s));
+   }
+ 
+   void OnSignOutDone() {
+@@ -691,6 +740,19 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+                          weak_factory_.GetWeakPtr()));
+       return;
+     }
++    if (action == "gh_signin") {
++      StartGitHubDeviceSignIn(
++          profile, GetLastActiveBrowserWindowInterfaceWithAnyProfile(),
++          base::BindRepeating(&SyncMessageHandler::OnGitHubDeviceCode,
++                              weak_factory_.GetWeakPtr()),
++          base::BindOnce(&SyncMessageHandler::OnGitHubConnectDone,
++                         weak_factory_.GetWeakPtr(), profile));
++      return;
++    }
++    if (action == "gh_cancel") {
++      CancelGitHubDeviceSignIn();
++      return;
++    }
+     if (action == "gh_connect") {
+       ConnectGitHubWithToken(
+           profile,
+-- 
+2.55.0.windows.3
+

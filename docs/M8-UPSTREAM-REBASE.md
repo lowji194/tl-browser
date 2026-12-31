@@ -41,6 +41,7 @@
 12. `0012-feat-sync-unified-Google-GitHub-sync-real-avatars-pa.patch` (thêm `github_gist_sync.{h,cc}`, tải ảnh đại diện thật Google/GitHub, chọn 1 trong 2, nhúng `Desktop client 1` Client ID trong `brand_config.h`, bỏ mật khẩu lưu & 2 ô tùy chọn, tự đồng bộ 1 lần/ngày kèm mật khẩu proxy)
 13. `0013-feat-ui-sync-auto-close-OAuth-callback-tab-and-merge.patch` (tự đóng tab callback sau đăng nhập Google thành công, gộp biểu tượng/chấm màu phiên, `Alt+T` và auto-snapshot vào thẳng `SessionChipView`, bỏ nút trùng `ContainerToolbarButton` trên thanh công cụ)
 14. `0014-feat-ui-sync-show-profile-avatar-badge-on-taskbar-ic.patch` (hiển thị ảnh avatar tròn viền trắng góc trên-phải biểu tượng Taskbar/Alt-Tab kể cả 1 profile, cập nhật Desktop Client ID `CRBrowser Desktop Sync`)
+15. `0015-feat-sync-home-GitHub-Device-Flow-auto-close-tab-off.patch` (GitHub OAuth Device Flow tự mở/tự đóng tab không cần dán token/secret, logo SVG chính thức Google Drive & GitHub, tự lấy favicon & tên trang cho lối tắt `crb-home`, bỏ ô Emoji)
 
 ## 4. Quy trình nâng phiên bản Chromium mới
 1. **Sao lưu dữ liệu:** Chạy `scripts/snapshot-profile.ps1 -Mode backup`.
