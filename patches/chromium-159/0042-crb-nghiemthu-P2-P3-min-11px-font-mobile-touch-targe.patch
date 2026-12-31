@@ -1,0 +1,250 @@
+From 3bfb6dee4c30e396fb8e62bb2881a20e6ec73b3e Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 00:25:44 +0700
+Subject: [PATCH] crb: /nghiemthu P2-P3 min 11px font, mobile touch targets,
+ drop extra !important
+
+---
+ chrome/browser/crb_containers/ext_manager_ui.cc  |  8 ++++++--
+ chrome/browser/crb_containers/m5_shield_ui.cc    | 15 +++++++++------
+ chrome/browser/crb_containers/mcp_webui_assets.h |  3 +++
+ .../browser/crb_containers/proxy_webui_assets.h  | 12 ++++++------
+ .../crb_containers/sessions_webui_assets.h       | 16 ++++++++++------
+ chrome/browser/crb_containers/sidebar_ui.cc      | 10 +++++++---
+ 6 files changed, 41 insertions(+), 23 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/ext_manager_ui.cc b/chrome/browser/crb_containers/ext_manager_ui.cc
+index b006180046..109e50bcf0 100644
+--- a/chrome/browser/crb_containers/ext_manager_ui.cc
++++ b/chrome/browser/crb_containers/ext_manager_ui.cc
+@@ -133,8 +133,8 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+ .ico-box img { width: 24px; height: 24px; object-fit: contain; display: block; }
+ .info { flex: 1; min-width: 0; }
+ .name { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+-.meta { display: flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 10.5px; color: var(--muted); }
+-.tag { padding: 1px 6px; border-radius: 5px; font-weight: 600; font-size: 10px; }
++.meta { display: flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 11px; color: var(--muted); }
++.tag { padding: 1px 6px; border-radius: 5px; font-weight: 600; font-size: 11px; }
+ .tag-builtin { background: rgba(37,99,235,0.14); color: var(--accent-text); }
+ .tag-dev { background: rgba(217,119,6,0.16); color: #b45309; }
+ .pin-btn, .more-btn { width: 26px; height: 26px; border-radius: 7px; border: none; background: transparent; color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+@@ -157,6 +157,10 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+ .menu button.danger { color: #dc2626; }
+ .menu button.danger:hover { background: rgba(220,38,38,0.1); }
+ .empty { text-align: center; color: var(--muted); font-size: 12px; padding: 24px 12px; }
++@media (max-width: 420px), (pointer: coarse) {
++  .pin-btn, .more-btn, .ib { min-width: 32px; min-height: 32px; }
++  .foot-link { min-height: 32px; display: inline-flex; align-items: center; }
++}
+ )CSS";
+ 
+ inline constexpr char kExtMgrJs[] = R"JS(
+diff --git a/chrome/browser/crb_containers/m5_shield_ui.cc b/chrome/browser/crb_containers/m5_shield_ui.cc
+index 1794676e52..ccdf1a7897 100644
+--- a/chrome/browser/crb_containers/m5_shield_ui.cc
++++ b/chrome/browser/crb_containers/m5_shield_ui.cc
+@@ -152,7 +152,7 @@ body {
+   display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+ }
+ .topbar strong { font-size: 13.5px; display: block; line-height: 1.2; }
+-.head-sub { margin: 1px 0 0; font-size: 10.5px; color: var(--muted); }
++.head-sub { margin: 1px 0 0; font-size: 11px; color: var(--muted); }
+ 
+ .grid {
+   display: grid;
+@@ -180,7 +180,7 @@ body {
+ .card-purple { border-top-color: #7c3aed; }
+ .card-red { border-top-color: #dc2626; }
+ .sec-title {
+-  font-size: 10.5px;
++  font-size: 11px;
+   font-weight: 700;
+   text-transform: uppercase;
+   letter-spacing: 0.04em;
+@@ -198,7 +198,7 @@ body {
+ }
+ .row:last-child { border-bottom: none; padding-bottom: 0; }
+ .row strong { font-size: 11.5px; display: block; line-height: 1.25; }
+-.row small { display: block; color: var(--muted); font-size: 10px; margin-top: 1px; line-height: 1.2; }
++.row small { display: block; color: var(--muted); font-size: 11px; margin-top: 1px; line-height: 1.25; }
+ 
+ .switch { position: relative; width: 32px; height: 18px; flex-shrink: 0; }
+ .switch input { opacity: 0; width: 0; height: 0; }
+@@ -228,11 +228,14 @@ input[type="text"]:focus { border-color: var(--accent); }
+ .chip {
+   display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+   border-radius: 999px; background: rgba(220,38,38,0.1);
+-  border: 1px solid rgba(220,38,38,0.3); color: #dc2626; font-size: 10.5px;
++  border: 1px solid rgba(220,38,38,0.3); color: #b91c1c; font-size: 11px;
+ }
+-.chip button { border: none; background: transparent; color: currentColor; opacity: 0.75; cursor: pointer; padding: 0; font-size: 10px; }
++.chip button { border: none; background: transparent; color: currentColor; opacity: 0.75; cursor: pointer; padding: 0; font-size: 11px; }
+ .chip button:hover { opacity: 1; }
+-.empty-note { color: var(--muted); font-size: 10.5px; }
++.empty-note { color: var(--muted); font-size: 11px; }
++@media (max-width: 420px), (pointer: coarse) {
++  .danger-btn { min-height: 32px; }
++}
+ )CSS";
+ 
+ inline constexpr char kShieldJs[] = R"JS(
+diff --git a/chrome/browser/crb_containers/mcp_webui_assets.h b/chrome/browser/crb_containers/mcp_webui_assets.h
+index adcb458919..02be39c12a 100644
+--- a/chrome/browser/crb_containers/mcp_webui_assets.h
++++ b/chrome/browser/crb_containers/mcp_webui_assets.h
+@@ -177,6 +177,9 @@ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--tex
+ .audit-item.err { color: var(--red); }
+ .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 7px 14px; border-radius: 999px; font-size: 12px; }
+ .hidden { display: none !important; }
++@media (max-width: 420px), (pointer: coarse) {
++  .ghost-btn { min-height: 32px; }
++}
+ )CSS";
+ 
+ inline constexpr char kMcpJs[] = R"JS(
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index 54d09cb9b6..513f54c262 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -475,13 +475,13 @@ select {
+ .px-title { font-weight: 600; font-size: 12.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .px-meta-row { display: flex; align-items: center; gap: 6px; }
+ .scheme-badge {
+-  font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 5px;
++  font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 5px;
+   background: var(--surface-subtle); border: 1px solid var(--border); color: var(--text-secondary);
+ }
+ .scheme-badge.socks5 { color: var(--purple-text); background: var(--purple-soft); border-color: var(--purple-border); }
+-.auth-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; color: var(--muted); }
++.auth-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); }
+ .active-pill {
+-  font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
++  font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+   border: 1px solid var(--green-border); background: var(--surface); color: var(--green-text); flex-shrink: 0;
+ }
+ .probe-pill {
+@@ -515,7 +515,7 @@ select {
+ .px-sess-edit { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; }
+ .px-sess-edit input { height: 30px; font-size: 11.5px; }
+ 
+-.status-pill { font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--muted); white-space: nowrap; }
++.status-pill { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--muted); white-space: nowrap; }
+ .status-pill.direct { color: var(--red-text); background: var(--red-soft); border-color: var(--red-border); }
+ .status-pill.proxy { color: var(--green-text); background: var(--green-soft); border-color: var(--green-border); }
+ .status-pill.auto_switch { color: var(--purple-text); background: var(--purple-soft); border-color: var(--purple-border); }
+@@ -551,7 +551,7 @@ select {
+ }
+ .detail-sub-badges { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+ .detail-status-pill {
+-  display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 700;
++  display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700;
+   padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border);
+   background: var(--surface); color: var(--muted);
+ }
+@@ -567,7 +567,7 @@ select {
+   background: var(--surface-subtle); border: 1px solid var(--border);
+   border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; min-width: 0;
+ }
+-.kpi-lbl { font-size: 10.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
++.kpi-lbl { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+ .kpi-val-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+ .kpi-val {
+   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index 546e907e20..b6c7e77670 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -541,7 +541,7 @@ body.studio-mode { display: block; overflow: hidden; height: 100vh; }
+ .filter-row { display: grid; grid-template-columns: 1fr 122px; gap: 8px; }
+ .search-wrap { position: relative; }
+ .search-icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+-.search-wrap input { padding-left: 34px !important; }
++.search-wrap input:not([type="checkbox"]):not([type="color"]):not([type="hidden"]):not([type="file"]) { padding-left: 34px; }
+ 
+ input:not([type="checkbox"]):not([type="color"]):not([type="hidden"]):not([type="file"]),
+ textarea {
+@@ -645,18 +645,18 @@ input:not([type="checkbox"]):not([type="color"]):not([type="hidden"]):not([type=
+ .session-meta { flex: 1; min-width: 0; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+ .session-name { font-weight: 500; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .session-row.is-active .session-name { font-weight: 600; }
+-.proxy-pill { font-size: 10px; font-weight: 600; color: #b45309; background: #fef3c7; border: 1px solid #fde68a; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
++.proxy-pill { font-size: 11px; font-weight: 600; color: #b45309; background: #fef3c7; border: 1px solid #fde68a; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
+ .proxy-hint { font-size: 11px; color: var(--muted); padding: 4px 8px; border-radius: 8px; background: var(--surface-subtle); border: 1px solid var(--border); }
+ .proxy-hint.ok { color: #047857; background: #ecfdf5; border-color: #a7f3d0; }
+ .proxy-hint.err { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
+-.danger-link { color: #dc2626 !important; }
++.link-btn.danger-link { color: #b91c1c; }
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme="light"]) .proxy-hint.ok { color: #6ee7b7; background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.3); }
+   :root:not([data-theme="light"]) .proxy-hint.err { color: #fca5a5; background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.3); }
+ }
+ :root[data-theme="dark"] .proxy-hint.ok { color: #6ee7b7; background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.3); }
+ :root[data-theme="dark"] .proxy-hint.err { color: #fca5a5; background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.3); }
+-.tab-count-pill { font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--accent-text); background: var(--accent-soft); padding: 0 6px; height: 18px; line-height: 18px; border-radius: 999px; white-space: nowrap; }
++.tab-count-pill { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--accent-text); background: var(--accent-soft); padding: 0 6px; height: 18px; line-height: 18px; border-radius: 999px; white-space: nowrap; }
+ 
+ .row-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+ .act-btn { width: 26px; height: 26px; border-radius: 8px; border: 1px solid transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: all 120ms var(--ease); }
+@@ -702,7 +702,7 @@ input:not([type="checkbox"]):not([type="color"]):not([type="hidden"]):not([type=
+ .rule-actions { display: flex; align-items: center; gap: 6px; }
+ 
+ .status-pill {
+-  font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
++  font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+   border: 1px solid var(--border); background: var(--surface-subtle); color: var(--muted);
+ }
+ .status-pill.running { color: #0284c7; background: #e0f2fe; border-color: #7dd3fc; }
+@@ -759,7 +759,7 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 600; padding: 1
+ .step-node.active { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+ .step-connector { width: 2px; height: 10px; background: var(--border-input); margin: -4px auto -4px 28px; border-radius: 2px; }
+ .step-num { width: 24px; height: 24px; border-radius: 50%; background: var(--surface-subtle); color: var(--text-secondary); font-weight: 700; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+-.step-badge { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); flex-shrink: 0; }
++.step-badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); flex-shrink: 0; }
+ .step-badge.wait { background: #fef3c7; color: #b45309; }
+ .step-badge.click { background: #dcfce7; color: #15803d; }
+ .step-badge.type { background: #f3e8ff; color: #7e22ce; }
+@@ -858,6 +858,10 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 600; padding: 1
+ .toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 500; box-shadow: var(--shadow-md); z-index: 60; }
+ .theme-opt { border: none; background: transparent; color: var(--muted); padding: 4px 8px; border-radius: 999px; font-family: var(--font-ui); font-size: 11px; font-weight: 500; cursor: pointer; }
+ .theme-opt.active { background: var(--surface-solid); color: var(--text); font-weight: 600; box-shadow: var(--shadow-xs); }
++@media (max-width: 420px), (pointer: coarse) {
++  .primary-btn.sm, .ghost-btn.sm, .warn-btn.sm, .pill-btn, .act-btn, .mini-btn { min-height: 32px; min-width: 32px; }
++  .tab-btn { min-height: 34px; }
++}
+ )CSS";
+ 
+ inline constexpr char kSessionsJs[] = R"JS(
+diff --git a/chrome/browser/crb_containers/sidebar_ui.cc b/chrome/browser/crb_containers/sidebar_ui.cc
+index e1019a399f..e1d298179e 100644
+--- a/chrome/browser/crb_containers/sidebar_ui.cc
++++ b/chrome/browser/crb_containers/sidebar_ui.cc
+@@ -144,12 +144,12 @@ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--tex
+ .sg-name { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+ .site-list { display: flex; flex-direction: column; gap: 4px; }
+ .site-row { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
+-.site-ico { width: 24px; height: 24px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; color: var(--blue); flex-shrink: 0; overflow: hidden; }
++.site-ico { width: 24px; height: 24px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: var(--blue); flex-shrink: 0; overflow: hidden; }
+ .site-ico img { width: 16px; height: 16px; object-fit: contain; display: block; }
+ .site-meta { flex: 1; min-width: 0; }
+ .site-meta strong { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+-.site-meta small { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+-.ua-btn { height: 23px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 10.5px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
++.site-meta small { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.ua-btn { height: 23px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 11px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
+ .ua-btn.desktop { border-color: rgba(59,130,246,0.45); background: rgba(59,130,246,0.18); color: var(--blue-text); }
+ .ico-btn { width: 23px; height: 23px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; padding: 0; }
+ .ico-btn:hover { border-color: var(--blue); color: var(--blue); }
+@@ -171,6 +171,10 @@ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--tex
+ .hint { margin: 0; font-size: 11px; color: var(--muted); }
+ .toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 6px 13px; border-radius: 999px; font-size: 12px; }
+ .hidden { display: none !important; }
++@media (max-width: 420px), (pointer: coarse) {
++  .ua-btn { min-height: 32px; padding: 0 10px; }
++  .ico-btn { min-width: 32px; min-height: 32px; }
++}
+ )CSS";
+ 
+ inline constexpr char kSidebarJs[] = R"JS(
+-- 
+2.55.0.windows.3
+
