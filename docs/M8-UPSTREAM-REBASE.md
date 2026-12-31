@@ -43,6 +43,7 @@
 14. `0014-feat-ui-sync-show-profile-avatar-badge-on-taskbar-ic.patch` (hiển thị ảnh avatar tròn viền trắng góc trên-phải biểu tượng Taskbar/Alt-Tab kể cả 1 profile, cập nhật Desktop Client ID `CRBrowser Desktop Sync`)
 15. `0015-feat-sync-home-GitHub-Device-Flow-auto-close-tab-off.patch` (GitHub OAuth Device Flow tự mở/tự đóng tab không cần dán token/secret, logo SVG chính thức Google Drive & GitHub, tự lấy favicon & tên trang cho lối tắt `crb-home`, bỏ ô Emoji)
 16. `0016-feat-ui-sync-flat-browser-UI-with-colored-icon-butto.patch` (giao diện trình duyệt phẳng sắc nét bỏ hoàn toàn pastel/kính mờ, button phân màu + icon SVG riêng, dọn sạch câu chữ hậu trường, gắn `Ov23linmjnBWUuzdj9J1` cho GitHub Device Flow, mật khẩu E2EE riêng cho Google Drive & GitHub, chip mặc định ưu tiên tên profile khi chưa đăng nhập đồng bộ)
+17. `0017-feat-ui-semantic-accent-colors-for-cards-stats-secti.patch` (bổ sung màu nhấn phân cấp cho card, ô thống kê, section header, checkbox đang chọn, vòng avatar trạng thái và quick pills Trang chủ)
 
 ## 4. Quy trình nâng phiên bản Chromium mới
 1. **Sao lưu dữ liệu:** Chạy `scripts/snapshot-profile.ps1 -Mode backup`.
