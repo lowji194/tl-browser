@@ -1,0 +1,1144 @@
+From 98aa8648a41550ae53a1799da14f402cb456a0c6 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 17:47:52 +0700
+Subject: [PATCH] feat(sync-s2): HTTPS E2EE cloud sync client, DPAPI
+ token/passphrase, ETag conflict guard, startup auto-sync
+
+---
+ chrome/browser/crb_containers/sync_manager.cc | 715 ++++++++++++++++--
+ chrome/browser/crb_containers/sync_manager.h  |  48 ++
+ chrome/browser/crb_containers/sync_ui.cc      | 172 ++++-
+ .../startup/startup_browser_creator_impl.cc   |   2 +
+ 4 files changed, 891 insertions(+), 46 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/sync_manager.cc b/chrome/browser/crb_containers/sync_manager.cc
+index 4dcc822ef1..cdad79755f 100644
+--- a/chrome/browser/crb_containers/sync_manager.cc
++++ b/chrome/browser/crb_containers/sync_manager.cc
+@@ -18,13 +18,16 @@
+ #include "base/containers/span.h"
+ #include "base/files/file_util.h"
+ #include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/json/json_reader.h"
+ #include "base/json/json_writer.h"
+ #include "base/memory/ref_counted.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/strings/escape.h"
+ #include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "base/task/single_thread_task_runner.h"
+ #include "base/task/thread_pool.h"
+ #include "base/time/time.h"
+ #include "base/values.h"
+@@ -53,9 +56,11 @@
+ #include "extensions/common/manifest.h"
+ #include "extensions/common/manifest_handlers/manifest_url_handlers.h"
+ #include "extensions/common/mojom/manifest.mojom.h"
++#include "net/http/http_response_headers.h"
+ #include "net/traffic_annotation/network_traffic_annotation.h"
+ #include "services/network/public/cpp/resource_request.h"
+ #include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/mojom/url_response_head.mojom.h"
+ #include "third_party/boringssl/src/include/openssl/evp.h"
+ #include "url/gurl.h"
+ 
+@@ -82,34 +87,90 @@ constexpr const char* kPrefAllowlist[] = {
+ 
+ constexpr char kContainersFileName[] = "crb_containers.json";
+ constexpr char kM5FileName[] = "crb_m5.json";
++constexpr char kSyncConfigFileName[] = "crb_sync.json";
++constexpr size_t kMaxRemoteBundleBytes = 32 * 1024 * 1024;  // 32 MB
+ 
+-std::string IsoNow() {
+-  base::Time::Exploded ex;
+-  base::Time::Now().UTCExplode(&ex);
+-  char buf[32];
+-  std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02dZ", ex.year,
+-                ex.month, ex.day_of_month, ex.hour, ex.minute, ex.second);
+-  return std::string(buf);
++int64_t NowMsSync() {
++  return (base::Time::Now() - base::Time::UnixEpoch()).InMilliseconds();
+ }
+ 
+-bool DeriveKeyPbkdf2(const std::string& passphrase,
+-                     base::span<const uint8_t> salt,
+-                     base::span<uint8_t> out_key) {
+-  if (passphrase.empty() || salt.empty() || out_key.size() != kKeyBytes) {
+-    return false;
++base::FilePath SyncConfigPath(const base::FilePath& profile_path) {
++  return profile_path.AppendASCII(kSyncConfigFileName);
++}
++
++base::DictValue LoadRawSyncConfig(const base::FilePath& profile_path) {
++  std::string raw;
++  if (!base::ReadFileToString(SyncConfigPath(profile_path), &raw)) {
++    return base::DictValue();
+   }
+-  return PKCS5_PBKDF2_HMAC(passphrase.data(), passphrase.size(), salt.data(),
+-                           salt.size(), kPbkdf2Iterations, EVP_sha256(),
+-                           out_key.size(), out_key.data()) == 1;
++  auto parsed = base::JSONReader::Read(raw, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++  if (!parsed || !parsed->is_dict()) {
++    return base::DictValue();
++  }
++  return std::move(*parsed).TakeDict();
+ }
+ 
+-bool SealAndWriteFile(const base::FilePath& out_path,
+-                      const std::string& payload_json,
+-                      const std::string& passphrase,
+-                      std::string* out_error) {
++void SaveRawSyncConfig(const base::FilePath& profile_path,
++                       const base::DictValue& dict) {
++  std::string json;
++  if (base::JSONWriter::WriteWithOptions(
++          dict, base::JSONWriter::OPTIONS_PRETTY_PRINT, &json)) {
++    base::WriteFile(SyncConfigPath(profile_path), json);
++  }
++}
++
++void RecordRemoteSyncResult(const base::FilePath& profile_path,
++                            const std::string& status,
++                            const std::string& message,
++                            const std::string& etag) {
++  base::DictValue cfg = LoadRawSyncConfig(profile_path);
++  cfg.Set("last_sync_status", status);
++  cfg.Set("last_sync_message", message);
++  cfg.Set("last_sync_at_ms", static_cast<double>(NowMsSync()));
++  if (!etag.empty()) {
++    cfg.Set("last_etag", etag);
++  }
++  SaveRawSyncConfig(profile_path, cfg);
++}
++
++bool IsAllowedRemoteUrl(const std::string& url_str, GURL* out_url) {
++  GURL g(url_str);
++  if (!g.is_valid()) return false;
++  if (g.SchemeIs("https")) {
++    *out_url = g;
++    return true;
++  }
++  if (g.SchemeIs("http")) {
++    const std::string host = std::string(g.host());
++    if (host == "127.0.0.1" || host == "localhost" || host == "::1") {
++      *out_url = g;
++      return true;
++    }
++  }
++  return false;
++}
++
++std::string BuildRemoteBundleUrl(const std::string& base_url) {
++  std::string u = std::string(base::TrimWhitespaceASCII(base_url, base::TRIM_ALL));
++  while (!u.empty() && u.back() == '/') {
++    u.pop_back();
++  }
++  if (!base::EndsWith(u, "/bundle", base::CompareCase::INSENSITIVE_ASCII)) {
++    u += "/bundle";
++  }
++  return u;
++}
++
++bool DeriveKeyPbkdf2(const std::string& passphrase,
++                     base::span<const uint8_t> salt,
++                     base::span<uint8_t> out_key);
++
++std::optional<std::string> SealBundleToString(const std::string& payload_json,
++                                              const std::string& passphrase,
++                                              std::string* out_error) {
+   if (passphrase.size() < 6) {
+     *out_error = "Mật khẩu đồng bộ cần tối thiểu 6 ký tự.";
+-    return false;
++    return std::nullopt;
+   }
+   std::array<uint8_t, kSaltBytes> salt{};
+   std::array<uint8_t, kNonceBytes> nonce{};
+@@ -118,7 +179,7 @@ bool SealAndWriteFile(const base::FilePath& out_path,
+   crypto::RandBytes(nonce);
+   if (!DeriveKeyPbkdf2(passphrase, salt, key)) {
+     *out_error = "Không tạo được khóa mã hóa.";
+-    return false;
++    return std::nullopt;
+   }
+   const auto aad = base::as_byte_span(std::string_view(kSyncAad));
+   const auto pt = base::as_byte_span(std::string_view(payload_json));
+@@ -126,9 +187,8 @@ bool SealAndWriteFile(const base::FilePath& out_path,
+       crypto::aead::Seal(crypto::aead::AES_256_GCM, key, pt, nonce, aad);
+   if (ct.empty()) {
+     *out_error = "Không mã hóa được dữ liệu.";
+-    return false;
++    return std::nullopt;
+   }
+-
+   base::DictValue env;
+   env.Set("format", kSyncFormat);
+   env.Set("schema_version", kSyncSchemaVersion);
+@@ -143,30 +203,18 @@ bool SealAndWriteFile(const base::FilePath& out_path,
+   std::string out_json;
+   if (!base::JSONWriter::WriteWithOptions(
+           env, base::JSONWriter::OPTIONS_PRETTY_PRINT, &out_json)) {
+-    *out_error = "Không đóng gói được tệp đồng bộ.";
+-    return false;
+-  }
+-  if (!out_path.DirName().empty()) {
+-    base::CreateDirectory(out_path.DirName());
+-  }
+-  if (!base::WriteFile(out_path, out_json)) {
+-    *out_error = "Không ghi được tệp .crbsync vào ổ đĩa.";
+-    return false;
++    *out_error = "Không đóng gói được dữ liệu đồng bộ.";
++    return std::nullopt;
+   }
+-  return true;
++  return out_json;
+ }
+ 
+-std::optional<std::string> ReadAndOpenFile(const base::FilePath& in_path,
+-                                           const std::string& passphrase,
+-                                           std::string* out_error) {
+-  std::string raw;
+-  if (!base::ReadFileToString(in_path, &raw)) {
+-    *out_error = "Không tìm thấy hoặc không đọc được tệp đồng bộ.";
+-    return std::nullopt;
+-  }
++std::optional<std::string> OpenBundleString(const std::string& raw,
++                                            const std::string& passphrase,
++                                            std::string* out_error) {
+   auto parsed = base::JSONReader::Read(raw, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
+   if (!parsed || !parsed->is_dict()) {
+-    *out_error = "Tệp đồng bộ không đúng định dạng.";
++    *out_error = "Gói đồng bộ không đúng định dạng.";
+     return std::nullopt;
+   }
+   const base::DictValue& env = parsed->GetDict();
+@@ -184,7 +232,6 @@ std::optional<std::string> ReadAndOpenFile(const base::FilePath& in_path,
+     *out_error = "Gói đồng bộ được tạo từ phiên bản trình duyệt mới hơn.";
+     return std::nullopt;
+   }
+-
+   std::string salt_s, nonce_s, ct_s;
+   if (!base::Base64Decode(*salt_b64, &salt_s) ||
+       !base::Base64Decode(*nonce_b64, &nonce_s) ||
+@@ -207,6 +254,53 @@ std::optional<std::string> ReadAndOpenFile(const base::FilePath& in_path,
+   return std::string(reinterpret_cast<const char*>(pt->data()), pt->size());
+ }
+ 
++std::string IsoNow() {
++  base::Time::Exploded ex;
++  base::Time::Now().UTCExplode(&ex);
++  char buf[32];
++  std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02dZ", ex.year,
++                ex.month, ex.day_of_month, ex.hour, ex.minute, ex.second);
++  return std::string(buf);
++}
++
++bool DeriveKeyPbkdf2(const std::string& passphrase,
++                     base::span<const uint8_t> salt,
++                     base::span<uint8_t> out_key) {
++  if (passphrase.empty() || salt.empty() || out_key.size() != kKeyBytes) {
++    return false;
++  }
++  return PKCS5_PBKDF2_HMAC(passphrase.data(), passphrase.size(), salt.data(),
++                           salt.size(), kPbkdf2Iterations, EVP_sha256(),
++                           out_key.size(), out_key.data()) == 1;
++}
++
++bool SealAndWriteFile(const base::FilePath& out_path,
++                      const std::string& payload_json,
++                      const std::string& passphrase,
++                      std::string* out_error) {
++  auto sealed = SealBundleToString(payload_json, passphrase, out_error);
++  if (!sealed) return false;
++  if (!out_path.DirName().empty()) {
++    base::CreateDirectory(out_path.DirName());
++  }
++  if (!base::WriteFile(out_path, *sealed)) {
++    *out_error = "Không ghi được tệp .crbsync vào ổ đĩa.";
++    return false;
++  }
++  return true;
++}
++
++std::optional<std::string> ReadAndOpenFile(const base::FilePath& in_path,
++                                           const std::string& passphrase,
++                                           std::string* out_error) {
++  std::string raw;
++  if (!base::ReadFileToString(in_path, &raw)) {
++    *out_error = "Không tìm thấy hoặc không đọc được tệp đồng bộ.";
++    return std::nullopt;
++  }
++  return OpenBundleString(raw, passphrase, out_error);
++}
++
+ void ExportBookmarksNode(const bookmarks::BookmarkNode* node,
+                          base::ListValue* out_children) {
+   if (!node || !out_children) return;
+@@ -914,4 +1008,539 @@ void ImportSyncBundle(Profile* profile,
+                      options, in_path, std::move(progress), std::move(done)));
+ }
+ 
++namespace {
++
++std::string SerializeProfilePayload(Profile* profile,
++                                    const SyncOptions& options,
++                                    SyncSummary* summary) {
++  base::DictValue root;
++  root.Set("schema_version", kSyncSchemaVersion);
++  root.Set("exported_at", IsoNow());
++  if (options.settings && profile->GetPrefs()) {
++    base::DictValue prefs_out;
++    PrefService* prefs = profile->GetPrefs();
++    for (const char* key : kPrefAllowlist) {
++      if (const PrefService::Preference* p = prefs->FindPreference(key);
++          p && !p->IsDefaultValue()) {
++        prefs_out.SetByDottedPath(key, p->GetValue()->Clone());
++        summary->settings_applied++;
++      }
++    }
++    root.Set("preferences_allowlist", std::move(prefs_out));
++  }
++  if (options.theme_and_home) {
++    const M5Config cfg = GetM5Config(profile->GetPath());
++    base::DictValue m5;
++    m5.Set("theme", cfg.theme);
++    m5.Set("shield_enabled", cfg.shield_enabled);
++    m5.Set("shield_blocked_total", static_cast<double>(cfg.shield_blocked_total));
++    base::ListValue sc;
++    for (const auto& s : cfg.shortcuts) {
++      base::DictValue d;
++      d.Set("id", s.id);
++      d.Set("title", s.title);
++      d.Set("url", s.url);
++      d.Set("icon", s.icon);
++      sc.Append(std::move(d));
++    }
++    m5.Set("shortcuts", std::move(sc));
++    base::ListValue wl;
++    for (const auto& h : cfg.shield_whitelist) wl.Append(h);
++    m5.Set("shield_whitelist", std::move(wl));
++    root.Set("m5", std::move(m5));
++  }
++  if (options.sessions_and_rules) {
++    std::string raw_c;
++    if (base::ReadFileToString(
++            profile->GetPath().AppendASCII(kContainersFileName), &raw_c)) {
++      if (auto parsed = base::JSONReader::Read(
++              raw_c, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++          parsed && parsed->is_dict()) {
++        base::DictValue c_copy = parsed->GetDict().Clone();
++        if (auto* list = c_copy.FindList("containers")) {
++          summary->sessions_count = static_cast<int>(list->size());
++          for (auto& item : *list) {
++            if (item.is_dict()) {
++              SanitizeProxyEntryForExport(item.GetDict(),
++                                          options.include_proxy_passwords);
++            }
++          }
++        }
++        if (auto* rules = c_copy.FindList("rules")) {
++          summary->rules_count = static_cast<int>(rules->size());
++        }
++        if (auto* wfs = c_copy.FindList("workflows")) {
++          summary->workflows_count = static_cast<int>(wfs->size());
++        }
++        if (auto* pp = c_copy.FindDict("proxy_policy")) {
++          SanitizeProxyEntryForExport(*pp, options.include_proxy_passwords);
++        }
++        root.Set("containers", std::move(c_copy));
++      }
++    }
++  }
++  if (options.bookmarks) {
++    bookmarks::BookmarkModel* bm =
++        BookmarkModelFactory::GetForBrowserContext(profile);
++    if (bm && bm->loaded()) {
++      base::ListValue bar, other;
++      ExportBookmarksNode(bm->bookmark_bar_node(), &bar);
++      ExportBookmarksNode(bm->other_node(), &other);
++      summary->bookmarks_imported = static_cast<int>(bar.size() + other.size());
++      root.Set("bookmarks_bar", std::move(bar));
++      root.Set("bookmarks_other", std::move(other));
++    }
++  }
++  if (options.extensions) {
++    const auto exts = CollectWebstoreExtensions(profile);
++    base::ListValue ext_list;
++    for (const auto& e : exts) {
++      base::DictValue d;
++      d.Set("id", e.id);
++      d.Set("name", e.name);
++      d.Set("version", e.version);
++      d.Set("update_url", e.update_url);
++      d.Set("enabled", e.enabled);
++      d.Set("pinned", e.pinned);
++      d.Set("store", true);
++      ext_list.Append(std::move(d));
++    }
++    summary->extensions_total = static_cast<int>(ext_list.size());
++    root.Set("extensions", std::move(ext_list));
++  }
++  std::string payload_json;
++  base::JSONWriter::Write(root, &payload_json);
++  return payload_json;
++}
++
++class RemoteSyncClient : public base::RefCounted<RemoteSyncClient> {
++ public:
++  void Push(base::WeakPtr<Profile> profile,
++            std::string bundle_url,
++            std::string bearer_token,
++            std::string last_etag,
++            bool force_overwrite,
++            std::string payload_json,
++            std::string passphrase,
++            SyncSummary summary,
++            base::OnceCallback<void(SyncSummary)> done) {
++    profile_ = std::move(profile);
++    bundle_url_ = std::move(bundle_url);
++    bearer_token_ = std::move(bearer_token);
++    last_etag_ = std::move(last_etag);
++    force_overwrite_ = force_overwrite;
++    summary_ = std::move(summary);
++    done_ = std::move(done);
++
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::TaskPriority::USER_VISIBLE},
++        base::BindOnce(&RemoteSyncClient::SealOnPool, std::move(payload_json),
++                       std::move(passphrase)),
++        base::BindOnce(&RemoteSyncClient::OnSealedForPush, this));
++  }
++
++  void Pull(base::WeakPtr<Profile> profile,
++            std::string bundle_url,
++            std::string bearer_token,
++            std::string passphrase,
++            SyncOptions options,
++            base::RepeatingCallback<void(const std::string&)> progress,
++            base::OnceCallback<void(SyncSummary)> done) {
++    profile_ = std::move(profile);
++    bundle_url_ = std::move(bundle_url);
++    bearer_token_ = std::move(bearer_token);
++    passphrase_ = std::move(passphrase);
++    options_ = options;
++    progress_ = std::move(progress);
++    done_ = std::move(done);
++
++    if (!profile_) {
++      FinishError("error", "Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(bundle_url_);
++    req->method = "GET";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    if (!bearer_token_.empty()) {
++      req->headers.SetHeader("Authorization", "Bearer " + bearer_token_);
++    }
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    loader_->SetAllowHttpErrorResults(true);
++    auto* sp = profile_->GetDefaultStoragePartition();
++    if (!sp || !sp->GetURLLoaderFactoryForBrowserProcess()) {
++      FinishError("error", "Không kết nối được tới máy chủ đồng bộ.");
++      return;
++    }
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&RemoteSyncClient::OnPullResponse, this),
++        kMaxRemoteBundleBytes);
++  }
++
++ private:
++  friend class base::RefCounted<RemoteSyncClient>;
++  ~RemoteSyncClient() = default;
++
++  static std::pair<std::optional<std::string>, std::string> SealOnPool(
++      std::string payload_json,
++      std::string passphrase) {
++    std::string err;
++    auto s = SealBundleToString(payload_json, passphrase, &err);
++    return {std::move(s), std::move(err)};
++  }
++
++  static std::pair<std::optional<std::string>, std::string> OpenOnPool(
++      std::string raw,
++      std::string passphrase) {
++    std::string err;
++    auto p = OpenBundleString(raw, passphrase, &err);
++    return {std::move(p), std::move(err)};
++  }
++
++  void FinishError(const std::string& status, const std::string& msg) {
++    if (profile_) {
++      RecordRemoteSyncResult(profile_->GetPath(), status, msg, "");
++    }
++    summary_.ok = false;
++    summary_.conflict = (status == "conflict");
++    summary_.error = msg;
++    std::move(done_).Run(std::move(summary_));
++  }
++
++  std::string ExtractEtag() const {
++    if (!loader_ || !loader_->ResponseInfo() ||
++        !loader_->ResponseInfo()->headers) {
++      return std::string();
++    }
++    return loader_->ResponseInfo()
++        ->headers->GetNormalizedHeader("ETag")
++        .value_or("");
++  }
++
++  int ExtractStatusCode() const {
++    if (!loader_ || !loader_->ResponseInfo() ||
++        !loader_->ResponseInfo()->headers) {
++      return 0;
++    }
++    return loader_->ResponseInfo()->headers->response_code();
++  }
++
++  void OnSealedForPush(
++      std::pair<std::optional<std::string>, std::string> sealed) {
++    if (!profile_) {
++      FinishError("error", "Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    if (!sealed.first) {
++      FinishError("error", sealed.second);
++      return;
++    }
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(bundle_url_);
++    req->method = "PUT";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    if (!bearer_token_.empty()) {
++      req->headers.SetHeader("Authorization", "Bearer " + bearer_token_);
++    }
++    if (!force_overwrite_ && !last_etag_.empty()) {
++      req->headers.SetHeader("If-Match", last_etag_);
++    }
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    loader_->AttachStringForUpload(*sealed.first, "application/json");
++    loader_->SetAllowHttpErrorResults(true);
++    auto* sp = profile_->GetDefaultStoragePartition();
++    if (!sp || !sp->GetURLLoaderFactoryForBrowserProcess()) {
++      FinishError("error", "Không kết nối được tới máy chủ đồng bộ.");
++      return;
++    }
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&RemoteSyncClient::OnPushResponse, this),
++        1024 * 1024);
++  }
++
++  void OnPushResponse(std::optional<std::string> /*body*/) {
++    const int code = ExtractStatusCode();
++    const std::string etag = ExtractEtag();
++    loader_.reset();
++    if (code == 412) {
++      FinishError("conflict",
++                  "Máy chủ đang có bản mới hơn. Hãy kéo về trước hoặc bật ghi đè.");
++      return;
++    }
++    if (code == 401 || code == 403) {
++      FinishError("error", "Mã truy cập không hợp lệ hoặc đã hết hạn.");
++      return;
++    }
++    if (code < 200 || code >= 300) {
++      FinishError("error", "Không đẩy được gói đồng bộ lên máy chủ (HTTP " +
++                               base::NumberToString(code) + ").");
++      return;
++    }
++    summary_.ok = true;
++    summary_.etag = etag;
++    if (profile_) {
++      RecordRemoteSyncResult(profile_->GetPath(), "ok",
++                             "Đã đẩy gói đồng bộ lên máy chủ.", etag);
++    }
++    std::move(done_).Run(std::move(summary_));
++  }
++
++  void OnPullResponse(std::optional<std::string> body) {
++    const int code = ExtractStatusCode();
++    const std::string etag = ExtractEtag();
++    loader_.reset();
++    if (code == 401 || code == 403) {
++      FinishError("error", "Mã truy cập không hợp lệ hoặc đã hết hạn.");
++      return;
++    }
++    if (code == 404) {
++      FinishError("error", "Chưa có gói đồng bộ nào trên máy chủ.");
++      return;
++    }
++    if (code < 200 || code >= 300 || !body || body->empty()) {
++      FinishError("error", "Không tải được gói đồng bộ từ máy chủ (HTTP " +
++                               base::NumberToString(code) + ").");
++      return;
++    }
++    last_etag_ = etag;
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::TaskPriority::USER_VISIBLE},
++        base::BindOnce(&RemoteSyncClient::OpenOnPool, std::move(*body),
++                       std::move(passphrase_)),
++        base::BindOnce(&RemoteSyncClient::OnOpenedForPull, this));
++  }
++
++  void OnOpenedForPull(
++      std::pair<std::optional<std::string>, std::string> opened) {
++    if (!profile_) {
++      FinishError("error", "Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    if (!opened.first) {
++      FinishError("error", opened.second);
++      return;
++    }
++    const base::FilePath pp = profile_->GetPath();
++    const std::string etag = last_etag_;
++    ApplyImportPayloadOnUiThread(
++        profile_, options_, base::FilePath::FromUTF8Unsafe(bundle_url_),
++        std::move(progress_),
++        base::BindOnce(&RemoteSyncClient::OnPullApplied, this, pp, etag),
++        std::move(opened));
++  }
++
++  void OnPullApplied(base::FilePath profile_path,
++                     std::string etag,
++                     SyncSummary s) {
++    s.etag = etag;
++    RecordRemoteSyncResult(profile_path, s.ok ? "ok" : "error",
++                           s.ok ? "Đã kéo và đồng bộ từ máy chủ." : s.error,
++                           etag);
++    std::move(done_).Run(std::move(s));
++  }
++
++  base::WeakPtr<Profile> profile_;
++  std::string bundle_url_;
++  std::string bearer_token_;
++  std::string passphrase_;
++  std::string last_etag_;
++  bool force_overwrite_ = false;
++  SyncOptions options_;
++  SyncSummary summary_;
++  base::RepeatingCallback<void(const std::string&)> progress_;
++  base::OnceCallback<void(SyncSummary)> done_;
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++};
++
++void RunAutoSyncNow(base::WeakPtr<Profile> profile_weak) {
++  Profile* profile = profile_weak.get();
++  if (!profile) return;
++  const base::DictValue cfg = LoadRawSyncConfig(profile->GetPath());
++  if (!cfg.FindBool("auto_sync_enabled").value_or(false)) return;
++  const auto* pass_dpapi = cfg.FindString("passphrase_dpapi");
++  if (!pass_dpapi || pass_dpapi->empty()) return;
++  const std::string pass = DecryptSecretDpapi(*pass_dpapi);
++  if (pass.size() < 6) return;
++  SyncOptions opts;
++  opts.include_proxy_passwords =
++      cfg.FindBool("include_proxy_passwords").value_or(false);
++  PullSyncFromRemote(profile, pass, opts, base::DoNothing(), base::DoNothing());
++}
++
++}  // namespace
++
++RemoteSyncConfig GetRemoteSyncConfig(const base::FilePath& profile_path) {
++  const base::DictValue d = LoadRawSyncConfig(profile_path);
++  RemoteSyncConfig c;
++  if (const auto* u = d.FindString("remote_url")) c.remote_url = *u;
++  if (const auto* t = d.FindString("remote_token_dpapi"))
++    c.has_token = !t->empty();
++  if (const auto* p = d.FindString("passphrase_dpapi"))
++    c.has_saved_passphrase = !p->empty();
++  c.auto_sync_enabled = d.FindBool("auto_sync_enabled").value_or(false);
++  c.include_proxy_passwords =
++      d.FindBool("include_proxy_passwords").value_or(false);
++  if (const auto* e = d.FindString("last_etag")) c.last_etag = *e;
++  if (auto ms = d.FindDouble("last_sync_at_ms"))
++    c.last_sync_at_ms = static_cast<int64_t>(*ms);
++  if (const auto* s = d.FindString("last_sync_status")) c.last_sync_status = *s;
++  if (const auto* m = d.FindString("last_sync_message"))
++    c.last_sync_message = *m;
++  return c;
++}
++
++bool SaveRemoteSyncConfig(const base::FilePath& profile_path,
++                          const std::string& remote_url,
++                          const std::string& raw_token,
++                          bool update_token,
++                          const std::string& raw_passphrase,
++                          bool auto_sync_enabled,
++                          bool include_proxy_passwords,
++                          std::string* out_error) {
++  const std::string trimmed =
++      std::string(base::TrimWhitespaceASCII(remote_url, base::TRIM_ALL));
++  GURL g;
++  if (!trimmed.empty() && !IsAllowedRemoteUrl(trimmed, &g)) {
++    if (out_error) {
++      *out_error = "URL máy chủ đồng bộ phải bắt đầu bằng https://";
++    }
++    return false;
++  }
++  base::DictValue d = LoadRawSyncConfig(profile_path);
++  d.Set("remote_url", trimmed);
++  if (update_token) {
++    if (raw_token.empty()) {
++      d.Remove("remote_token_dpapi");
++    } else {
++      d.Set("remote_token_dpapi", EncryptSecretDpapi(raw_token));
++    }
++  }
++  d.Set("auto_sync_enabled", auto_sync_enabled);
++  d.Set("include_proxy_passwords", include_proxy_passwords);
++  if (auto_sync_enabled) {
++    if (raw_passphrase.size() >= 6) {
++      d.Set("passphrase_dpapi", EncryptSecretDpapi(raw_passphrase));
++    } else if (!d.FindString("passphrase_dpapi")) {
++      if (out_error) {
++        *out_error =
++            "Cần nhập mật khẩu đồng bộ (tối thiểu 6 ký tự) để bật tự động đồng bộ.";
++      }
++      return false;
++    }
++  } else {
++    d.Remove("passphrase_dpapi");
++  }
++  SaveRawSyncConfig(profile_path, d);
++  return true;
++}
++
++void PushSyncToRemote(Profile* profile,
++                      const std::string& passphrase,
++                      const SyncOptions& options,
++                      bool force_overwrite,
++                      base::OnceCallback<void(SyncSummary)> done) {
++  if (!profile) {
++    SyncSummary s;
++    s.error = "Không tìm thấy hồ sơ trình duyệt.";
++    std::move(done).Run(std::move(s));
++    return;
++  }
++  const base::DictValue cfg = LoadRawSyncConfig(profile->GetPath());
++  const auto* url_s = cfg.FindString("remote_url");
++  GURL g;
++  if (!url_s || url_s->empty() || !IsAllowedRemoteUrl(*url_s, &g)) {
++    SyncSummary s;
++    s.error = "Chưa cấu hình URL máy chủ đồng bộ hợp lệ.";
++    std::move(done).Run(std::move(s));
++    return;
++  }
++  std::string token;
++  if (const auto* t_dpapi = cfg.FindString("remote_token_dpapi");
++      t_dpapi && !t_dpapi->empty()) {
++    token = DecryptSecretDpapi(*t_dpapi);
++  }
++  const std::string last_etag =
++      cfg.FindString("last_etag") ? *cfg.FindString("last_etag") : "";
++  std::string effective_pass = passphrase;
++  if (effective_pass.empty()) {
++    if (const auto* p_dpapi = cfg.FindString("passphrase_dpapi");
++        p_dpapi && !p_dpapi->empty()) {
++      effective_pass = DecryptSecretDpapi(*p_dpapi);
++    }
++  }
++  SyncSummary summary;
++  std::string payload = SerializeProfilePayload(profile, options, &summary);
++  if (payload.empty()) {
++    summary.error = "Không tạo được dữ liệu đồng bộ.";
++    std::move(done).Run(std::move(summary));
++    return;
++  }
++  auto client = base::MakeRefCounted<RemoteSyncClient>();
++  client->Push(profile->GetWeakPtr(), BuildRemoteBundleUrl(*url_s),
++               std::move(token), last_etag, force_overwrite,
++               std::move(payload), std::move(effective_pass),
++               std::move(summary), std::move(done));
++}
++
++void PullSyncFromRemote(
++    Profile* profile,
++    const std::string& passphrase,
++    const SyncOptions& options,
++    base::RepeatingCallback<void(const std::string&)> progress,
++    base::OnceCallback<void(SyncSummary)> done) {
++  if (!profile) {
++    SyncSummary s;
++    s.error = "Không tìm thấy hồ sơ trình duyệt.";
++    std::move(done).Run(std::move(s));
++    return;
++  }
++  const base::DictValue cfg = LoadRawSyncConfig(profile->GetPath());
++  const auto* url_s = cfg.FindString("remote_url");
++  GURL g;
++  if (!url_s || url_s->empty() || !IsAllowedRemoteUrl(*url_s, &g)) {
++    SyncSummary s;
++    s.error = "Chưa cấu hình URL máy chủ đồng bộ hợp lệ.";
++    std::move(done).Run(std::move(s));
++    return;
++  }
++  std::string token;
++  if (const auto* t_dpapi = cfg.FindString("remote_token_dpapi");
++      t_dpapi && !t_dpapi->empty()) {
++    token = DecryptSecretDpapi(*t_dpapi);
++  }
++  std::string effective_pass = passphrase;
++  if (effective_pass.empty()) {
++    if (const auto* p_dpapi = cfg.FindString("passphrase_dpapi");
++        p_dpapi && !p_dpapi->empty()) {
++      effective_pass = DecryptSecretDpapi(*p_dpapi);
++    }
++  }
++  if (effective_pass.size() < 6) {
++    SyncSummary s;
++    s.error = "Mật khẩu đồng bộ cần tối thiểu 6 ký tự.";
++    std::move(done).Run(std::move(s));
++    return;
++  }
++  auto client = base::MakeRefCounted<RemoteSyncClient>();
++  client->Pull(profile->GetWeakPtr(), BuildRemoteBundleUrl(*url_s),
++               std::move(token), std::move(effective_pass), options,
++               std::move(progress), std::move(done));
++}
++
++void MaybeAutoSyncOnStartup(Profile* profile) {
++  if (!profile) return;
++  const RemoteSyncConfig cfg = GetRemoteSyncConfig(profile->GetPath());
++  if (!cfg.auto_sync_enabled || cfg.remote_url.empty() ||
++      !cfg.has_saved_passphrase) {
++    return;
++  }
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE, base::BindOnce(&RunAutoSyncNow, profile->GetWeakPtr()),
++      base::Seconds(3));
++}
++
+ }  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/sync_manager.h b/chrome/browser/crb_containers/sync_manager.h
+index db522776cc..f95091784b 100644
+--- a/chrome/browser/crb_containers/sync_manager.h
++++ b/chrome/browser/crb_containers/sync_manager.h
+@@ -38,8 +38,10 @@ struct SyncOptions {
+ 
+ struct SyncSummary {
+   bool ok = false;
++  bool conflict = false;
+   std::string error;
+   std::string file_path;
++  std::string etag;
+   int extensions_total = 0;
+   int extensions_already_present = 0;
+   int extensions_installed = 0;
+@@ -53,6 +55,18 @@ struct SyncSummary {
+   std::vector<std::string> failed_ids;
+ };
+ 
++struct RemoteSyncConfig {
++  std::string remote_url;
++  bool has_token = false;
++  bool has_saved_passphrase = false;
++  bool auto_sync_enabled = false;
++  bool include_proxy_passwords = false;
++  std::string last_etag;
++  int64_t last_sync_at_ms = 0;
++  std::string last_sync_status = "idle";  // "idle" | "ok" | "error" | "conflict"
++  std::string last_sync_message;
++};
++
+ // Returns all user-installed Chrome Web Store extensions for |profile|.
+ // Excludes component, policy, and unpacked developer extensions.
+ std::vector<SyncExtensionItem> CollectWebstoreExtensions(Profile* profile);
+@@ -81,6 +95,40 @@ void ImportSyncBundle(Profile* profile,
+ // Returns the default .crbsync path inside the profile directory.
+ base::FilePath GetDefaultSyncBundlePath(Profile* profile);
+ 
++// Reads per-device remote sync config (never leaks tokens or passphrases).
++RemoteSyncConfig GetRemoteSyncConfig(const base::FilePath& profile_path);
++
++// Saves remote sync config; token & optional auto-sync passphrase are stored
++// exclusively as Windows DPAPI ciphertext.
++bool SaveRemoteSyncConfig(const base::FilePath& profile_path,
++                          const std::string& remote_url,
++                          const std::string& raw_token,
++                          bool update_token,
++                          const std::string& raw_passphrase,
++                          bool auto_sync_enabled,
++                          bool include_proxy_passwords,
++                          std::string* out_error);
++
++// Encrypts current profile data and uploads to <remote_url>/bundle using
++// Authorization: Bearer <token> and If-Match ETag conflict detection.
++void PushSyncToRemote(Profile* profile,
++                      const std::string& passphrase,
++                      const SyncOptions& options,
++                      bool force_overwrite,
++                      base::OnceCallback<void(SyncSummary)> done);
++
++// Downloads encrypted bundle from <remote_url>/bundle, verifies AES-256-GCM,
++// applies selected data, and installs missing Chrome Web Store extensions.
++void PullSyncFromRemote(
++    Profile* profile,
++    const std::string& passphrase,
++    const SyncOptions& options,
++    base::RepeatingCallback<void(const std::string&)> progress,
++    base::OnceCallback<void(SyncSummary)> done);
++
++// Starts a quiet delayed pull on browser startup ONLY when auto_sync_enabled.
++void MaybeAutoSyncOnStartup(Profile* profile);
++
+ }  // namespace crb_containers
+ 
+ #endif  // CHROME_BROWSER_CRB_CONTAINERS_SYNC_MANAGER_H_
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index b6bc4a6a5e..b554da774b 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -218,6 +218,33 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+       <div id="ext-list" class="ext-list"></div>
+     </section>
+   </div>
++
++  <section class="card" style="margin-top:14px;">
++    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
++      <h2 style="margin:0;">Đồng bộ đám mây (đa thiết bị)</h2>
++      <span id="cloud-badge" class="badge">Chưa cấu hình</span>
++    </div>
++    <div class="grid" style="grid-template-columns:1.2fr 0.8fr;gap:10px;">
++      <div>
++        <label class="field" for="cloud-url" style="margin-top:0;">Địa chỉ máy chủ đồng bộ</label>
++        <input type="text" id="cloud-url" placeholder="https://sync.ten-mien-cua-ban.workers.dev" />
++      </div>
++      <div>
++        <label class="field" for="cloud-token" style="margin-top:0;">Mã truy cập (để trống nếu giữ nguyên)</label>
++        <input type="password" id="cloud-token" placeholder="Nhập mã truy cập máy chủ" autocomplete="new-password" />
++      </div>
++    </div>
++    <div class="opts" style="margin:10px 0;">
++      <label class="opt"><input type="checkbox" id="opt-auto-sync" /> Tự đồng bộ khi mở trình duyệt</label>
++      <label class="opt"><input type="checkbox" id="opt-force-push" /> Ghi đè nếu máy chủ có bản khác</label>
++    </div>
++    <div class="actions">
++      <button type="button" class="btn" id="btn-cloud-save">Lưu cấu hình</button>
++      <button type="button" class="btn primary" id="btn-cloud-push">Đẩy lên mây</button>
++      <button type="button" class="btn" id="btn-cloud-pull">Kéo về &amp; đồng bộ</button>
++    </div>
++    <div id="cloud-status" class="status hidden"></div>
++  </section>
+ </div>
+ <script>
+ const send = (action, payload = {}) => chrome.send("crbSyncAction", [action, JSON.stringify(payload)]);
+@@ -232,8 +259,16 @@ function setStatus(text, kind) {
+   el.className = "status" + (kind ? " " + kind : "");
+ }
+ function setBusy(busy) {
+-  document.getElementById("btn-export").disabled = busy;
+-  document.getElementById("btn-import").disabled = busy;
++  ["btn-export", "btn-import", "btn-cloud-save", "btn-cloud-push", "btn-cloud-pull"].forEach((id) => {
++    const el = document.getElementById(id);
++    if (el) el.disabled = busy;
++  });
++}
++function setCloudStatus(text, kind) {
++  const el = document.getElementById("cloud-status");
++  if (!el) return;
++  el.textContent = text;
++  el.className = "status" + (kind ? " " + kind : "");
+ }
+ function readOpts() {
+   return {
+@@ -250,6 +285,23 @@ window.crbReceiveSyncState = (s) => {
+   applyTheme(s.theme || "auto");
+   const pathEl = document.getElementById("sync-path");
+   if (!pathEl.value && s.default_path) pathEl.value = s.default_path;
++  if (s.remote) {
++    const cu = document.getElementById("cloud-url");
++    if (!cu.value && s.remote.remote_url) cu.value = s.remote.remote_url;
++    document.getElementById("opt-auto-sync").checked = Boolean(s.remote.auto_sync_enabled);
++    const badge = document.getElementById("cloud-badge");
++    if (s.remote.remote_url) {
++      badge.textContent = s.remote.has_token ? "Đã kết nối · Có mã truy cập" : "Đã lưu địa chỉ";
++      badge.className = "badge on";
++    } else {
++      badge.textContent = "Chưa cấu hình";
++      badge.className = "badge";
++    }
++    if (s.remote.last_sync_message) {
++      const cls = s.remote.last_sync_status === "ok" ? "ok" : (s.remote.last_sync_status === "idle" ? "" : "err");
++      setCloudStatus(s.remote.last_sync_message, cls);
++    }
++  }
+   document.getElementById("st-ext").textContent = String((s.extensions || []).length);
+   document.getElementById("st-bm").textContent = String(s.bookmarks_count || 0);
+   document.getElementById("st-ses").textContent = String(s.sessions_count || 0);
+@@ -297,11 +349,44 @@ window.crbReceiveSyncState = (s) => {
+ };
+ window.crbSyncProgress = (msg) => {
+   setStatus(msg, "");
++  setCloudStatus(msg, "");
+ };
+ window.crbSyncDone = (r) => {
+   setBusy(false);
+   if (!r || !r.ok) {
+-    setStatus((r && r.error) ? r.error : "Thao tác không thành công.", "err");
++    const err = (r && r.error) ? r.error : "Thao tác không thành công.";
++    if (r && (r.op === "cloud_push" || r.op === "cloud_pull" || r.op === "cloud_save")) {
++      setCloudStatus(err, "err");
++    } else {
++      setStatus(err, "err");
++    }
++    return;
++  }
++  if (r.op === "cloud_save") {
++    setCloudStatus("Đã lưu cấu hình đồng bộ đám mây.", "ok");
++    send("get_state");
++    return;
++  }
++  if (r.op === "cloud_push") {
++    setCloudStatus(
++      "Đã đẩy lên mây: " + r.extensions_total + " tiện ích cửa hàng, " +
++      r.bookmarks_imported + " dấu trang, " + r.sessions_count + " phiên, " +
++      r.rules_count + " quy tắc.",
++      "ok"
++    );
++    send("get_state");
++    return;
++  }
++  if (r.op === "cloud_pull") {
++    const msg =
++      "Đã kéo về & đồng bộ: tiện ích đã cài " + r.extensions_installed +
++      ", có sẵn " + r.extensions_already_present +
++      ", lỗi " + r.extensions_failed +
++      " · dấu trang mới " + r.bookmarks_imported +
++      " · phiên " + r.sessions_count +
++      " · quy tắc " + r.rules_count + ".";
++    setCloudStatus(msg, r.extensions_failed > 0 ? "" : "ok");
++    send("get_state");
+     return;
+   }
+   if (r.op === "export") {
+@@ -346,6 +431,37 @@ document.getElementById("btn-import").onclick = () => {
+   setStatus("Đang mở khóa gói đồng bộ...", "");
+   send("import", { path: document.getElementById("sync-path").value.trim(), passphrase: pass, options: readOpts() });
+ };
++document.getElementById("btn-cloud-save").onclick = () => {
++  const tokEl = document.getElementById("cloud-token");
++  const payload = {
++    remote_url: document.getElementById("cloud-url").value.trim(),
++    token: tokEl.value,
++    update_token: tokEl.value.length > 0,
++    passphrase: document.getElementById("sync-pass").value,
++    auto_sync_enabled: document.getElementById("opt-auto-sync").checked,
++    include_proxy_passwords: document.getElementById("opt-proxy-pass").checked,
++  };
++  setBusy(true);
++  send("cloud_save", payload);
++  tokEl.value = "";
++};
++document.getElementById("btn-cloud-push").onclick = () => {
++  setBusy(true);
++  setCloudStatus("Đang mã hóa và đẩy lên máy chủ...", "");
++  send("cloud_push", {
++    passphrase: document.getElementById("sync-pass").value,
++    force: document.getElementById("opt-force-push").checked,
++    options: readOpts(),
++  });
++};
++document.getElementById("btn-cloud-pull").onclick = () => {
++  setBusy(true);
++  setCloudStatus("Đang tải gói đồng bộ từ máy chủ...", "");
++  send("cloud_pull", {
++    passphrase: document.getElementById("sync-pass").value,
++    options: readOpts(),
++  });
++};
+ send("get_state");
+ </script>
+ </body>
+@@ -459,6 +575,18 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+       exts.Append(std::move(d));
+     }
+     out.Set("extensions", std::move(exts));
++
++    const RemoteSyncConfig rc = GetRemoteSyncConfig(profile->GetPath());
++    base::DictValue rem;
++    rem.Set("remote_url", rc.remote_url);
++    rem.Set("has_token", rc.has_token);
++    rem.Set("has_saved_passphrase", rc.has_saved_passphrase);
++    rem.Set("auto_sync_enabled", rc.auto_sync_enabled);
++    rem.Set("include_proxy_passwords", rc.include_proxy_passwords);
++    rem.Set("last_sync_status", rc.last_sync_status);
++    rem.Set("last_sync_message", rc.last_sync_message);
++    out.Set("remote", std::move(rem));
++
+     CallJavascriptFunction("window.crbReceiveSyncState",
+                            base::Value(std::move(out)));
+   }
+@@ -525,6 +653,44 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+                          weak_factory_.GetWeakPtr(), "import"));
+       return;
+     }
++    if (action == "cloud_save") {
++      std::string err;
++      const bool ok = SaveRemoteSyncConfig(
++          profile->GetPath(),
++          p.FindString("remote_url") ? *p.FindString("remote_url") : "",
++          p.FindString("token") ? *p.FindString("token") : "",
++          p.FindBool("update_token").value_or(false),
++          p.FindString("passphrase") ? *p.FindString("passphrase") : "",
++          p.FindBool("auto_sync_enabled").value_or(false),
++          p.FindBool("include_proxy_passwords").value_or(false),
++          &err);
++      SyncSummary s;
++      s.ok = ok;
++      s.error = err;
++      OnDone("cloud_save", std::move(s));
++      return;
++    }
++    if (action == "cloud_push") {
++      PushSyncToRemote(
++          profile,
++          p.FindString("passphrase") ? *p.FindString("passphrase") : "",
++          ParseOptions(p.FindDict("options")),
++          p.FindBool("force").value_or(false),
++          base::BindOnce(&SyncMessageHandler::OnDone,
++                         weak_factory_.GetWeakPtr(), "cloud_push"));
++      return;
++    }
++    if (action == "cloud_pull") {
++      PullSyncFromRemote(
++          profile,
++          p.FindString("passphrase") ? *p.FindString("passphrase") : "",
++          ParseOptions(p.FindDict("options")),
++          base::BindRepeating(&SyncMessageHandler::OnProgress,
++                              weak_factory_.GetWeakPtr()),
++          base::BindOnce(&SyncMessageHandler::OnDone,
++                         weak_factory_.GetWeakPtr(), "cloud_pull"));
++      return;
++    }
+   }
+ };
+ 
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+index bfcb9989b6..7088627550 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -102,6 +102,7 @@
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/crb_containers/mcp_bridge.h"
++#include "chrome/browser/crb_containers/sync_manager.h"
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+ namespace {
+@@ -302,6 +303,7 @@ void StartupBrowserCreatorImpl::Launch(
+       crb_containers::GetM5Config(browser->GetProfile()->GetPath()).theme);
+   crb_containers::MaybeStartMcpBridgeOnStartup(browser->GetProfile(),
+                                                *command_line_);
++  crb_containers::MaybeAutoSyncOnStartup(browser->GetProfile());
+   if (command_line_->HasSwitch(switches::kCrbOpenContainers)) {
+     crb_containers::MaybeOpenContainersFromCommandLine(browser, *command_line_);
+   } else {
+-- 
+2.55.0.windows.3
+

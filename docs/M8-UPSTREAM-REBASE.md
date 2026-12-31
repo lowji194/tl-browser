@@ -32,6 +32,7 @@
 7. `0007-feat-m6-conservative-tab-memory-manager-with-draft-m.patch`
 8. `0008-feat-m5-1-click-toolbar-theme-toggle-button-and-live.patch`
 9. `0009-feat-sync-E2EE-.crbsync-bundle-and-Chrome-Web-Store-.patch`
+10. `0010-feat-sync-s2-HTTPS-E2EE-cloud-sync-client-DPAPI-toke.patch`
 
 ## 4. Quy trình nâng phiên bản Chromium mới
 1. **Sao lưu dữ liệu:** Chạy `scripts/snapshot-profile.ps1 -Mode backup`.

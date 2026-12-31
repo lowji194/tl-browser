@@ -1,0 +1,67 @@
+{
+  "started_at": "2026-12-31T10:44:48.448Z",
+  "tests": {
+    "proxyPasswordDpapiRewrap": {
+      "ok": true,
+      "hasDpapi": true,
+      "plaintextLeakInProfile": false
+    },
+    "cloudPushEncrypted": {
+      "ok": true,
+      "tokenLeakedInConfig": false,
+      "cloudHasNoPlaintext": true,
+      "rev": 1,
+      "status": {
+        "text": "Đã đẩy gói đồng bộ lên máy chủ.",
+        "cls": "status ok",
+        "busy": false
+      }
+    },
+    "cloudConflict412Detected": {
+      "ok": true,
+      "status": {
+        "text": "Máy chủ đang có bản mới hơn. Hãy kéo về trước hoặc bật ghi đè.",
+        "cls": "status err",
+        "busy": false
+      }
+    },
+    "cloudForcePushOk": {
+      "ok": true,
+      "rev": 3,
+      "status": {
+        "text": "Đã đẩy gói đồng bộ lên máy chủ.",
+        "cls": "status ok",
+        "busy": false
+      }
+    },
+    "cloudUnauthorized401Rejected": {
+      "ok": true,
+      "status": {
+        "text": "Mã truy cập không hợp lệ hoặc đã hết hạn.",
+        "cls": "status err",
+        "busy": false
+      }
+    },
+    "cloudPullFullRestoreAndLiveProxy": {
+      "ok": true,
+      "extCountB": 1,
+      "extDirExists": true,
+      "bmCountB": 1,
+      "ruleCountB": 1,
+      "themeB": "dark",
+      "proxyHasDpapiB": true,
+      "proxyPlaintextLeakB": false,
+      "proxyStats": {
+        "hits": 2,
+        "authOk": 2
+      },
+      "status": {
+        "text": "Đã kéo và đồng bộ từ máy chủ.",
+        "cls": "status ok",
+        "busy": false
+      }
+    }
+  },
+  "errors": [],
+  "finished_at": "2026-12-31T10:45:02.845Z"
+}

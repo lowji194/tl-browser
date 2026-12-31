@@ -221,6 +221,7 @@ function closePidGracefully(pid) {
     // Write distinct values into cookie, localStorage, IndexedDB on SAME origin across all 4 tabs
     const labels = ["tab-personal", "tab-shop1", "tab-shop2", "tab-private"];
     for (let i = 0; i < pages.length; i++) {
+      await pages[i].bringToFront();
       await pages[i].waitForLoadState("domcontentloaded");
       await pages[i].fill("#profile-label", labels[i]);
       await pages[i].click("#btn-write");
@@ -228,6 +229,7 @@ function closePidGracefully(pid) {
     }
     const checks = [];
     for (let i = 0; i < pages.length; i++) {
+      await pages[i].bringToFront();
       await pages[i].reload({ waitUntil: "domcontentloaded" });
       await pages[i].click("#btn-read");
       await sleep(200);
