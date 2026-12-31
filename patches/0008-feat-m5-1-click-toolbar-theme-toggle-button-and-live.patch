@@ -1,0 +1,506 @@
+From 47b0dc76e8170a6b722f360ab330c807ee819e11 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 16:37:20 +0700
+Subject: [PATCH] feat(m5): 1-click toolbar theme toggle button and live WebUI
+ sync
+
+---
+ chrome/browser/crb_containers/BUILD.gn        |   2 +
+ .../crb_containers/container_opener.cc        |  13 ++
+ .../browser/crb_containers/container_opener.h |   6 +
+ .../browser/crb_containers/m5_cookies_ui.cc   |  11 ++
+ chrome/browser/crb_containers/m5_home_ui.cc   |   3 +
+ chrome/browser/crb_containers/m5_shield_ui.cc |   3 +
+ chrome/browser/crb_containers/m6_memory_ui.cc |  11 ++
+ chrome/browser/crb_containers/mcp_ui.cc       |   4 +
+ chrome/browser/crb_containers/proxy_ui.cc     |   3 +
+ chrome/browser/crb_containers/sessions_ui.cc  |   3 +
+ .../crb_containers/theme_toolbar_button.cc    | 136 ++++++++++++++++++
+ .../crb_containers/theme_toolbar_button.h     |  42 ++++++
+ .../browser/ui/views/toolbar/toolbar_view.cc  |   3 +
+ 13 files changed, 240 insertions(+)
+ create mode 100644 chrome/browser/crb_containers/theme_toolbar_button.cc
+ create mode 100644 chrome/browser/crb_containers/theme_toolbar_button.h
+
+diff --git a/chrome/browser/crb_containers/BUILD.gn b/chrome/browser/crb_containers/BUILD.gn
+index 5c49847f01..37ffe26977 100644
+--- a/chrome/browser/crb_containers/BUILD.gn
++++ b/chrome/browser/crb_containers/BUILD.gn
+@@ -74,6 +74,8 @@ source_set("crb_containers_ui") {
+     "sessions_ui.cc",
+     "sessions_ui.h",
+     "sessions_webui_assets.h",
++    "theme_toolbar_button.cc",
++    "theme_toolbar_button.h",
+     "workflow_runner.cc",
+     "workflow_runner.h",
+   ]
+diff --git a/chrome/browser/crb_containers/container_opener.cc b/chrome/browser/crb_containers/container_opener.cc
+index 773fbf7b95..7ba67ac8d1 100644
+--- a/chrome/browser/crb_containers/container_opener.cc
++++ b/chrome/browser/crb_containers/container_opener.cc
+@@ -10,12 +10,14 @@
+ #include <utility>
+ 
+ #include "base/base64.h"
++#include "base/callback_list.h"
+ #include "base/command_line.h"
+ #include "base/files/file_path.h"
+ #include "base/files/file_util.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/json/json_reader.h"
+ #include "base/json/json_writer.h"
++#include "base/no_destructor.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+ #include "base/time/time.h"
+@@ -93,8 +95,18 @@ std::string BuildPacArrayLiteral(const std::vector<std::string>& domains) {
+   return json.empty() ? "[]" : json;
+ }
+ 
++base::RepeatingClosureList& GetThemeChangedCallbacks() {
++  static base::NoDestructor<base::RepeatingClosureList> list;
++  return *list;
++}
++
+ }  // namespace
+ 
++base::CallbackListSubscription RegisterThemeChangedCallback(
++    base::RepeatingClosure callback) {
++  return GetThemeChangedCallbacks().Add(std::move(callback));
++}
++
+ void ApplyBrowserColorScheme(Profile* profile, const std::string& theme) {
+   if (!profile) {
+     return;
+@@ -125,6 +137,7 @@ void ApplyBrowserColorScheme(Profile* profile, const std::string& theme) {
+         }
+         return true;
+       });
++  GetThemeChangedCallbacks().Notify();
+ }
+ 
+ void ApplyMainProfileProxyPolicy(Profile* profile) {
+diff --git a/chrome/browser/crb_containers/container_opener.h b/chrome/browser/crb_containers/container_opener.h
+index 432f320b36..6f0c90fabd 100644
+--- a/chrome/browser/crb_containers/container_opener.h
++++ b/chrome/browser/crb_containers/container_opener.h
+@@ -8,6 +8,7 @@
+ #include <map>
+ #include <string>
+ 
++#include "base/callback_list.h"
+ #include "base/functional/callback.h"
+ #include "base/values.h"
+ 
+@@ -55,6 +56,11 @@ void ApplyMainProfileProxyPolicy(Profile* profile);
+ // Chromium UI, toolbar, tab strip, WebUI, and prefers-color-scheme media query.
+ void ApplyBrowserColorScheme(Profile* profile, const std::string& theme);
+ 
++// Subscribes to live browser-wide Light/Dark/Auto theme changes triggered by
++// ThemeToolbarButton or any settings page.
++base::CallbackListSubscription RegisterThemeChangedCallback(
++    base::RepeatingClosure callback);
++
+ // Counts open tabs per container_id inside |browser|.
+ std::map<std::string, int> CountOpenTabsByContainer(
+     BrowserWindowInterface* browser);
+diff --git a/chrome/browser/crb_containers/m5_cookies_ui.cc b/chrome/browser/crb_containers/m5_cookies_ui.cc
+index 26cf471eba..26230848da 100644
+--- a/chrome/browser/crb_containers/m5_cookies_ui.cc
++++ b/chrome/browser/crb_containers/m5_cookies_ui.cc
+@@ -127,6 +127,7 @@ function applyTheme(t) {
+   else document.documentElement.removeAttribute("data-theme");
+   document.querySelectorAll(".theme-seg button").forEach((b) => b.classList.toggle("active", b.dataset.theme === t));
+ }
++window.crbApplyTheme = applyTheme;
+ function renderSessionSelect() {
+   const wrap = document.getElementById("sess-dd");
+   wrap.innerHTML = "";
+@@ -252,6 +253,8 @@ content::StoragePartition* GetPartitionForSession(Profile* profile,
+ class CookiesMessageHandler : public content::WebUIMessageHandler {
+  public:
+   void RegisterMessages() override {
++    theme_sub_ = RegisterThemeChangedCallback(base::BindRepeating(
++        &CookiesMessageHandler::OnThemeBroadcast, base::Unretained(this)));
+     web_ui()->RegisterMessageCallback(
+         "crbCookiesAction",
+         base::BindRepeating(&CookiesMessageHandler::OnAction,
+@@ -259,6 +262,14 @@ class CookiesMessageHandler : public content::WebUIMessageHandler {
+   }
+ 
+  private:
++  base::CallbackListSubscription theme_sub_;
++  void OnThemeBroadcast() {
++    if (!IsJavascriptAllowed()) return;
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) return;
++    CallJavascriptFunction("window.crbApplyTheme",
++                           base::Value(GetM5Config(profile->GetPath()).theme));
++  }
+   void PushCookies(Profile* profile, const std::string& sid) {
+     content::StoragePartition* part = GetPartitionForSession(profile, sid);
+     if (!part || !part->GetCookieManagerForBrowserProcess()) return;
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index 236af56ea8..d2e2f05041 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -201,6 +201,8 @@ bool ShouldHandleHome(const std::string& path) {
+ class HomeMessageHandler : public content::WebUIMessageHandler {
+  public:
+   void RegisterMessages() override {
++    theme_sub_ = RegisterThemeChangedCallback(base::BindRepeating(
++        &HomeMessageHandler::PushState, base::Unretained(this)));
+     web_ui()->RegisterMessageCallback(
+         "crbHomeAction",
+         base::BindRepeating(&HomeMessageHandler::OnAction,
+@@ -208,6 +210,7 @@ class HomeMessageHandler : public content::WebUIMessageHandler {
+   }
+ 
+  private:
++  base::CallbackListSubscription theme_sub_;
+   void PushState() {
+     if (!IsJavascriptAllowed()) return;
+     Profile* profile = Profile::FromWebUI(web_ui());
+diff --git a/chrome/browser/crb_containers/m5_shield_ui.cc b/chrome/browser/crb_containers/m5_shield_ui.cc
+index fff3fdaccf..3b17f211bc 100644
+--- a/chrome/browser/crb_containers/m5_shield_ui.cc
++++ b/chrome/browser/crb_containers/m5_shield_ui.cc
+@@ -162,6 +162,8 @@ bool ShouldHandleShield(const std::string& path) {
+ class ShieldMessageHandler : public content::WebUIMessageHandler {
+  public:
+   void RegisterMessages() override {
++    theme_sub_ = RegisterThemeChangedCallback(base::BindRepeating(
++        &ShieldMessageHandler::PushState, base::Unretained(this)));
+     web_ui()->RegisterMessageCallback(
+         "crbShieldAction",
+         base::BindRepeating(&ShieldMessageHandler::OnAction,
+@@ -169,6 +171,7 @@ class ShieldMessageHandler : public content::WebUIMessageHandler {
+   }
+ 
+  private:
++  base::CallbackListSubscription theme_sub_;
+   void PushState() {
+     if (!IsJavascriptAllowed()) return;
+     Profile* profile = Profile::FromWebUI(web_ui());
+diff --git a/chrome/browser/crb_containers/m6_memory_ui.cc b/chrome/browser/crb_containers/m6_memory_ui.cc
+index e383623e00..12ed283f25 100644
+--- a/chrome/browser/crb_containers/m6_memory_ui.cc
++++ b/chrome/browser/crb_containers/m6_memory_ui.cc
+@@ -139,6 +139,7 @@ function applyTheme(t) {
+   else document.documentElement.removeAttribute("data-theme");
+   document.querySelectorAll(".theme-seg button").forEach((b) => b.classList.toggle("active", b.dataset.theme === t));
+ }
++window.crbApplyTheme = applyTheme;
+ window.crbReceiveMemoryState = (s) => {
+   if (!s) return;
+   applyTheme(s.theme || "auto");
+@@ -278,6 +279,8 @@ bool ShouldHandleMemory(const std::string& path) {
+ class MemoryMessageHandler : public content::WebUIMessageHandler {
+  public:
+   void RegisterMessages() override {
++    theme_sub_ = RegisterThemeChangedCallback(base::BindRepeating(
++        &MemoryMessageHandler::OnThemeBroadcast, base::Unretained(this)));
+     web_ui()->RegisterMessageCallback(
+         "crbMemoryAction",
+         base::BindRepeating(&MemoryMessageHandler::OnAction,
+@@ -285,6 +288,14 @@ class MemoryMessageHandler : public content::WebUIMessageHandler {
+   }
+ 
+  private:
++  base::CallbackListSubscription theme_sub_;
++  void OnThemeBroadcast() {
++    if (!IsJavascriptAllowed()) return;
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) return;
++    CallJavascriptFunction("window.crbApplyTheme",
++                           base::Value(GetM5Config(profile->GetPath()).theme));
++  }
+   void Toast(const std::string& msg) {
+     if (IsJavascriptAllowed()) {
+       CallJavascriptFunction("window.crbToast", base::Value(msg));
+diff --git a/chrome/browser/crb_containers/mcp_ui.cc b/chrome/browser/crb_containers/mcp_ui.cc
+index e9f6851d63..d8c8e4455f 100644
+--- a/chrome/browser/crb_containers/mcp_ui.cc
++++ b/chrome/browser/crb_containers/mcp_ui.cc
+@@ -14,6 +14,7 @@
+ #include "base/json/json_writer.h"
+ #include "base/memory/ref_counted_memory.h"
+ #include "base/values.h"
++#include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/crb_containers/mcp_bridge.h"
+@@ -85,6 +86,8 @@ class McpMessageHandler : public content::WebUIMessageHandler,
+ 
+   void RegisterMessages() override {
+     AddRegistryObserver(this);
++    theme_sub_ = RegisterThemeChangedCallback(base::BindRepeating(
++        &McpMessageHandler::PushState, base::Unretained(this)));
+     web_ui()->RegisterMessageCallback(
+         "crbMcpAction",
+         base::BindRepeating(&McpMessageHandler::OnAction,
+@@ -99,6 +102,7 @@ class McpMessageHandler : public content::WebUIMessageHandler,
+   }
+ 
+  private:
++  base::CallbackListSubscription theme_sub_;
+   void PushState() {
+     if (!IsJavascriptAllowed()) {
+       return;
+diff --git a/chrome/browser/crb_containers/proxy_ui.cc b/chrome/browser/crb_containers/proxy_ui.cc
+index 0f5526969c..9df3305de9 100644
+--- a/chrome/browser/crb_containers/proxy_ui.cc
++++ b/chrome/browser/crb_containers/proxy_ui.cc
+@@ -77,6 +77,8 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+ 
+   void RegisterMessages() override {
+     AddRegistryObserver(this);
++    theme_sub_ = RegisterThemeChangedCallback(base::BindRepeating(
++        &ProxyMessageHandler::PushState, base::Unretained(this)));
+     web_ui()->RegisterMessageCallback(
+         "crbProxyAction",
+         base::BindRepeating(&ProxyMessageHandler::OnAction,
+@@ -91,6 +93,7 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+   }
+ 
+  private:
++  base::CallbackListSubscription theme_sub_;
+   void PushState() {
+     if (!IsJavascriptAllowed()) {
+       return;
+diff --git a/chrome/browser/crb_containers/sessions_ui.cc b/chrome/browser/crb_containers/sessions_ui.cc
+index 51655cc289..d7efd4fb67 100644
+--- a/chrome/browser/crb_containers/sessions_ui.cc
++++ b/chrome/browser/crb_containers/sessions_ui.cc
+@@ -78,6 +78,8 @@ class SessionsMessageHandler : public content::WebUIMessageHandler,
+ 
+   void RegisterMessages() override {
+     AddRegistryObserver(this);
++    theme_sub_ = RegisterThemeChangedCallback(base::BindRepeating(
++        &SessionsMessageHandler::PushState, base::Unretained(this)));
+     web_ui()->RegisterMessageCallback(
+         "crbAction",
+         base::BindRepeating(&SessionsMessageHandler::OnAction,
+@@ -92,6 +94,7 @@ class SessionsMessageHandler : public content::WebUIMessageHandler,
+   }
+ 
+  private:
++  base::CallbackListSubscription theme_sub_;
+   BrowserWindowInterface* GetTargetBrowser() const {
+     return GetLastActiveBrowserWindowInterfaceWithAnyProfile();
+   }
+diff --git a/chrome/browser/crb_containers/theme_toolbar_button.cc b/chrome/browser/crb_containers/theme_toolbar_button.cc
+new file mode 100644
+index 0000000000..585efd1afd
+--- /dev/null
++++ b/chrome/browser/crb_containers/theme_toolbar_button.cc
+@@ -0,0 +1,136 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/theme_toolbar_button.h"
++
++#include <cmath>
++
++#include "base/functional/bind.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/browser/crb_containers/container_opener.h"
++#include "chrome/browser/crb_containers/m5_store.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "third_party/skia/include/core/SkPath.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/gfx/geometry/point_f.h"
++#include "ui/gfx/geometry/size.h"
++#include "ui/views/accessibility/view_accessibility.h"
++
++namespace crb_containers {
++
++namespace {
++
++constexpr int kButtonSize = 28;
++constexpr float kPi = 3.14159265f;
++
++}  // namespace
++
++ThemeToolbarButton::ThemeToolbarButton(BrowserWindowInterface* browser)
++    : views::Button(base::BindRepeating(&ThemeToolbarButton::OnPressed,
++                                        base::Unretained(this))),
++      browser_(browser) {
++  GetViewAccessibility().SetName(u"Chuyển chế độ Sáng / Tối");
++  UpdateTooltip();
++}
++
++ThemeToolbarButton::~ThemeToolbarButton() = default;
++
++gfx::Size ThemeToolbarButton::CalculatePreferredSize(
++    const views::SizeBounds& /*available_size*/) const {
++  return gfx::Size(kButtonSize, kButtonSize);
++}
++
++bool ThemeToolbarButton::IsCurrentlyDark() const {
++  if (browser_ && browser_->GetProfile()) {
++    const std::string saved = GetM5Config(browser_->GetProfile()->GetPath()).theme;
++    if (saved == "dark") {
++      return true;
++    }
++    if (saved == "light") {
++      return false;
++    }
++  }
++  return GetColorProvider()
++             ? color_utils::IsDark(
++                   GetColorProvider()->GetColor(ui::kColorPrimaryBackground))
++             : false;
++}
++
++void ThemeToolbarButton::UpdateTooltip() {
++  SetTooltipText(IsCurrentlyDark()
++                     ? u"Giao diện: Tối — bấm để chuyển Sáng"
++                     : u"Giao diện: Sáng — bấm để chuyển Tối");
++}
++
++void ThemeToolbarButton::OnThemeChanged() {
++  views::Button::OnThemeChanged();
++  UpdateTooltip();
++  SchedulePaint();
++}
++
++void ThemeToolbarButton::PaintButtonContents(gfx::Canvas* canvas) {
++  const bool is_dark = IsCurrentlyDark();
++  const float cx = static_cast<float>(width()) / 2.0f;
++  const float cy = static_cast<float>(height()) / 2.0f;
++
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  flags.setStyle(cc::PaintFlags::kStroke_Style);
++  flags.setStrokeWidth(1.6f);
++  flags.setStrokeCap(cc::PaintFlags::kRound_Cap);
++
++  if (is_dark) {
++    // Crisp crescent moon icon in dark mode (click switches to light).
++    flags.setColor(SkColorSetRGB(251, 191, 36));
++    flags.setStyle(cc::PaintFlags::kFill_Style);
++    canvas->DrawCircle(gfx::PointF(cx, cy), 6.2f, flags);
++    cc::PaintFlags cut;
++    cut.setAntiAlias(true);
++    cut.setColor(GetColorProvider()
++                     ? GetColorProvider()->GetColor(ui::kColorPrimaryBackground)
++                     : SkColorSetRGB(32, 33, 36));
++    canvas->DrawCircle(gfx::PointF(cx + 3.0f, cy - 2.3f), 5.4f, cut);
++  } else {
++    // Crisp sun icon in light mode (click switches to dark).
++    flags.setColor(SkColorSetRGB(71, 85, 105));
++    canvas->DrawCircle(gfx::PointF(cx, cy), 3.6f, flags);
++    for (int i = 0; i < 8; ++i) {
++      const float ang = static_cast<float>(i) * (kPi / 4.0f);
++      const float dx = std::cos(ang);
++      const float dy = std::sin(ang);
++      canvas->DrawLine(gfx::PointF(cx + dx * 5.6f, cy + dy * 5.6f),
++                       gfx::PointF(cx + dx * 7.6f, cy + dy * 7.6f), flags);
++    }
++  }
++}
++
++void ThemeToolbarButton::OnPressed() {
++  if (!browser_ || !browser_->GetProfile()) {
++    return;
++  }
++  Profile* profile = browser_->GetProfile();
++  const std::string cur = GetM5Config(profile->GetPath()).theme;
++  std::string next_theme;
++  if (cur == "dark") {
++    next_theme = "light";
++  } else if (cur == "light") {
++    next_theme = "dark";
++  } else {
++    next_theme = IsCurrentlyDark() ? "light" : "dark";
++  }
++  SetM5Theme(profile->GetPath(), next_theme);
++  ApplyBrowserColorScheme(profile, next_theme);
++  UpdateTooltip();
++  SchedulePaint();
++}
++
++BEGIN_METADATA(ThemeToolbarButton)
++END_METADATA
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/theme_toolbar_button.h b/chrome/browser/crb_containers/theme_toolbar_button.h
+new file mode 100644
+index 0000000000..1d97566b35
+--- /dev/null
++++ b/chrome/browser/crb_containers/theme_toolbar_button.h
+@@ -0,0 +1,42 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_THEME_TOOLBAR_BUTTON_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_THEME_TOOLBAR_BUTTON_H_
++
++#include "base/memory/raw_ptr.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/controls/button/button.h"
++
++class BrowserWindowInterface;
++
++namespace crb_containers {
++
++// Compact 1-click toolbar button toggling browser-wide Light / Dark mode.
++class ThemeToolbarButton : public views::Button {
++  METADATA_HEADER(ThemeToolbarButton, views::Button)
++
++ public:
++  explicit ThemeToolbarButton(BrowserWindowInterface* browser);
++  ThemeToolbarButton(const ThemeToolbarButton&) = delete;
++  ThemeToolbarButton& operator=(const ThemeToolbarButton&) = delete;
++  ~ThemeToolbarButton() override;
++
++  // views::Button:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override;
++  void PaintButtonContents(gfx::Canvas* canvas) override;
++  void OnThemeChanged() override;
++
++ private:
++  bool IsCurrentlyDark() const;
++  void UpdateTooltip();
++  void OnPressed();
++
++  raw_ptr<BrowserWindowInterface> browser_;
++};
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_THEME_TOOLBAR_BUTTON_H_
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 07b5d73bef..9eeee1dd74 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -109,6 +109,7 @@
+ #include "chrome/browser/ui/views/toolbar/toolbar_button.h"
+ #include "chrome/browser/crb_containers/container_toolbar_button.h"
+ #include "chrome/browser/crb_containers/proxy_toolbar_button.h"
++#include "chrome/browser/crb_containers/theme_toolbar_button.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_controller.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_divider.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_glic_actor_task_icon.h"
+@@ -600,6 +601,8 @@ void ToolbarView::Init() {
+   }
+ 
+   if (!features::IsWebUIAvatarButtonEnabled()) {
++    AddChildView(
++        std::make_unique<crb_containers::ThemeToolbarButton>(browser_));
+     AddChildView(
+         std::make_unique<crb_containers::ProxyToolbarButton>(browser_));
+     AddChildView(
+-- 
+2.55.0.windows.3
+

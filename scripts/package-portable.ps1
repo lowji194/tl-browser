@@ -1,0 +1,83 @@
+﻿param(
+  [string]$ReleaseDir = "D:\cr\src\out\Release",
+  [string]$OutDir = "C:\Users\Admin\.gemini\antigravity\scratch\cr-browser\dist\portable"
+)
+$ErrorActionPreference = "Stop"
+
+if (-not (Test-Path "$ReleaseDir\chrome.exe")) {
+  throw "Không tìm thấy $ReleaseDir\chrome.exe"
+}
+
+if (Test-Path $OutDir) {
+  Remove-Item $OutDir -Recurse -Force
+}
+New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+
+# Required runtime files (no debug PDBs, no personal user-data).
+$items = @(
+  "chrome.exe",
+  "chrome.dll",
+  "chrome_elf.dll",
+  "chrome_100_percent.pak",
+  "chrome_200_percent.pak",
+  "resources.pak",
+  "icudtl.dat",
+  "v8_context_snapshot.bin",
+  "snapshot_blob.bin",
+  "d3dcompiler_47.dll",
+  "libEGL.dll",
+  "libGLESv2.dll",
+  "vk_swiftshader.dll",
+  "vk_swiftshader_icd.json",
+  "vulkan-1.dll",
+  "dxil.dll",
+  "dxcompiler.dll",
+  "chrome_proxy.exe",
+  "chrome_pwa_launcher.exe",
+  "elevation_service.exe",
+  "First Run"
+)
+
+foreach ($name in $items) {
+  $src = Join-Path $ReleaseDir $name
+  if (Test-Path $src) {
+    Copy-Item $src -Destination $OutDir -Force
+  }
+}
+
+foreach ($dirName in @("locales", "MEIPreload", "PrivacySandboxAttestationsPreloaded")) {
+  $srcDir = Join-Path $ReleaseDir $dirName
+  if (Test-Path $srcDir) {
+    Copy-Item $srcDir -Destination (Join-Path $OutDir $dirName) -Recurse -Force
+  }
+}
+
+# Portable launcher strictly bound to its own local user-data folder.
+$launcher = @'
+@echo off
+setlocal
+set "APP_DIR=%~dp0"
+set "DATA_DIR=%APP_DIR%user-data"
+if not exist "%DATA_DIR%" mkdir "%DATA_DIR%"
+start "" "%APP_DIR%chrome.exe" --user-data-dir="%DATA_DIR%" --no-first-run --no-default-browser-check %*
+'@
+Set-Content -Path (Join-Path $OutDir "run-portable.cmd") -Value $launcher -Encoding ASCII
+
+# Generate SHA-256 manifest for package integrity verification.
+$manifest = @()
+Get-ChildItem $OutDir -Recurse -File | ForEach-Object {
+  $rel = $_.FullName.Substring($OutDir.Length + 1).Replace('\', '/')
+  $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
+  $manifest += [PSCustomObject]@{ path = $rel; size = $_.Length; sha256 = $hash }
+}
+$meta = [PSCustomObject]@{
+  created_at = (Get-Date).ToString("o")
+  chromium_base = "159.0.8154.113"
+  schema_version = 4
+  file_count = $manifest.Count
+  files = $manifest
+}
+$meta | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $OutDir "manifest-sha256.json") -Encoding UTF8
+
+$totalMb = [math]::Round(((Get-ChildItem $OutDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
+Write-Output "PORTABLE_READY=$OutDir FILES=$($manifest.Count) SIZE_MB=$totalMb"

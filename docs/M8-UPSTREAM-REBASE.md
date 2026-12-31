@@ -1,0 +1,49 @@
+# M8 — Bảo trì upstream & Quy trình Rebase Chromium
+
+## 1. Mốc nền hiện tại
+- **Chromium pinned tag:** `159.0.8154.113`
+- **Base commit (`D:\cr\src`):** `d5259508ce2741a8a95a777bc5322901f84ffbf2`
+- **Nhánh phát triển:** `crb/159-m3`
+- **Thư mục mã riêng:** `chrome/browser/crb_containers/` (chiếm >95% tổng mã tùy chỉnh)
+
+## 2. Danh sách tệp upstream bị chạm (tối thiểu để dễ rebase)
+
+| Tệp upstream | Mục đích móc nối |
+|---|---|
+| `chrome/browser/BUILD.gn` | Thêm dep `//chrome/browser/crb_containers` |
+| `chrome/browser/chrome_content_browser_client.cc` | 3 dòng gọi `ShieldProxyingURLLoaderFactory::MaybeProxyRequest` |
+| `chrome/browser/net/profile_network_context_service.cc` | Áp dụng proxy riêng + danh sách ngoại lệ cho từng phiên cô lập |
+| `chrome/browser/ui/navigator/BUILD.gn` & `browser_navigator.cc` | Móc chuyển hướng tự động theo `Quy tắc` |
+| `chrome/browser/ui/startup/startup_browser_creator_impl.cc` | Áp proxy chính, theme Sáng/Tối, MCP (mặc định tắt) và khôi phục tab phiên |
+| `chrome/browser/ui/tab_ui_helper.cc` | Gắn emoji nhận diện trước tiêu đề tab strip (không sửa DOM) |
+| `chrome/browser/ui/views/location_bar/location_bar_view.{h,cc}` | Gắn `SessionChipView` phẳng kiểu GPM |
+| `chrome/browser/ui/views/tabs/tab.cc` | Vạch màu 3px trên đỉnh tab phiên |
+| `chrome/browser/ui/views/toolbar/toolbar_view.cc` | Gắn 3 nút: `ThemeToolbarButton`, `ProxyToolbarButton`, `ContainerToolbarButton` |
+| `chrome/browser/ui/webui/chrome_web_ui_configs.cc` | Đăng ký `crb-sessions`, `crb-proxy`, `crb-mcp`, `crb-home`, `crb-shield`, `crb-cookies`, `crb-memory` |
+| `chrome/common/chrome_switches.h` | Cờ CLI kiểm thử `--crb-*` |
+
+## 3. Danh sách Patchset (`patches/`)
+1. `0001-feat-m3-MultiSession-parity-emoji-only-tabs-Automati.patch`
+2. `0002-feat-m3-remove-default-personal-session-and-add-laye.patch`
+3. `0003-feat-m3-1-row-proxy-modes-HTTP-SOCKS5-auth-bridge-IP.patch`
+4. `0004-feat-m4-native-MCP-CDP-bridge-live-network-listener-.patch`
+5. `0005-feat-m5-neutral-brand-config-Light-Dark-home-native-.patch`
+6. `0006-feat-m5-browser-wide-Light-Dark-Auto-theme-via-Theme.patch`
+7. `0007-feat-m6-conservative-tab-memory-manager-with-draft-m.patch`
+8. `0008-feat-m5-1-click-toolbar-theme-toggle-button-and-live.patch`
+
+## 4. Quy trình nâng phiên bản Chromium mới
+1. **Sao lưu dữ liệu:** Chạy `scripts/snapshot-profile.ps1 -Mode backup`.
+2. **Fetch tag mới & tạo nhánh:** `git fetch origin tag <new-tag> && git checkout -b crb/<new-ver> <new-tag> && gclient sync -D`.
+3. **Áp patch tuần tự:** `git am patches/000*.patch` (nếu xung đột thường chỉ nằm ở 1–2 dòng `#include` trong các tệp upstream ở bảng mục 2).
+4. **Build release:** `scripts/build-chromium.ps1 -Config release -Target chrome`.
+5. **Chạy trọn bộ hồi quy:**
+   - `verify-m2-containers.cjs` (7/7)
+   - `verify-m3-complete.cjs` (7/7)
+   - `verify-automation.cjs` (5/5)
+   - `verify-separated-proxy.cjs` (3/3)
+   - `verify-default-logo.cjs` (3/3)
+   - `verify-m4-mcp.cjs` (9/9)
+   - `verify-m5.cjs` (3/3)
+   - `verify-m6.cjs` (3/3 lượt)
+6. **Kiểm tra đặc biệt khi nâng bản:** Xác nhận lại `DevToolsAgentHost::GetOrCreateFor` (M4), `ThemeService::SetBrowserColorScheme` (M5), `TabLifecycleUnitExternal::DiscardTab` (M6) và `StoragePartition::ClearData` (M3).

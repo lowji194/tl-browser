@@ -1,0 +1,43 @@
+{
+  "started_at": "2026-12-31T09:36:47.274Z",
+  "tests": {
+    "toolbarThemeToggle": {
+      "ok": true,
+      "capLight": "SAVED",
+      "capDark": "SAVED",
+      "clickToDark": "INVOKED",
+      "m5DarkTheme": "dark",
+      "homeDarkState": {
+        "attr": "dark",
+        "mediaDark": false
+      },
+      "shieldDarkAttr": "dark",
+      "clickToLight": "INVOKED",
+      "m5LightTheme": "light",
+      "homeLightState": {
+        "attr": "light",
+        "mediaDark": false
+      },
+      "shieldLightAttr": "light"
+    },
+    "ruleAutoRouting": {
+      "ok": true,
+      "omniStatus": "SUBMITTED",
+      "snapExists": true,
+      "tabsCount": 1,
+      "tabsSample": [
+        {
+          "active": true,
+          "container_id": "shop2",
+          "url": "http://127.0.0.1:19495/from-rule"
+        }
+      ]
+    },
+    "altTAccelerator": {
+      "ok": false,
+      "status": "FOCUS_BLOCKED"
+    }
+  },
+  "errors": [],
+  "finished_at": "2026-12-31T09:36:59.796Z"
+}
