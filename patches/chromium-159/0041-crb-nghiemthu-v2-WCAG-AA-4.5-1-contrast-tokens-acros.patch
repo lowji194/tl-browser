@@ -1,0 +1,248 @@
+From 792b1f227be54272b38b016ea6e0ae139e83a12d Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 00:21:56 +0700
+Subject: [PATCH] crb: /nghiemthu v2 WCAG AA 4.5:1 contrast tokens across all
+ WebUI pages
+
+---
+ chrome/browser/crb_containers/brand_config.h    | 17 ++++++++++-------
+ chrome/browser/crb_containers/ext_manager_ui.cc |  6 +++---
+ chrome/browser/crb_containers/m5_home_ui.cc     |  2 +-
+ .../browser/crb_containers/proxy_webui_assets.h | 17 ++++++++++-------
+ .../crb_containers/sessions_webui_assets.h      |  6 +++---
+ chrome/browser/crb_containers/sidebar_ui.cc     |  9 ++++++---
+ 6 files changed, 33 insertions(+), 24 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/brand_config.h b/chrome/browser/crb_containers/brand_config.h
+index c18cf9cb50..62e50319fa 100644
+--- a/chrome/browser/crb_containers/brand_config.h
++++ b/chrome/browser/crb_containers/brand_config.h
+@@ -50,9 +50,10 @@ inline constexpr char kSharedThemeCss[] = R"CSS(
+   --border-input: #cbd2db;
+   --text: #111827;
+   --text-2: #374151;
+-  --muted: #6b7280;
++  --muted: #4b5563;
+   --accent: #2563eb;
+   --accent-hover: #1d4ed8;
++  --accent-text: #1d4ed8;
+   --accent-soft: #eff6ff;
+   --accent-ring: rgba(37, 99, 235, 0.16);
+   --green: #059669;
+@@ -60,8 +61,8 @@ inline constexpr char kSharedThemeCss[] = R"CSS(
+   --green-soft: #ecfdf5;
+   --amber: #d97706;
+   --amber-soft: #fffbeb;
+-  --red: #dc2626;
+-  --red-hover: #b91c1c;
++  --red: #b91c1c;
++  --red-hover: #991b1b;
+   --red-soft: #fef2f2;
+   --shadow: 0 1px 2px rgba(17, 24, 39, 0.05);
+ }
+@@ -76,8 +77,9 @@ inline constexpr char kSharedThemeCss[] = R"CSS(
+     --text: #f3f4f6;
+     --text-2: #d1d5db;
+     --muted: #9ca3af;
+-    --accent: #3b82f6;
+-    --accent-hover: #2563eb;
++    --accent: #2563eb;
++    --accent-hover: #1d4ed8;
++    --accent-text: #93c5fd;
+     --accent-soft: rgba(59, 130, 246, 0.16);
+     --accent-ring: rgba(59, 130, 246, 0.28);
+     --green: #10b981;
+@@ -101,8 +103,9 @@ inline constexpr char kSharedThemeCss[] = R"CSS(
+   --text: #f3f4f6;
+   --text-2: #d1d5db;
+   --muted: #9ca3af;
+-  --accent: #3b82f6;
+-  --accent-hover: #2563eb;
++  --accent: #2563eb;
++  --accent-hover: #1d4ed8;
++  --accent-text: #93c5fd;
+   --accent-soft: rgba(59, 130, 246, 0.16);
+   --accent-ring: rgba(59, 130, 246, 0.28);
+   --green: #10b981;
+diff --git a/chrome/browser/crb_containers/ext_manager_ui.cc b/chrome/browser/crb_containers/ext_manager_ui.cc
+index 1a05744742..b006180046 100644
+--- a/chrome/browser/crb_containers/ext_manager_ui.cc
++++ b/chrome/browser/crb_containers/ext_manager_ui.cc
+@@ -135,11 +135,11 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+ .name { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .meta { display: flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 10.5px; color: var(--muted); }
+ .tag { padding: 1px 6px; border-radius: 5px; font-weight: 600; font-size: 10px; }
+-.tag-builtin { background: rgba(37,99,235,0.14); color: var(--accent); }
++.tag-builtin { background: rgba(37,99,235,0.14); color: var(--accent-text); }
+ .tag-dev { background: rgba(217,119,6,0.16); color: #b45309; }
+ .pin-btn, .more-btn { width: 26px; height: 26px; border-radius: 7px; border: none; background: transparent; color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+ .pin-btn:hover, .more-btn:hover { background: var(--surface-subtle); color: var(--text); }
+-.pin-btn.pinned { color: var(--accent); }
++.pin-btn.pinned { color: var(--accent-text); }
+ .switch { position: relative; width: 34px; height: 19px; flex-shrink: 0; display: inline-block; }
+ .switch input { opacity: 0; width: 0; height: 0; }
+ .slider { position: absolute; inset: 0; border-radius: 999px; background: #cbd5e1; transition: 150ms; cursor: pointer; }
+@@ -148,7 +148,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+ .switch input:checked + .slider::before { transform: translateX(15px); }
+ .switch input:disabled + .slider { opacity: 0.45; cursor: not-allowed; }
+ .foot { padding: 8px 12px; background: var(--surface); border-top: 1px solid var(--border); flex-shrink: 0; text-align: center; }
+-.foot-link { border: none; background: transparent; color: var(--accent); font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; padding: 3px 8px; border-radius: 6px; }
++.foot-link { border: none; background: transparent; color: var(--accent-text); font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; padding: 3px 8px; border-radius: 6px; }
+ .foot-link:hover { background: rgba(37,99,235,0.1); }
+ .menu { position: fixed; display: none; flex-direction: column; min-width: 158px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 4px; box-shadow: 0 10px 26px rgba(0,0,0,0.22); z-index: 99; }
+ .menu.open { display: flex; }
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index cdbaadb20e..84b921d163 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -158,7 +158,7 @@ inline constexpr char kHomeCss[] = R"CSS(
+   --home-border-strong: #cbd5e1;
+   --home-text: #0f172a;
+   --home-text-2: #334155;
+-  --home-muted: #64748b;
++  --home-muted: #475569;
+   --home-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.04);
+   --home-shadow-hover: 0 6px 18px rgba(15, 23, 42, 0.08);
+   --home-accent: #2563eb;
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index dded9dcf7f..54d09cb9b6 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -207,9 +207,10 @@ inline constexpr char kProxyCss[] = R"CSS(
+   --border-hover: #94a3b8;
+   --text: #0f172a;
+   --text-secondary: #334155;
+-  --muted: #64748b;
++  --muted: #475569;
+   --blue: #2563eb;
+   --blue-hover: #1d4ed8;
++  --blue-text: #1d4ed8;
+   --blue-soft: #eff6ff;
+   --blue-ring: rgba(37, 99, 235, 0.16);
+   --green: #059669;
+@@ -238,8 +239,9 @@ inline constexpr char kProxyCss[] = R"CSS(
+     --text: #f1f5f9;
+     --text-secondary: #cbd5e1;
+     --muted: #94a3b8;
+-    --blue: #3b82f6;
+-    --blue-hover: #2563eb;
++    --blue: #2563eb;
++    --blue-hover: #1d4ed8;
++    --blue-text: #93c5fd;
+     --blue-soft: rgba(59, 130, 246, 0.15);
+     --blue-ring: rgba(59, 130, 246, 0.28);
+     --green: #10b981;
+@@ -268,8 +270,9 @@ inline constexpr char kProxyCss[] = R"CSS(
+   --text: #f1f5f9;
+   --text-secondary: #cbd5e1;
+   --muted: #94a3b8;
+-  --blue: #3b82f6;
+-  --blue-hover: #2563eb;
++  --blue: #2563eb;
++  --blue-hover: #1d4ed8;
++  --blue-text: #93c5fd;
+   --blue-soft: rgba(59, 130, 246, 0.15);
+   --blue-ring: rgba(59, 130, 246, 0.28);
+   --green: #10b981;
+@@ -327,7 +330,7 @@ body { display: flex; justify-content: center; align-items: flex-start; }
+   border-radius: 8px; font-family: var(--font-ui); font-size: 12.5px; font-weight: 500;
+   cursor: pointer;
+ }
+-.tab-btn.active { background: var(--surface); color: var(--blue); font-weight: 600; box-shadow: var(--shadow-xs); }
++.tab-btn.active { background: var(--surface); color: var(--blue-text); font-weight: 600; box-shadow: var(--shadow-xs); }
+ 
+ .content { flex: 1; overflow-y: auto; padding: 0 12px 14px; display: flex; flex-direction: column; }
+ .panel { display: none; }
+@@ -605,7 +608,7 @@ select {
+ .detail-empty-hint { color: var(--muted); font-weight: 500; }
+ .copy-full-btn {
+   width: 100%; height: 32px; border: 1px dashed var(--border-input);
+-  border-radius: 9px; background: var(--surface); color: var(--blue);
++  border-radius: 9px; background: var(--surface); color: var(--blue-text);
+   font-family: var(--font-ui); font-size: 12px; font-weight: 600;
+   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+   cursor: pointer; transition: background 120ms ease, border-color 120ms ease;
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index df03ef1433..546e907e20 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -340,7 +340,7 @@ inline constexpr char kSessionsCss[] = R"CSS(
+   --border-hover: #94a3b8;
+   --text: #111827;
+   --text-secondary: #374151;
+-  --muted: #6b7280;
++  --muted: #4b5563;
+   --accent: #2563eb;
+   --accent-text: #1d4ed8;
+   --accent-soft: #eff6ff;
+@@ -366,7 +366,7 @@ inline constexpr char kSessionsCss[] = R"CSS(
+     --text: #f3f4f6;
+     --text-secondary: #d1d5db;
+     --muted: #9ca3af;
+-    --accent: #3b82f6;
++    --accent: #2563eb;
+     --accent-text: #93c5fd;
+     --accent-soft: rgba(59, 130, 246, 0.16);
+     --accent-ring: rgba(59, 130, 246, 0.28);
+@@ -389,7 +389,7 @@ inline constexpr char kSessionsCss[] = R"CSS(
+   --text: #f3f4f6;
+   --text-secondary: #d1d5db;
+   --muted: #9ca3af;
+-  --accent: #3b82f6;
++  --accent: #2563eb;
+   --accent-text: #93c5fd;
+   --accent-soft: rgba(59, 130, 246, 0.16);
+   --accent-ring: rgba(59, 130, 246, 0.28);
+diff --git a/chrome/browser/crb_containers/sidebar_ui.cc b/chrome/browser/crb_containers/sidebar_ui.cc
+index c66f1c1822..e1019a399f 100644
+--- a/chrome/browser/crb_containers/sidebar_ui.cc
++++ b/chrome/browser/crb_containers/sidebar_ui.cc
+@@ -92,9 +92,10 @@ inline constexpr char kSidebarCss[] = R"CSS(
+   --surface: #f8fafc;
+   --border: #e2e8f0;
+   --text: #0f172a;
+-  --muted: #64748b;
++  --muted: #475569;
+   --blue: #2563eb;
+   --blue-hover: #1d4ed8;
++  --blue-text: #1d4ed8;
+   --green: #059669;
+   --red: #dc2626;
+   --switch-off: #cbd5e1;
+@@ -106,6 +107,7 @@ inline constexpr char kSidebarCss[] = R"CSS(
+     --border: #2e3545;
+     --text: #f1f5f9;
+     --muted: #94a3b8;
++    --blue-text: #93c5fd;
+     --switch-off: #334155;
+   }
+ }
+@@ -115,6 +117,7 @@ inline constexpr char kSidebarCss[] = R"CSS(
+   --border: #2e3545;
+   --text: #f1f5f9;
+   --muted: #94a3b8;
++  --blue-text: #93c5fd;
+   --switch-off: #334155;
+ }
+ * { box-sizing: border-box; }
+@@ -130,7 +133,7 @@ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--tex
+ .section { display: flex; flex-direction: column; gap: 6px; }
+ .sec-head { display: flex; align-items: center; justify-content: space-between; }
+ .sec-title { font-size: 12.5px; font-weight: 700; color: var(--text); }
+-.count-pill { font-size: 11px; font-weight: 700; color: var(--blue); background: rgba(37,99,235,0.12); padding: 1px 7px; border-radius: 999px; }
++.count-pill { font-size: 11px; font-weight: 700; color: var(--blue-text); background: rgba(37,99,235,0.14); padding: 1px 7px; border-radius: 999px; }
+ .suggest-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+ .sg-btn { border: 1px solid transparent; background: transparent; border-radius: 10px; padding: 5px 2px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: var(--text); cursor: pointer; font-family: var(--font-ui); font-size: 11px; transition: background 120ms; }
+ .sg-btn:hover { background: var(--surface); border-color: var(--border); }
+@@ -147,7 +150,7 @@ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--tex
+ .site-meta strong { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .site-meta small { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .ua-btn { height: 23px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 10.5px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
+-.ua-btn.desktop { border-color: rgba(37,99,235,0.4); background: rgba(37,99,235,0.12); color: var(--blue); }
++.ua-btn.desktop { border-color: rgba(59,130,246,0.45); background: rgba(59,130,246,0.18); color: var(--blue-text); }
+ .ico-btn { width: 23px; height: 23px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; padding: 0; }
+ .ico-btn:hover { border-color: var(--blue); color: var(--blue); }
+ .ico-btn.del:hover { border-color: var(--red); color: var(--red); }
+-- 
+2.55.0.windows.3
+
