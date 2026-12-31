@@ -1,0 +1,64 @@
+From f026e57ea0277251b9880d0a45e00213f61681d5 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 21:52:21 +0700
+Subject: [PATCH] crb: remove EyeDropper row from chrome://crb-shield/
+
+---
+ chrome/browser/crb_containers/m5_shield_ui.cc | 23 +------------------
+ 1 file changed, 1 insertion(+), 22 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/m5_shield_ui.cc b/chrome/browser/crb_containers/m5_shield_ui.cc
+index 81be04a292..e2caa691a6 100644
+--- a/chrome/browser/crb_containers/m5_shield_ui.cc
++++ b/chrome/browser/crb_containers/m5_shield_ui.cc
+@@ -98,13 +98,6 @@ inline constexpr char kShieldHtml[] = R"HTML(<!doctype html>
+         <div><strong>Định dạng JSON tự động</strong><small>Tô màu và căn lề dễ đọc khi mở tệp hoặc API JSON</small></div>
+         <span class="switch"><input type="checkbox" data-flag="json_prettifier"><span class="slider"></span></span>
+       </label>
+-      <div class="row">
+-        <div><strong>Lấy màu màn hình</strong><small>Chọn bất kỳ điểm màu nào trên màn hình để sao chép mã HEX</small></div>
+-        <button type="button" id="btn-eyedrop" class="tool-btn">
+-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+-          <span id="picked-color">Chọn màu</span>
+-        </button>
+-      </div>
+     </div>
+ 
+     <div class="card card-red">
+@@ -162,13 +155,11 @@ body { margin: 0; min-height: 100vh; font-family: var(--font-ui); font-size: 13p
+ .add-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+ input[type="text"] { height: 34px; border: 1px solid var(--border-input); border-radius: 8px; padding: 0 11px; background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; outline: none; }
+ input[type="text"]:focus { border-color: var(--accent); }
+-.primary, .danger-btn, .tool-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border: none; border-radius: 8px; font-family: var(--font-ui); font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
++.primary, .danger-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border: none; border-radius: 8px; font-family: var(--font-ui); font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+ .primary { background: var(--accent); color: #fff; }
+ .primary:hover { background: var(--accent-hover); }
+ .danger-btn { background: #dc2626; color: #fff; }
+ .danger-btn:hover { background: #b91c1c; }
+-.tool-btn { background: rgba(124,58,237,0.12); color: #7c3aed; border: 1px solid rgba(124,58,237,0.3); }
+-.tool-btn:hover { background: rgba(124,58,237,0.2); }
+ .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+ .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--surface-subtle); border: 1px solid var(--border); font-size: 12px; }
+ .chip.blocked { background: rgba(220,38,38,0.1); border-color: rgba(220,38,38,0.3); color: #dc2626; }
+@@ -222,18 +213,6 @@ document.getElementById("bl-form").onsubmit = (e) => {
+   if (h) send("block_domain", { host: h, block: true });
+   document.getElementById("bl-host").value = "";
+ };
+-document.getElementById("btn-eyedrop").onclick = async () => {
+-  const lbl = document.getElementById("picked-color");
+-  if (!("EyeDropper" in window)) { lbl.textContent = "Không hỗ trợ"; return; }
+-  try {
+-    const r = await new EyeDropper().open();
+-    if (r && r.sRGBHex) {
+-      await navigator.clipboard?.writeText(r.sRGBHex);
+-      lbl.textContent = r.sRGBHex + " ✓";
+-      setTimeout(() => { lbl.textContent = "Chọn màu"; }, 3000);
+-    }
+-  } catch {}
+-};
+ send("get_state");
+ )JS";
+ 
+-- 
+2.55.0.windows.3
+
