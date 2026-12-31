@@ -1,0 +1,175 @@
+From 78683df904de352dc209aa2bdc665b10017b25ff Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 19:02:58 +0700
+Subject: [PATCH] feat(ui,sync): show profile avatar badge on taskbar icon even
+ for 1 profile, update Desktop OAuth Client ID
+
+---
+ chrome/browser/crb_containers/brand_config.h  |  2 +-
+ .../profiles/profile_avatar_icon_util.cc      | 16 +++++
+ .../browser_desktop_window_tree_host_win.cc   | 67 ++++++++++++-------
+ 3 files changed, 61 insertions(+), 24 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/brand_config.h b/chrome/browser/crb_containers/brand_config.h
+index b2d04ddd9e..b896418593 100644
+--- a/chrome/browser/crb_containers/brand_config.h
++++ b/chrome/browser/crb_containers/brand_config.h
+@@ -21,7 +21,7 @@ inline constexpr char kSearchPlaceholder[] = "Tìm kiếm trên Google hoặc nh
+ #include "chrome/browser/crb_containers/oauth_local_secret.h"
+ #endif
+ inline constexpr char kGoogleOAuthClientId[] =
+-    "1023116484543-biht9c0f9nst3i6uv383gsnn3ccj8abn.apps.googleusercontent.com";
++    "1023116484543-cl5mpb545avc0q1gv1pjob0qbvjd09cf.apps.googleusercontent.com";
+ #ifdef CRB_GOOGLE_OAUTH_CLIENT_SECRET
+ inline constexpr char kGoogleOAuthClientSecret[] =
+     CRB_GOOGLE_OAUTH_CLIENT_SECRET;
+diff --git a/chrome/browser/profiles/profile_avatar_icon_util.cc b/chrome/browser/profiles/profile_avatar_icon_util.cc
+index 8890ac2cb5..5b4781059a 100644
+--- a/chrome/browser/profiles/profile_avatar_icon_util.cc
++++ b/chrome/browser/profiles/profile_avatar_icon_util.cc
+@@ -1208,8 +1208,24 @@ SkBitmap GetBadgedWinIconBitmapForAvatar(const SkBitmap& app_icon_bitmap,
+   const SkRRect clip_circle = SkRRect::MakeOval(
+       SkRect::MakeXYWH(cutout_left, cutout_top, cutout_size, cutout_size));
+ 
++  offscreen_canvas.save();
+   offscreen_canvas.clipRRect(clip_circle, true);
+   offscreen_canvas.drawImage(sk_icon.asImage(), icon_left, icon_top);
++  offscreen_canvas.restore();
++
++  // Crisp subtle white ring around the circular avatar badge so it reads
++  // cleanly over both light and dark Windows taskbar backgrounds.
++  SkPaint ring_paint;
++  ring_paint.setAntiAlias(true);
++  ring_paint.setStyle(SkPaint::kStroke_Style);
++  ring_paint.setStrokeWidth(
++      std::max(1.25f, static_cast<float>(app_icon_bitmap.width()) / 32.0f));
++  ring_paint.setColor(SK_ColorWHITE);
++  SkRect ring_rect =
++      SkRect::MakeXYWH(cutout_left, cutout_top, cutout_size, cutout_size);
++  const float inset = ring_paint.getStrokeWidth() / 2.0f;
++  ring_rect.inset(inset, inset);
++  offscreen_canvas.drawOval(ring_rect, ring_paint);
+   return badged_bitmap;
+ }
+ #endif  // BUILDFLAG(IS_WIN)
+diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
+index 234e7a390a..057137eda6 100644
+--- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
++++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
+@@ -19,6 +19,7 @@
+ #include "base/task/thread_pool.h"
+ #include "base/win/windows_version.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/crb_containers/sync_status.h"
+ #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+ #include "chrome/browser/profiles/profile_avatar_icon_util.h"
+ #include "chrome/browser/profiles/profile_manager.h"
+@@ -52,6 +53,28 @@
+ #include "ui/gfx/win/msg_util.h"
+ #include "ui/views/controls/menu/native_menu_win.h"
+ 
++namespace {
++
++bool ShouldBadgeWindowForProfile(Profile* profile) {
++  if (!profile || !g_browser_process || !g_browser_process->profile_manager()) {
++    return false;
++  }
++  ProfileAttributesStorage& storage =
++      g_browser_process->profile_manager()->GetProfileAttributesStorage();
++  if (storage.GetNumberOfProfiles() > 1) {
++    return true;
++  }
++  ProfileAttributesEntry* entry =
++      storage.GetProfileAttributesWithPath(profile->GetPath());
++  if (entry && entry->IsUsingGAIAPicture()) {
++    return true;
++  }
++  return crb_containers::GetActiveSyncIdentity(profile->GetPath())
++      .has_avatar_file;
++}
++
++}  // namespace
++
+ class VirtualDesktopHelper
+     : public base::RefCountedDeleteOnSequence<VirtualDesktopHelper> {
+  public:
+@@ -398,12 +421,10 @@ void BrowserDesktopWindowTreeHostWin::HandleCreate() {
+       BrowserWindowPropertyManager::CreateBrowserWindowPropertyManager(
+           browser_view_, GetHWND());
+ 
+-  // Use the profile icon as the browser window icon, if there is more
+-  // than one profile. This makes alt-tab preview tabs show the profile-specific
+-  // icon in the multi-profile case.
+-  if (g_browser_process->profile_manager()
+-          ->GetProfileAttributesStorage()
+-          .GetNumberOfProfiles() > 1) {
++  // Use the profile icon as the browser window icon when there is more than one
++  // profile, OR when the active profile has a real Google/GitHub avatar photo
++  // (matching the circular profile badge shown on the taskbar icon).
++  if (ShouldBadgeWindowForProfile(browser_view_->browser()->GetProfile())) {
+     SetWindowIcon(/*badged=*/true);
+   }
+ }
+@@ -561,15 +582,10 @@ void BrowserDesktopWindowTreeHostWin::ClientDestroyedWidget() {
+ 
+ void BrowserDesktopWindowTreeHostWin::OnProfileAvatarChanged(
+     const base::FilePath& profile_path) {
+-  // If we're currently badging the window icon (>1 available profile),
+-  // and this window's profile's avatar changed, update the window icon.
+   CHECK(browser_view_);
+-  if (browser_view_->browser()->GetProfile()->GetPath() == profile_path &&
+-      g_browser_process->profile_manager()
+-              ->GetProfileAttributesStorage()
+-              .GetNumberOfProfiles() > 1) {
+-    // If we went from 1 to 2 profiles, window icons should be badged.
+-    SetWindowIcon(/*badged=*/true);
++  Profile* profile = browser_view_->browser()->GetProfile();
++  if (profile->GetPath() == profile_path) {
++    SetWindowIcon(/*badged=*/ShouldBadgeWindowForProfile(profile));
+   }
+ }
+ 
+@@ -585,10 +601,8 @@ void BrowserDesktopWindowTreeHostWin::OnProfileAdded(
+ void BrowserDesktopWindowTreeHostWin::OnProfileWasRemoved(
+     const base::FilePath& profile_path,
+     const std::u16string& profile_name) {
+-  if (g_browser_process->profile_manager()
+-          ->GetProfileAttributesStorage()
+-          .GetNumberOfProfiles() == 1) {
+-    // If we went from 2 profiles to 1, window icons should not be badged.
++  CHECK(browser_view_);
++  if (!ShouldBadgeWindowForProfile(browser_view_->browser()->GetProfile())) {
+     SetWindowIcon(/*badged=*/false);
+   }
+ }
+@@ -641,15 +655,22 @@ void BrowserDesktopWindowTreeHostWin::SetWindowIcon(bool badged) {
+   HICON icon = nullptr;
+   if (badged) {
+     CHECK(browser_view_);
+-    badged_icon_ = IconUtil::CreateHICONFromSkBitmap(
+-        GetBadgedIconBitmapForProfile(browser_view_->browser()->GetProfile()));
+-    icon = badged_icon_.get();
++    SkBitmap bmp =
++        GetBadgedIconBitmapForProfile(browser_view_->browser()->GetProfile());
++    if (!bmp.drawsNothing()) {
++      badged_icon_ = IconUtil::CreateHICONFromSkBitmap(bmp);
++      icon = badged_icon_.get();
++    } else {
++      icon = GetAppIcon();
++    }
+   } else {
+     icon = GetAppIcon();
+   }
+-  SendMessage(GetHWND(), WM_SETICON, ICON_SMALL,
+-              reinterpret_cast<LPARAM>(icon));
+   SendMessage(GetHWND(), WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
++  // Keep ICON_SMALL as the clean app icon so tab/titlebar stays uncluttered,
++  // while Windows Taskbar & Alt-Tab display the crisp circular avatar badge.
++  SendMessage(GetHWND(), WM_SETICON, ICON_SMALL,
++              reinterpret_cast<LPARAM>(GetAppIcon()));
+ }
+ 
+ void BrowserDesktopWindowTreeHostWin::ShowViewsSystemMenuAtDefaultLocation() {
+-- 
+2.55.0.windows.3
+
