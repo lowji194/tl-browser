@@ -1,0 +1,6 @@
+=== GN GEN (release / d5259508ce2741a8a95a777bc5322901f84ffbf2) ===
+Done. Made 37230 targets from 5132 files in 10715ms
+=== AUTONINJA chrome (release / incremental) ===
+Run `siso ps -C out\Release` in another terminal to see build status.
+Detected AI agent env (ANTIGRAVITY_AGENT). Prepending --quiet --batch=false --heartbeat_period=30s to improve latency and reduce context pollution. User-supplied flags take precedence.
+The build has finished successfully.

@@ -1,0 +1,759 @@
+From 258eacb905aa31ed9a50b9a500180df27b1e367e Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 13:21:30 +0700
+Subject: [PATCH] feat(m2): add crb_host single-window 3-profile prototype
+ (--crb-multi-profile-host)
+
+---
+ chrome/browser/ui/startup/BUILD.gn            |   1 +
+ .../ui/startup/startup_browser_creator.cc     |  10 +
+ .../startup/startup_browser_creator_impl.cc   |  11 +
+ chrome/browser/ui/views/crb_host/BUILD.gn     |  35 ++
+ .../views/crb_host/multi_profile_host_win.cc  | 568 ++++++++++++++++++
+ .../views/crb_host/multi_profile_host_win.h   |  25 +
+ chrome/common/chrome_switches.h               |  11 +
+ 7 files changed, 661 insertions(+)
+ create mode 100644 chrome/browser/ui/views/crb_host/BUILD.gn
+ create mode 100644 chrome/browser/ui/views/crb_host/multi_profile_host_win.cc
+ create mode 100644 chrome/browser/ui/views/crb_host/multi_profile_host_win.h
+
+diff --git a/chrome/browser/ui/startup/BUILD.gn b/chrome/browser/ui/startup/BUILD.gn
+index 8318ebe4be..b4c2438053 100644
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -364,6 +364,7 @@ source_set("impl") {
+     ]
+     deps += [
+       "//chrome/browser/signin:signin_promo",
++      "//chrome/browser/ui/views/crb_host",
+       "//chrome/browser/ui/webui:chrome_web_contents_handler",
+       "//chrome/credential_provider/common:common_constants",
+     ]
+diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
+index 3d036df0ca..4ede4223ad 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator.cc
+@@ -74,6 +74,9 @@
+ #include "chrome/browser/ui/startup/startup_tab_provider.h"
+ #include "chrome/browser/ui/startup/startup_types.h"
+ #include "chrome/browser/ui/startup/web_app_startup_utils.h"
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/ui/views/crb_host/multi_profile_host_win.h"
++#endif  // BUILDFLAG(IS_WIN)
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/web_applications/web_app_ui_manager_impl.h"
+ #include "chrome/browser/web_applications/web_app_ui_manager.h"
+@@ -835,6 +838,13 @@ void StartupBrowserCreator::LaunchBrowserForLastProfiles(
+            base::NotFatalUntil::M162);
+ 
+   Profile* profile = profile_info.profile;
++#if BUILDFLAG(IS_WIN)
++  if (command_line.HasSwitch(switches::kCrbMultiProfileHost)) {
++    profile_diff_recorder.AbandonRecording();
++    crb_host::LaunchMultiProfileHost(profile, command_line);
++    return;
++  }
++#endif  // BUILDFLAG(IS_WIN)
+   // On Windows, when chrome is launched by notification activation where the
+   // kNotificationLaunchId switch is used, always use `profile` which contains
+   // the profile id extracted from the notification launch id.
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+index 76fae29e58..9e813cbe3e 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -98,6 +98,10 @@
+ #include "chrome/browser/ui/webui/whats_new/whats_new_fetcher.h"
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+ 
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/ui/views/crb_host/multi_profile_host_win.h"
++#endif  // BUILDFLAG(IS_WIN)
++
+ namespace {
+ 
+ // Utility functions ----------------------------------------------------------
+@@ -261,6 +265,13 @@ void StartupBrowserCreatorImpl::Launch(
+   CHECK(profile, base::NotFatalUntil::M162);
+   profile_ = profile;
+ 
++#if BUILDFLAG(IS_WIN)
++  if (command_line_->HasSwitch(switches::kCrbMultiProfileHost)) {
++    crb_host::LaunchMultiProfileHost(profile_, *command_line_);
++    return;
++  }
++#endif
++
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+   // Check for DSE integrity if flag is enabled.
+   if (base::FeatureList::IsEnabled(features::kDseIntegrity)) {
+diff --git a/chrome/browser/ui/views/crb_host/BUILD.gn b/chrome/browser/ui/views/crb_host/BUILD.gn
+new file mode 100644
+index 0000000000..61d73043b7
+--- /dev/null
++++ b/chrome/browser/ui/views/crb_host/BUILD.gn
+@@ -0,0 +1,35 @@
++# Copyright 2026 CRBrowser Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++assert(is_win)
++
++source_set("crb_host") {
++  sources = [
++    "multi_profile_host_win.cc",
++    "multi_profile_host_win.h",
++  ]
++
++  public_deps = [
++    "//base",
++    "//chrome/browser/profiles:profile",
++  ]
++
++  deps = [
++    "//chrome/browser:browser_process",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/profiles/keep_alive",
++    "//chrome/browser/ui:browser_tabstrip",
++    "//chrome/browser/ui:browser_window_header",
++    "//chrome/browser/ui/browser_window",
++    "//chrome/browser/ui/browser_window:create_browser_window",
++    "//chrome/common",
++    "//components/keep_alive_registry",
++    "//components/prefs",
++    "//components/proxy_config",
++    "//components/sessions:session_id",
++    "//ui/base",
++    "//ui/views",
++    "//url",
++  ]
++}
+diff --git a/chrome/browser/ui/views/crb_host/multi_profile_host_win.cc b/chrome/browser/ui/views/crb_host/multi_profile_host_win.cc
+new file mode 100644
+index 0000000000..d442ca3bdb
+--- /dev/null
++++ b/chrome/browser/ui/views/crb_host/multi_profile_host_win.cc
+@@ -0,0 +1,568 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/crb_host/multi_profile_host_win.h"
++
++#include <windows.h>
++
++#include <array>
++#include <cstdint>
++#include <memory>
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/callback_list.h"
++#include "base/command_line.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/json/json_writer.h"
++#include "base/logging.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/stringprintf.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
++#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/browser_tabstrip.h"
++#include "chrome/browser/ui/browser_window.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
++#include "chrome/common/chrome_switches.h"
++#include "components/keep_alive_registry/keep_alive_types.h"
++#include "components/keep_alive_registry/scoped_keep_alive.h"
++#include "components/prefs/pref_service.h"
++#include "components/proxy_config/proxy_config_dictionary.h"
++#include "components/proxy_config/proxy_config_pref_names.h"
++#include "components/sessions/core/session_id.h"
++#include "ui/base/ui_base_types.h"
++#include "ui/views/win/hwnd_util.h"
++#include "url/gurl.h"
++
++namespace crb_host {
++
++namespace {
++
++constexpr wchar_t kHostWindowClass[] = L"CRBMultiProfileHostWindow";
++constexpr wchar_t kHostWindowTitle[] =
++    L"CRBrowser — Multi-Profile Host (3 Hồ sơ)";
++constexpr int kSidebarWidth = 188;
++constexpr int kButtonHeight = 46;
++constexpr int kButtonTopOffset = 58;
++constexpr int kButtonGap = 10;
++constexpr int kButtonBaseId = 1001;
++constexpr size_t kProfileCount = 3;
++
++struct ProfileSpec {
++  const char* id;
++  const char* dir_name;
++  const wchar_t* label;
++  const char* proxy_switch;
++  COLORREF accent_color;
++};
++
++constexpr std::array<ProfileSpec, kProfileCount> kProfileSpecs = {{
++    {"personal", "CRB_Personal", L"Cá nhân  [P]", switches::kCrbProxyPersonal,
++     RGB(59, 130, 246)},
++    {"work", "CRB_Work", L"Công việc  [W]", switches::kCrbProxyWork,
++     RGB(16, 185, 129)},
++    {"ai", "CRB_AI", L"AI  [A]", switches::kCrbProxyAi, RGB(139, 92, 246)},
++}};
++
++std::string HwndToHex(HWND hwnd) {
++  return base::StringPrintf("%p", hwnd);
++}
++
++std::string HwndToDecimal(HWND hwnd) {
++  return base::NumberToString(reinterpret_cast<uintptr_t>(hwnd));
++}
++
++void ApplyProfileProxyIfSpecified(Profile* profile,
++                                  const char* proxy_switch,
++                                  const base::CommandLine& command_line,
++                                  std::string* out_proxy_mode) {
++  if (!profile || !profile->GetPrefs()) {
++    *out_proxy_mode = "unavailable";
++    return;
++  }
++  const std::string proxy_server =
++      command_line.GetSwitchValueASCII(proxy_switch);
++  if (proxy_server.empty()) {
++    *out_proxy_mode = "default";
++    return;
++  }
++  // Fixed proxy per profile (no automatic direct fallback configured).
++  // Respect explicit --proxy-bypass-list (e.g. "<-loopback>" for local proxy tests).
++  const std::string bypass_list =
++      command_line.GetSwitchValueASCII("proxy-bypass-list");
++  base::DictValue dict =
++      ProxyConfigDictionary::CreateFixedServers(proxy_server, bypass_list);
++  profile->GetPrefs()->SetDict(proxy_config::prefs::kProxy, std::move(dict));
++  // Never persist or log raw credentials; store only policy state marker.
++  *out_proxy_mode = "fixed_server";
++}
++
++class MultiProfileHostWindow {
++ public:
++  MultiProfileHostWindow() = default;
++  ~MultiProfileHostWindow() {
++    if (title_font_) {
++      ::DeleteObject(title_font_);
++    }
++    if (button_font_) {
++      ::DeleteObject(button_font_);
++    }
++  }
++
++  bool Initialize(Profile* initial_profile,
++                  const base::CommandLine& command_line) {
++    keep_alive_ = std::make_unique<ScopedKeepAlive>(
++        KeepAliveOrigin::BROWSER, KeepAliveRestartOption::DISABLED);
++
++    const std::string start_url_str =
++        command_line.GetSwitchValueASCII(switches::kCrbStartUrl);
++    start_url_ = start_url_str.empty() ? GURL("about:blank")
++                                       : GURL(start_url_str);
++    if (!start_url_.is_valid()) {
++      start_url_ = GURL("about:blank");
++    }
++
++    state_file_ = command_line.GetSwitchValuePath(switches::kCrbHostStateFile);
++
++    const std::string active_id =
++        command_line.GetSwitchValueASCII(switches::kCrbActiveProfile);
++    for (size_t i = 0; i < kProfileCount; ++i) {
++      if (active_id == kProfileSpecs[i].id) {
++        active_index_ = i;
++        break;
++      }
++    }
++
++    if (!CreateHostHwnd()) {
++      LOG(ERROR) << "Failed to create CRBMultiProfileHostWindow";
++      return false;
++    }
++
++    user_data_dir_ = g_browser_process->profile_manager()->user_data_dir();
++    if (user_data_dir_.empty() && initial_profile) {
++      user_data_dir_ = initial_profile->GetPath().DirName();
++    }
++
++    for (size_t i = 0; i < kProfileCount; ++i) {
++      const base::FilePath profile_path =
++          user_data_dir_.AppendASCII(kProfileSpecs[i].dir_name);
++      slots_[i].profile_path = profile_path;
++      slots_[i].proxy_configured =
++          command_line.HasSwitch(kProfileSpecs[i].proxy_switch);
++
++      g_browser_process->profile_manager()->CreateProfileAsync(
++          profile_path,
++          base::BindOnce(&MultiProfileHostWindow::OnProfileReady,
++                         weak_factory_.GetWeakPtr(), i, command_line));
++    }
++
++    ::ShowWindow(host_hwnd_, SW_SHOW);
++    ::UpdateWindow(host_hwnd_);
++    WriteStateFile();
++    return true;
++  }
++
++  void SwitchToProfile(size_t index) {
++    if (index >= kProfileCount || closing_) {
++      return;
++    }
++    active_index_ = index;
++    LayoutChildren();
++    for (size_t i = 0; i < kProfileCount; ++i) {
++      HWND child = slots_[i].child_hwnd;
++      if (!child || !::IsWindow(child)) {
++        continue;
++      }
++      if (i == active_index_) {
++        ::ShowWindow(child, SW_SHOW);
++        ::RedrawWindow(child, nullptr, nullptr,
++                       RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
++        ::SetFocus(child);
++      } else {
++        ::ShowWindow(child, SW_HIDE);
++      }
++    }
++    ::InvalidateRect(host_hwnd_, nullptr, TRUE);
++    WriteStateFile();
++  }
++
++  void RequestCloseAll() {
++    if (closing_) {
++      return;
++    }
++    closing_ = true;
++    for (auto& slot : slots_) {
++      if (slot.browser && !slot.browser->IsDeleteScheduled()) {
++        if (ui::BaseWindow* win = slot.browser->GetWindow()) {
++          win->Close();
++        }
++      }
++      slot.profile_keep_alive.reset();
++    }
++    if (host_hwnd_ && ::IsWindow(host_hwnd_)) {
++      ::DestroyWindow(host_hwnd_);
++    }
++    keep_alive_.reset();
++    WriteStateFile();
++  }
++
++ private:
++  struct Slot {
++    raw_ptr<Profile> profile = nullptr;
++    std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive;
++    raw_ptr<BrowserWindowInterface> browser = nullptr;
++    base::CallbackListSubscription did_close_sub;
++    HWND child_hwnd = nullptr;
++    HWND button_hwnd = nullptr;
++    base::FilePath profile_path;
++    bool proxy_configured = false;
++    std::string proxy_mode = "pending";
++    std::string session_id;
++  };
++
++  bool CreateHostHwnd() {
++    HINSTANCE hinst = ::GetModuleHandleW(nullptr);
++    static bool class_registered = false;
++    if (!class_registered) {
++      WNDCLASSEXW wc = {};
++      wc.cbSize = sizeof(wc);
++      wc.style = CS_HREDRAW | CS_VREDRAW;
++      wc.lpfnWndProc = &MultiProfileHostWindow::WndProc;
++      wc.hInstance = hinst;
++      wc.hCursor = ::LoadCursorW(nullptr, IDC_ARROW);
++      wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
++      wc.lpszClassName = kHostWindowClass;
++      if (!::RegisterClassExW(&wc)) {
++        return false;
++      }
++      class_registered = true;
++    }
++
++    host_hwnd_ = ::CreateWindowExW(
++        0, kHostWindowClass, kHostWindowTitle,
++        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
++        1468, 860, nullptr, nullptr, hinst, this);
++    if (!host_hwnd_) {
++      return false;
++    }
++
++    title_font_ = ::CreateFontW(
++        18, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
++        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
++        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
++    button_font_ = ::CreateFontW(
++        15, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
++        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
++        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
++
++    for (size_t i = 0; i < kProfileCount; ++i) {
++      const int y = kButtonTopOffset + static_cast<int>(i) * (kButtonHeight + kButtonGap);
++      HWND btn = ::CreateWindowExW(
++          0, L"BUTTON", kProfileSpecs[i].label,
++          WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 16, y, kSidebarWidth - 28,
++          kButtonHeight, host_hwnd_,
++          reinterpret_cast<HMENU>(static_cast<INT_PTR>(kButtonBaseId + i)),
++          hinst, nullptr);
++      ::SendMessageW(btn, WM_SETFONT, reinterpret_cast<WPARAM>(button_font_),
++                     TRUE);
++      slots_[i].button_hwnd = btn;
++    }
++    return true;
++  }
++
++  void OnProfileReady(size_t index,
++                      base::CommandLine command_line,
++                      Profile* profile) {
++    if (closing_ || !profile) {
++      return;
++    }
++    slots_[index].profile = profile;
++    slots_[index].profile_keep_alive =
++        std::make_unique<ScopedProfileKeepAlive>(
++            profile, ProfileKeepAliveOrigin::kBrowserWindow);
++
++    ApplyProfileProxyIfSpecified(profile, kProfileSpecs[index].proxy_switch,
++                                 command_line, &slots_[index].proxy_mode);
++
++    if (GetBrowserWindowCreationStatusForProfile(*profile) !=
++        BrowserWindowInterface::CreationStatus::kOk) {
++      LOG(ERROR) << "Cannot create browser window for profile "
++                 << kProfileSpecs[index].id;
++      return;
++    }
++
++    BrowserWindowCreateParams params(profile, /*from_user_gesture=*/false);
++    params.creation_source =
++        BrowserWindowCreateParams::CreationSource::kStartupCreator;
++    params.initial_bounds = GetContentBoundsScreen();
++
++    CreateBrowserWindow(
++        std::move(params),
++        base::BindOnce(&MultiProfileHostWindow::OnBrowserWindowCreated,
++                       weak_factory_.GetWeakPtr(), index));
++  }
++
++  void OnBrowserWindowCreated(size_t index, BrowserWindowInterface* bwi) {
++    if (closing_ || !bwi) {
++      return;
++    }
++    slots_[index].browser = bwi;
++    slots_[index].session_id =
++        base::NumberToString(bwi->GetSessionID().id());
++    slots_[index].did_close_sub = bwi->RegisterBrowserDidClose(
++        base::BindRepeating(&MultiProfileHostWindow::OnChildBrowserDidClose,
++                            weak_factory_.GetWeakPtr(), index));
++
++    BrowserWindow* bw = BrowserWindow::FromBrowser(bwi);
++    if (!bw) {
++      return;
++    }
++    HWND child_hwnd = views::HWNDForNativeWindow(bw->GetNativeWindow());
++    if (!child_hwnd || !host_hwnd_ || !::IsWindow(host_hwnd_)) {
++      return;
++    }
++
++    // Ensure Chromium initializes Aura/Views layout, compositor, and frame
++    // visibility before reparenting inside the single host window.
++    bw->Show();
++
++    // Reparent the real profile-bound Browser HWND inside our single host window.
++    LONG_PTR style = ::GetWindowLongPtrW(child_hwnd, GWL_STYLE);
++    style &= ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
++               WS_MAXIMIZEBOX | WS_SYSMENU | WS_BORDER | WS_DLGFRAME);
++    style |= WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
++    ::SetWindowLongPtrW(child_hwnd, GWL_STYLE, style);
++
++    LONG_PTR ex_style = ::GetWindowLongPtrW(child_hwnd, GWL_EXSTYLE);
++    ex_style &= ~(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_DLGMODALFRAME);
++    ::SetWindowLongPtrW(child_hwnd, GWL_EXSTYLE, ex_style);
++
++    ::SetParent(child_hwnd, host_hwnd_);
++    slots_[index].child_hwnd = child_hwnd;
++
++    chrome::AddTabAt(bwi, start_url_, -1, /*foreground=*/true);
++
++    LayoutChildren();
++    if (index == active_index_) {
++      ::ShowWindow(child_hwnd, SW_SHOW);
++      ::RedrawWindow(child_hwnd, nullptr, nullptr,
++                     RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
++      ::SetFocus(child_hwnd);
++    } else {
++      ::ShowWindow(child_hwnd, SW_HIDE);
++    }
++    ::InvalidateRect(host_hwnd_, nullptr, TRUE);
++    WriteStateFile();
++  }
++
++  void OnChildBrowserDidClose(size_t index, BrowserWindowInterface* /*bwi*/) {
++    slots_[index].browser = nullptr;
++    slots_[index].child_hwnd = nullptr;
++    slots_[index].did_close_sub = {};
++    slots_[index].profile_keep_alive.reset();
++    WriteStateFile();
++  }
++
++  gfx::Rect GetContentBoundsClient() const {
++    RECT rc = {};
++    if (host_hwnd_ && ::IsWindow(host_hwnd_)) {
++      ::GetClientRect(host_hwnd_, &rc);
++    }
++    int width = (rc.right - rc.left) - kSidebarWidth;
++    int height = rc.bottom - rc.top;
++    if (width < 200) {
++      width = 200;
++    }
++    if (height < 200) {
++      height = 200;
++    }
++    return gfx::Rect(kSidebarWidth, 0, width, height);
++  }
++
++  gfx::Rect GetContentBoundsScreen() const {
++    gfx::Rect client = GetContentBoundsClient();
++    POINT pt = {client.x(), client.y()};
++    if (host_hwnd_ && ::IsWindow(host_hwnd_)) {
++      ::ClientToScreen(host_hwnd_, &pt);
++    }
++    return gfx::Rect(pt.x, pt.y, client.width(), client.height());
++  }
++
++  void LayoutChildren() {
++    const gfx::Rect r = GetContentBoundsClient();
++    for (auto& slot : slots_) {
++      if (slot.child_hwnd && ::IsWindow(slot.child_hwnd)) {
++        ::SetWindowPos(slot.child_hwnd, HWND_TOP, r.x(), r.y(), r.width(),
++                       r.height(),
++                       SWP_FRAMECHANGED | SWP_NOACTIVATE);
++        ::SendMessageW(slot.child_hwnd, WM_SIZE, SIZE_RESTORED,
++                       MAKELPARAM(r.width(), r.height()));
++      }
++    }
++  }
++
++  void PaintSidebar(HDC hdc) {
++    RECT client = {};
++    ::GetClientRect(host_hwnd_, &client);
++    RECT sidebar = {0, 0, kSidebarWidth, client.bottom};
++    HBRUSH bg = ::CreateSolidBrush(RGB(241, 245, 249));
++    ::FillRect(hdc, &sidebar, bg);
++    ::DeleteObject(bg);
++
++    // Subtle right divider.
++    HPEN pen = ::CreatePen(PS_SOLID, 1, RGB(203, 213, 225));
++    HGDIOBJ old_pen = ::SelectObject(hdc, pen);
++    ::MoveToEx(hdc, kSidebarWidth - 1, 0, nullptr);
++    ::LineTo(hdc, kSidebarWidth - 1, client.bottom);
++    ::SelectObject(hdc, old_pen);
++    ::DeleteObject(pen);
++
++    ::SetBkMode(hdc, TRANSPARENT);
++    ::SetTextColor(hdc, RGB(15, 23, 42));
++    HGDIOBJ old_font = ::SelectObject(hdc, title_font_);
++    RECT header = {16, 16, kSidebarWidth - 12, 48};
++    ::DrawTextW(hdc, L"Hồ sơ (3)", -1, &header, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
++    ::SelectObject(hdc, old_font);
++
++    // Accent bars for each profile button; thicker bar marks active profile.
++    for (size_t i = 0; i < kProfileCount; ++i) {
++      const int y = kButtonTopOffset + static_cast<int>(i) * (kButtonHeight + kButtonGap);
++      const int bar_width = (i == active_index_) ? 8 : 4;
++      RECT bar = {4, y + 4, 4 + bar_width, y + kButtonHeight - 4};
++      HBRUSH accent = ::CreateSolidBrush(kProfileSpecs[i].accent_color);
++      ::FillRect(hdc, &bar, accent);
++      ::DeleteObject(accent);
++    }
++  }
++
++  void WriteStateFile() {
++    if (state_file_.empty()) {
++      return;
++    }
++    base::DictValue root;
++    root.Set("host_hwnd", HwndToDecimal(host_hwnd_));
++    root.Set("host_hwnd_hex", HwndToHex(host_hwnd_));
++    root.Set("active_profile", kProfileSpecs[active_index_].id);
++    root.Set("closing", closing_);
++    base::ListValue profiles;
++    for (size_t i = 0; i < kProfileCount; ++i) {
++      base::DictValue entry;
++      entry.Set("id", kProfileSpecs[i].id);
++      entry.Set("profile_path", slots_[i].profile_path.AsUTF8Unsafe());
++      entry.Set("child_hwnd", slots_[i].child_hwnd
++                                  ? HwndToDecimal(slots_[i].child_hwnd)
++                                  : "");
++      entry.Set("child_parent_matches_host",
++                slots_[i].child_hwnd &&
++                    ::GetParent(slots_[i].child_hwnd) == host_hwnd_);
++      entry.Set("button_id", kButtonBaseId + static_cast<int>(i));
++      entry.Set("session_id", slots_[i].session_id);
++      entry.Set("ready", slots_[i].child_hwnd != nullptr);
++      entry.Set("proxy_configured", slots_[i].proxy_configured);
++      entry.Set("proxy_mode", slots_[i].proxy_mode);
++      entry.Set("active", i == active_index_);
++      profiles.Append(std::move(entry));
++    }
++    root.Set("profiles", std::move(profiles));
++
++    std::string json;
++    if (base::JSONWriter::WriteWithOptions(
++            root, base::JSONWriter::OPTIONS_PRETTY_PRINT, &json)) {
++      base::CreateDirectory(state_file_.DirName());
++      base::WriteFile(state_file_, json);
++    }
++  }
++
++  static LRESULT CALLBACK WndProc(HWND hwnd,
++                                  UINT msg,
++                                  WPARAM wparam,
++                                  LPARAM lparam) {
++    MultiProfileHostWindow* self = nullptr;
++    if (msg == WM_NCCREATE) {
++      auto* cs = reinterpret_cast<CREATESTRUCTW*>(lparam);
++      self = static_cast<MultiProfileHostWindow*>(cs->lpCreateParams);
++      ::SetWindowLongPtrW(hwnd, GWLP_USERDATA,
++                          reinterpret_cast<LONG_PTR>(self));
++      self->host_hwnd_ = hwnd;
++    } else {
++      self = reinterpret_cast<MultiProfileHostWindow*>(
++          ::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
++    }
++    if (!self) {
++      return ::DefWindowProcW(hwnd, msg, wparam, lparam);
++    }
++
++    switch (msg) {
++      case WM_COMMAND: {
++        const int id = LOWORD(wparam);
++        if (id >= kButtonBaseId &&
++            id < kButtonBaseId + static_cast<int>(kProfileCount)) {
++          self->SwitchToProfile(static_cast<size_t>(id - kButtonBaseId));
++          return 0;
++        }
++        break;
++      }
++      case WM_SIZE:
++        self->LayoutChildren();
++        return 0;
++      case WM_PAINT: {
++        PAINTSTRUCT ps;
++        HDC hdc = ::BeginPaint(hwnd, &ps);
++        self->PaintSidebar(hdc);
++        ::EndPaint(hwnd, &ps);
++        return 0;
++      }
++      case WM_CLOSE:
++        self->RequestCloseAll();
++        return 0;
++      case WM_DESTROY:
++        self->host_hwnd_ = nullptr;
++        return 0;
++      default:
++        break;
++    }
++    return ::DefWindowProcW(hwnd, msg, wparam, lparam);
++  }
++
++  HWND host_hwnd_ = nullptr;
++  HFONT title_font_ = nullptr;
++  HFONT button_font_ = nullptr;
++  base::FilePath user_data_dir_;
++  base::FilePath state_file_;
++  GURL start_url_;
++  size_t active_index_ = 0;
++  bool closing_ = false;
++  std::unique_ptr<ScopedKeepAlive> keep_alive_;
++  std::array<Slot, kProfileCount> slots_;
++  base::WeakPtrFactory<MultiProfileHostWindow> weak_factory_{this};
++};
++
++MultiProfileHostWindow* g_host_window = nullptr;
++
++}  // namespace
++
++void LaunchMultiProfileHost(Profile* initial_profile,
++                            const base::CommandLine& command_line) {
++  if (g_host_window) {
++    return;
++  }
++  g_host_window = new MultiProfileHostWindow();
++  if (!g_host_window->Initialize(initial_profile, command_line)) {
++    delete g_host_window;
++    g_host_window = nullptr;
++  }
++}
++
++}  // namespace crb_host
+diff --git a/chrome/browser/ui/views/crb_host/multi_profile_host_win.h b/chrome/browser/ui/views/crb_host/multi_profile_host_win.h
+new file mode 100644
+index 0000000000..eeef65c634
+--- /dev/null
++++ b/chrome/browser/ui/views/crb_host/multi_profile_host_win.h
+@@ -0,0 +1,25 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_CRB_HOST_MULTI_PROFILE_HOST_WIN_H_
++#define CHROME_BROWSER_UI_VIEWS_CRB_HOST_MULTI_PROFILE_HOST_WIN_H_
++
++class Profile;
++
++namespace base {
++class CommandLine;
++}  // namespace base
++
++namespace crb_host {
++
++// Launches the M2 multi-profile single-window host containing three isolated
++// Chromium Profiles ("personal", "work", "ai"), each backed by its own real
++// BrowserWindowInterface and native Profile/StoragePartition/NetworkContext.
++// Safe to call when --crb-multi-profile-host is present on Windows.
++void LaunchMultiProfileHost(Profile* initial_profile,
++                            const base::CommandLine& command_line);
++
++}  // namespace crb_host
++
++#endif  // CHROME_BROWSER_UI_VIEWS_CRB_HOST_MULTI_PROFILE_HOST_WIN_H_
+diff --git a/chrome/common/chrome_switches.h b/chrome/common/chrome_switches.h
+index 016504b429..cf2c9033a4 100644
+--- a/chrome/common/chrome_switches.h
++++ b/chrome/common/chrome_switches.h
+@@ -298,6 +298,17 @@ inline constexpr char kDoNotCreateNSAppForTests[] =
+ // infinite loops.
+ inline constexpr char kDoNotDeElevateOnLaunch[] = "do-not-de-elevate";
+ 
++#if BUILDFLAG(IS_WIN)
++// CRBrowser M2: Launch single-window multi-profile host (personal/work/ai).
++inline constexpr char kCrbMultiProfileHost[] = "crb-multi-profile-host";
++inline constexpr char kCrbStartUrl[] = "crb-start-url";
++inline constexpr char kCrbActiveProfile[] = "crb-active-profile";
++inline constexpr char kCrbHostStateFile[] = "crb-host-state-file";
++inline constexpr char kCrbProxyPersonal[] = "crb-proxy-personal";
++inline constexpr char kCrbProxyWork[] = "crb-proxy-work";
++inline constexpr char kCrbProxyAi[] = "crb-proxy-ai";
++#endif
++
+ // Requests that a running browser process dump its collected histograms to a
+ // given file. The file is overwritten if it exists.
+ inline constexpr char kDumpBrowserHistograms[] = "dump-browser-histograms";
+-- 
+2.55.0.windows.3
+
