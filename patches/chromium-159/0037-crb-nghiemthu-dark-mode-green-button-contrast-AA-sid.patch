@@ -1,0 +1,126 @@
+From 299aa953451b1a9edfa4585cb433a74190848a1e Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 23:57:39 +0700
+Subject: [PATCH] crb: /nghiemthu dark-mode green button contrast AA, sidebar
+ fallback icons, sync opts layout
+
+---
+ chrome/browser/crb_containers/downloads_ui.cc         | 4 ++--
+ chrome/browser/crb_containers/m5_cookies_ui.cc        | 4 ++--
+ chrome/browser/crb_containers/sessions_webui_assets.h | 6 +++---
+ chrome/browser/crb_containers/sidebar_ui.cc           | 8 ++++----
+ chrome/browser/crb_containers/sync_ui.cc              | 7 ++++---
+ 5 files changed, 15 insertions(+), 14 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/downloads_ui.cc b/chrome/browser/crb_containers/downloads_ui.cc
+index dfb1cfaa5b..cd8388844b 100644
+--- a/chrome/browser/crb_containers/downloads_ui.cc
++++ b/chrome/browser/crb_containers/downloads_ui.cc
+@@ -105,8 +105,8 @@ body { margin: 0; min-height: 100vh; font-family: var(--font-ui); font-size: 13p
+ input[type="text"] { height: 35px; border: 1px solid var(--border-input); border-radius: 8px; padding: 0 11px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; outline: none; min-width: 0; }
+ input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+ button { font-family: var(--font-ui); }
+-.save-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 35px; border: none; background: var(--green); color: #fff; border-radius: 8px; padding: 0 14px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+-.save-btn:hover { background: var(--green-hover); }
++.save-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 35px; border: none; background: #047857; color: #fff; border-radius: 8px; padding: 0 14px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
++.save-btn:hover { background: #065f46; }
+ .primary { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 31px; border: none; background: var(--accent); color: #fff; border-radius: 8px; padding: 0 11px; font-size: 12px; font-weight: 600; cursor: pointer; }
+ .primary:hover { background: var(--accent-hover); }
+ .warn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 31px; border: 1px solid rgba(217,119,6,0.38); background: var(--amber-soft); color: var(--amber); border-radius: 8px; padding: 0 11px; font-size: 12px; font-weight: 600; cursor: pointer; }
+diff --git a/chrome/browser/crb_containers/m5_cookies_ui.cc b/chrome/browser/crb_containers/m5_cookies_ui.cc
+index f97566bab4..803cb37e9d 100644
+--- a/chrome/browser/crb_containers/m5_cookies_ui.cc
++++ b/chrome/browser/crb_containers/m5_cookies_ui.cc
+@@ -146,8 +146,8 @@ input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 2px va
+ button { font-family: var(--font-ui); }
+ .primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; border: none; background: var(--accent); color: #fff; border-radius: 8px; padding: 0 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+ .primary:hover { background: var(--accent-hover); }
+-.save-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 35px; border: none; background: var(--green); color: #fff; border-radius: 8px; padding: 0 14px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+-.save-btn:hover { background: var(--green-hover); }
++.save-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 35px; border: none; background: #047857; color: #fff; border-radius: 8px; padding: 0 14px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
++.save-btn:hover { background: #065f46; }
+ .ghost { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; border: 1px solid var(--border-input); background: var(--surface-subtle); color: var(--text); border-radius: 8px; padding: 0 11px; font-size: 12px; font-weight: 500; cursor: pointer; }
+ .ghost.sm { height: 32px; padding: 0 10px; }
+ .ghost:hover { border-color: var(--accent); color: var(--accent); }
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index 0eb54bfc52..df03ef1433 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -595,13 +595,13 @@ input:not([type="checkbox"]):not([type="color"]):not([type="hidden"]):not([type=
+ .primary-btn {
+   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+   height: 33px; padding: 0 13px; border: none; border-radius: 10px;
+-  background: var(--green); color: #ffffff; font-family: var(--font-ui);
++  background: #047857; color: #ffffff; font-family: var(--font-ui);
+   font-weight: 600; font-size: 12.5px; cursor: pointer; white-space: nowrap;
+-  box-shadow: 0 2px 6px rgba(22, 121, 75, 0.24); transition: all 140ms var(--ease);
++  box-shadow: 0 2px 6px rgba(4, 120, 87, 0.28); transition: all 140ms var(--ease);
+ }
+ .primary-btn.full { width: 100%; height: 36px; }
+ .primary-btn.sm { height: 29px; padding: 0 10px; font-size: 12px; border-radius: 9px; }
+-.primary-btn:hover { background: var(--green-hover); }
++.primary-btn:hover { background: #065f46; }
+ .primary-btn:active { transform: translateY(1px); }
+ 
+ .ghost-btn {
+diff --git a/chrome/browser/crb_containers/sidebar_ui.cc b/chrome/browser/crb_containers/sidebar_ui.cc
+index 2cd0174f6d..2366080975 100644
+--- a/chrome/browser/crb_containers/sidebar_ui.cc
++++ b/chrome/browser/crb_containers/sidebar_ui.cc
+@@ -165,21 +165,21 @@ const POPULAR = [
+   { title: "Google Dịch", url: "https://translate.google.com/", color: "#2563eb" },
+   { title: "YouTube", url: "https://www.youtube.com/", color: "#ef4444" },
+   { title: "Facebook", url: "https://www.facebook.com/", color: "#1877f2" },
+-  { title: "TikTok", url: "https://www.tiktok.com/", color: "#0f172a" },
++  { title: "TikTok", url: "https://www.tiktok.com/", color: "#64748b" },
+   { title: "Spotify", url: "https://open.spotify.com/", color: "#16a34a" },
+   { title: "VnExpress", url: "https://vnexpress.net/", color: "#be123c" },
+   { title: "Shopee", url: "https://shopee.vn/", color: "#ee4d2d" },
+-  { title: "GitHub", url: "https://github.com/", color: "#334155" },
++  { title: "GitHub", url: "https://github.com/", color: "#64748b" },
+ ];
+ const CHAT_AI = [
+   { title: "Zalo", url: "https://chat.zalo.me/", color: "#0068ff" },
+   { title: "Messenger", url: "https://www.messenger.com/", color: "#0084ff" },
+   { title: "Telegram", url: "https://web.telegram.org/", color: "#229ed9" },
+   { title: "WhatsApp", url: "https://web.whatsapp.com/", color: "#22c55e" },
+-  { title: "ChatGPT", url: "https://chatgpt.com/", color: "#0f172a" },
++  { title: "ChatGPT", url: "https://chatgpt.com/", color: "#10a37f" },
+   { title: "Gemini", url: "https://gemini.google.com/", color: "#4f46e5" },
+   { title: "Discord", url: "https://discord.com/app", color: "#5865f2" },
+-  { title: "X", url: "https://x.com/", color: "#111827" },
++  { title: "X", url: "https://x.com/", color: "#64748b" },
+ ];
+ 
+ function hostKey(u) {
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index ca3f9d6f34..5c437646a9 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -220,7 +220,8 @@ input[type="text"], input[type="password"] { display: block; width: 100%; height
+ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
+ .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+ @media (max-width: 520px) { .opts { grid-template-columns: 1fr; } }
+-.opt { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--surface-subtle); border: 1px solid var(--border); font-size: 12.5px; cursor: pointer; transition: background 0.12s, border-color 0.12s; }
++.opt { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--surface-subtle); border: 1px solid var(--border); font-size: 12.5px; cursor: pointer; transition: background 0.12s, border-color 0.12s; white-space: nowrap; }
++.opt:last-child:nth-child(odd) { grid-column: 1 / -1; }
+ .opt:has(input:checked) { background: var(--accent-bg); border-color: rgba(37, 99, 235, 0.35); color: var(--text); font-weight: 500; }
+ .opt input { margin: 0; accent-color: #2563eb; }
+ .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+@@ -365,11 +366,11 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+     <section class="card accent-blue" style="margin-bottom:0;">
+       <h2>Dữ liệu được đồng bộ</h2>
+       <div class="opts">
+-        <label class="opt"><input type="checkbox" id="opt-ext" checked /> Tiện ích (Web Store &amp; tích hợp)</label>
++        <label class="opt"><input type="checkbox" id="opt-ext" checked /> Tiện ích mở rộng</label>
+         <label class="opt"><input type="checkbox" id="opt-bm" checked /> Dấu trang</label>
+         <label class="opt"><input type="checkbox" id="opt-settings" checked /> Cài đặt &amp; Quyền riêng tư</label>
+         <label class="opt"><input type="checkbox" id="opt-sessions" checked /> Phiên, Quy tắc &amp; Proxy</label>
+-        <label class="opt"><input type="checkbox" id="opt-sidebar" checked /> Thanh bên</label>
++        <label class="opt"><input type="checkbox" id="opt-sidebar" checked /> Thanh bên phải</label>
+       </div>
+     </section>
+ 
+-- 
+2.55.0.windows.3
+
