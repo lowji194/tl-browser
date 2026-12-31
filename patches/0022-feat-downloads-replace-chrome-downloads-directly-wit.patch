@@ -1,0 +1,333 @@
+From 152f007a37e745445332d7a33d1da10cfa965bd3 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 20:39:40 +0700
+Subject: [PATCH] feat(downloads): replace chrome://downloads directly with
+ unified multi-connection manager
+
+---
+ chrome/browser/crb_containers/downloads_ui.cc | 118 +++++++++++++++++-
+ chrome/browser/crb_containers/downloads_ui.h  |  34 +++--
+ chrome/browser/crb_containers/m5_home_ui.cc   |   4 +-
+ chrome/browser/ui/toolbar/app_menu_model.cc   |   4 -
+ .../views/app_menu/action_app_menu_manager.cc |   2 -
+ .../browser/ui/webui/chrome_web_ui_configs.cc |   3 +-
+ 6 files changed, 142 insertions(+), 23 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/downloads_ui.cc b/chrome/browser/crb_containers/downloads_ui.cc
+index a4df975a51..a4fed86ad0 100644
+--- a/chrome/browser/crb_containers/downloads_ui.cc
++++ b/chrome/browser/crb_containers/downloads_ui.cc
+@@ -12,12 +12,16 @@
+ #include "base/functional/bind.h"
+ #include "base/json/json_reader.h"
+ #include "base/memory/ref_counted_memory.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/crb_containers/multi_downloader.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "components/download/public/common/download_item.h"
++#include "content/public/browser/download_manager.h"
+ #include "content/public/browser/web_ui.h"
+ #include "content/public/browser/web_ui_data_source.h"
+ #include "content/public/browser/web_ui_message_handler.h"
+@@ -42,8 +46,8 @@ inline constexpr char kDownloadsHtml[] = R"HTML(<!doctype html>
+           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="var(--accent)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+         </div>
+         <div>
+-          <h1>Tải xuống đa luồng</h1>
+-          <p class="head-sub">Tự động tối ưu số luồng tải và nối tiếp khi gián đoạn</p>
++          <h1>Quản lý tải xuống</h1>
++          <p class="head-sub">Tự động tối ưu số luồng tải, gộp toàn bộ lịch sử và nối tiếp khi gián đoạn</p>
+         </div>
+       </div>
+     </header>
+@@ -374,10 +378,89 @@ class DownloadsMessageHandler : public content::WebUIMessageHandler {
+     if (!profile) return;
+     base::DictValue snap = mgr_->GetSnapshotDict();
+     snap.Set("theme", GetM5Config(profile->GetPath()).theme);
++
++    // Merge regular Chromium downloads so chrome://downloads/ shows everything.
++    if (content::DownloadManager* dm = profile->GetDownloadManager()) {
++      download::SimpleDownloadManager::DownloadVector items;
++      dm->GetAllDownloads(&items);
++      base::ListValue* list = snap.FindList("tasks");
++      int active = snap.FindInt("active_count").value_or(0);
++      int done = snap.FindInt("done_count").value_or(0);
++      int paused = snap.FindInt("paused_count").value_or(0);
++      double total_speed = snap.FindDouble("total_speed").value_or(0.0);
++      for (download::DownloadItem* it : items) {
++        if (!it || it->IsTransient()) continue;
++        base::DictValue d;
++        d.Set("id", "nat:" + base::NumberToString(it->GetId()));
++        d.Set("url", it->GetURL().spec());
++        const base::FilePath fp = it->GetTargetFilePath();
++        d.Set("filename", fp.empty()
++                              ? it->GetFileNameToReportUser().AsUTF8Unsafe()
++                              : fp.BaseName().AsUTF8Unsafe());
++        d.Set("save_path", fp.AsUTF8Unsafe());
++        std::string st = "paused";
++        const auto state = it->GetState();
++        if (state == download::DownloadItem::IN_PROGRESS) {
++          if (it->IsPaused()) {
++            st = "paused";
++            paused++;
++          } else {
++            st = "downloading";
++            active++;
++            total_speed += static_cast<double>(it->CurrentSpeed());
++          }
++        } else if (state == download::DownloadItem::COMPLETE) {
++          st = "completed";
++          done++;
++        } else {
++          st = "error";
++          paused++;
++        }
++        d.Set("status", st);
++        d.Set("error", state == download::DownloadItem::CANCELLED ? "Đã hủy" : "");
++        const int64_t total = it->GetTotalBytes();
++        const int64_t recv = it->GetReceivedBytes();
++        d.Set("total_bytes", static_cast<double>(total));
++        d.Set("downloaded_bytes", static_cast<double>(recv));
++        d.Set("speed_bps", static_cast<double>(it->CurrentSpeed()));
++        d.Set("connections", 1);
++        d.Set("range_supported", false);
++        base::ListValue segs;
++        base::DictValue sd;
++        const double pct =
++            total > 0 ? (100.0 * recv) / total : (st == "completed" ? 100.0 : 0.0);
++        sd.Set("pct", pct);
++        sd.Set("done", st == "completed");
++        segs.Append(std::move(sd));
++        d.Set("segments", std::move(segs));
++        if (list) list->Append(std::move(d));
++      }
++      snap.Set("active_count", active);
++      snap.Set("done_count", done);
++      snap.Set("paused_count", paused);
++      snap.Set("total_speed", total_speed);
++    }
++
+     CallJavascriptFunction("window.crbReceiveDownloadsState",
+                            base::Value(std::move(snap)));
+   }
+ 
++  void HandleNativeAction(Profile* profile,
++                          const std::string& action,
++                          const std::string& raw_id) {
++    uint32_t item_id = 0;
++    if (!base::StringToUint(raw_id, &item_id)) return;
++    content::DownloadManager* dm = profile->GetDownloadManager();
++    if (!dm) return;
++    download::DownloadItem* it = dm->GetDownload(item_id);
++    if (!it) return;
++    if (action == "pause") it->Pause();
++    else if (action == "resume") it->Resume(/*user_resume=*/true);
++    else if (action == "remove") it->Remove();
++    else if (action == "open") it->OpenDownload();
++    else if (action == "show_folder") it->ShowDownloadInShell();
++  }
++
+   void OnAction(const base::ListValue& args) {
+     if (args.size() < 2 || !args[0].is_string() || !args[1].is_string()) return;
+     AllowJavascript();
+@@ -417,6 +500,11 @@ class DownloadsMessageHandler : public content::WebUIMessageHandler {
+     }
+     const std::string id = p.FindString("id") ? *p.FindString("id") : "";
+     if (id.empty()) return;
++    if (base::StartsWith(id, "nat:", base::CompareCase::SENSITIVE)) {
++      HandleNativeAction(profile, action, id.substr(4));
++      PushState();
++      return;
++    }
+     if (action == "pause") mgr_->PauseTask(id);
+     else if (action == "resume") mgr_->ResumeTask(id);
+     else if (action == "remove") {
+@@ -433,11 +521,11 @@ class DownloadsMessageHandler : public content::WebUIMessageHandler {
+ 
+ }  // namespace
+ 
+-CrbDownloadsUI::CrbDownloadsUI(content::WebUI* web_ui)
++CrbDownloadsUI::CrbDownloadsUI(content::WebUI* web_ui, std::string host)
+     : content::WebUIController(web_ui) {
+   Profile* profile = Profile::FromWebUI(web_ui);
+   content::WebUIDataSource* source =
+-      content::WebUIDataSource::CreateAndAdd(profile, kDownloadsHost);
++      content::WebUIDataSource::CreateAndAdd(profile, host);
+   source->SetRequestFilter(base::BindRepeating(&ShouldHandleDownloads),
+                            base::BindRepeating(&HandleDownloadsResource));
+   source->OverrideContentSecurityPolicy(
+@@ -450,6 +538,28 @@ CrbDownloadsUI::CrbDownloadsUI(content::WebUI* web_ui)
+   web_ui->AddMessageHandler(std::make_unique<DownloadsMessageHandler>());
+ }
+ 
++CrbDownloadsUIConfig::CrbDownloadsUIConfig()
++    : WebUIConfig(content::kChromeUIScheme, kDownloadsHost) {}
++
++CrbDownloadsUIConfig::~CrbDownloadsUIConfig() = default;
++
++std::unique_ptr<content::WebUIController>
++CrbDownloadsUIConfig::CreateWebUIController(content::WebUI* web_ui,
++                                            const GURL& /*url*/) {
++  return std::make_unique<CrbDownloadsUI>(web_ui, kDownloadsHost);
++}
++
++CrbNativeDownloadsUIConfig::CrbNativeDownloadsUIConfig()
++    : WebUIConfig(content::kChromeUIScheme, kNativeDownloadsHost) {}
++
++CrbNativeDownloadsUIConfig::~CrbNativeDownloadsUIConfig() = default;
++
++std::unique_ptr<content::WebUIController>
++CrbNativeDownloadsUIConfig::CreateWebUIController(content::WebUI* web_ui,
++                                                  const GURL& /*url*/) {
++  return std::make_unique<CrbDownloadsUI>(web_ui, kNativeDownloadsHost);
++}
++
+ CrbDownloadsUI::~CrbDownloadsUI() = default;
+ 
+ }  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/downloads_ui.h b/chrome/browser/crb_containers/downloads_ui.h
+index ff04e7c2a6..fc79fcf6ef 100644
+--- a/chrome/browser/crb_containers/downloads_ui.h
++++ b/chrome/browser/crb_containers/downloads_ui.h
+@@ -5,6 +5,9 @@
+ #ifndef CHROME_BROWSER_CRB_CONTAINERS_DOWNLOADS_UI_H_
+ #define CHROME_BROWSER_CRB_CONTAINERS_DOWNLOADS_UI_H_
+ 
++#include <memory>
++#include <string>
++
+ #include "content/public/browser/web_ui_controller.h"
+ #include "content/public/browser/webui_config.h"
+ #include "content/public/common/url_constants.h"
+@@ -13,24 +16,35 @@ namespace crb_containers {
+ 
+ inline constexpr char kDownloadsHost[] = "crb-downloads";
+ inline constexpr char kDownloadsUrl[] = "chrome://crb-downloads/";
+-
+-class CrbDownloadsUI;
+-
+-class CrbDownloadsUIConfig
+-    : public content::DefaultWebUIConfig<CrbDownloadsUI> {
+- public:
+-  CrbDownloadsUIConfig()
+-      : DefaultWebUIConfig(content::kChromeUIScheme, kDownloadsHost) {}
+-};
++inline constexpr char kNativeDownloadsHost[] = "downloads";
+ 
+ class CrbDownloadsUI : public content::WebUIController {
+  public:
+-  explicit CrbDownloadsUI(content::WebUI* web_ui);
++  explicit CrbDownloadsUI(content::WebUI* web_ui,
++                          std::string host = kDownloadsHost);
+   CrbDownloadsUI(const CrbDownloadsUI&) = delete;
+   CrbDownloadsUI& operator=(const CrbDownloadsUI&) = delete;
+   ~CrbDownloadsUI() override;
+ };
+ 
++class CrbDownloadsUIConfig : public content::WebUIConfig {
++ public:
++  CrbDownloadsUIConfig();
++  ~CrbDownloadsUIConfig() override;
++  std::unique_ptr<content::WebUIController> CreateWebUIController(
++      content::WebUI* web_ui,
++      const GURL& url) override;
++};
++
++class CrbNativeDownloadsUIConfig : public content::WebUIConfig {
++ public:
++  CrbNativeDownloadsUIConfig();
++  ~CrbNativeDownloadsUIConfig() override;
++  std::unique_ptr<content::WebUIController> CreateWebUIController(
++      content::WebUI* web_ui,
++      const GURL& url) override;
++};
++
+ }  // namespace crb_containers
+ 
+ #endif  // CHROME_BROWSER_CRB_CONTAINERS_DOWNLOADS_UI_H_
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index 4df5585b78..73e1008f0f 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -71,7 +71,7 @@ inline constexpr char kHomeHtml[] = R"HTML(<!doctype html>
+       <a href="chrome://crb-sessions/">Phiên</a>
+       <a href="chrome://crb-proxy/">Proxy</a>
+       <a href="chrome://crb-cookies/">Cookie</a>
+-      <a href="chrome://crb-downloads/">Tải xuống</a>
++      <a href="chrome://downloads/">Tải xuống</a>
+       <a href="chrome://crb-shield/">Chặn QC</a>
+       <a href="chrome://crb-memory/">Bộ nhớ</a>
+       <a href="chrome://crb-sync/">Đồng bộ</a>
+@@ -130,7 +130,7 @@ body { margin: 0; min-height: 100vh; font-family: var(--font-ui); color: var(--t
+ .quick-pills a[href*="crb-sessions"]::before { background: #2563eb; }
+ .quick-pills a[href*="crb-proxy"]::before { background: #0ea5e9; }
+ .quick-pills a[href*="crb-cookies"]::before { background: #d97706; }
+-.quick-pills a[href*="crb-downloads"]::before { background: #0284c7; }
++.quick-pills a[href*="downloads"]::before { background: #0284c7; }
+ .quick-pills a[href*="crb-shield"]::before { background: #059669; }
+ .quick-pills a[href*="crb-memory"]::before { background: #6366f1; }
+ .quick-pills a[href*="crb-sync"]::before { background: #10b981; }
+diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
+index 7154492bfc..92b104aed3 100644
+--- a/chrome/browser/ui/toolbar/app_menu_model.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model.cc
+@@ -1294,7 +1294,6 @@ constexpr int kCrbCmdCookies = 59905;
+ constexpr int kCrbCmdShield = 59906;
+ constexpr int kCrbCmdMemory = 59907;
+ constexpr int kCrbCmdMcp = 59908;
+-constexpr int kCrbCmdDownloads = 59909;
+ 
+ const char* UrlForCrbCommand(int command_id) {
+   switch (command_id) {
+@@ -1314,8 +1313,6 @@ const char* UrlForCrbCommand(int command_id) {
+       return "chrome://crb-memory/";
+     case kCrbCmdMcp:
+       return "chrome://crb-mcp/";
+-    case kCrbCmdDownloads:
+-      return "chrome://crb-downloads/";
+     default:
+       return nullptr;
+   }
+@@ -1332,7 +1329,6 @@ class CrbToolsSubMenuModel : public ui::SimpleMenuModel,
+     AddItem(kCrbCmdSessions, u"Quản lý phiên");
+     AddItem(kCrbCmdProxy, u"Quản lý Proxy");
+     AddItem(kCrbCmdCookies, u"Quản lý Cookie");
+-    AddItem(kCrbCmdDownloads, u"Tải xuống đa luồng");
+     AddSeparator(ui::NORMAL_SEPARATOR);
+     AddItem(kCrbCmdShield, u"Chặn quảng cáo");
+     AddItem(kCrbCmdMemory, u"Quản lý bộ nhớ");
+diff --git a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+index aa2f802bf3..10007e5de2 100644
+--- a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
++++ b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+@@ -847,8 +847,6 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+                    kGlobeIcon);
+           add_tool(u"Quản lý Cookie", "chrome://crb-cookies/",
+                    vector_icons::kCookieIcon);
+-          add_tool(u"Tải xuống đa luồng", "chrome://crb-downloads/",
+-                   vector_icons::kDownloadIcon);
+           add_tool(u"Chặn quảng cáo", "chrome://crb-shield/",
+                    kPrivacyTipIcon);
+           add_tool(u"Quản lý bộ nhớ", "chrome://crb-memory/",
+diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+index db1ea57880..668ce2e150 100644
+--- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+@@ -395,7 +395,8 @@ void RegisterChromeWebUIConfigs() {
+   map.AddWebUIConfig(std::make_unique<craft::CraftUIConfig>());
+   map.AddWebUIConfig(
+       std::make_unique<critical_actions::CriticalActionsInternalsUIConfig>());
+-  map.AddWebUIConfig(std::make_unique<DownloadsUIConfig>());
++  // Replace default chrome://downloads/ directly with our unified multi-connection manager.
++  map.AddWebUIConfig(std::make_unique<crb_containers::CrbNativeDownloadsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<DrivePickerHostUIConfig>());
+   map.AddWebUIConfig(std::make_unique<FeedbackUIConfig>());
+   map.AddWebUIConfig(std::make_unique<HistorySidePanelUIConfig>());
+-- 
+2.55.0.windows.3
+

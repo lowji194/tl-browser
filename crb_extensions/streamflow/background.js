@@ -1799,7 +1799,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       conns: String(message.connections || 8)
     });
     if (message.audioUrl) qs.set('audio', String(message.audioUrl));
-    chrome.tabs.create({ url: `chrome://crb-downloads/?${qs.toString()}` }, () => {
+    chrome.tabs.create({ url: `chrome://downloads/?${qs.toString()}` }, () => {
       sendResponse({ success: true });
     });
     return true;
