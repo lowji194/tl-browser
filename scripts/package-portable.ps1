@@ -34,7 +34,18 @@ $items = @(
   "dxcompiler.dll",
   "chrome_proxy.exe",
   "chrome_pwa_launcher.exe",
+  "chrome_wer.dll",
   "elevation_service.exe",
+  "elevated_tracing_service.exe",
+  "eventlog_provider.dll",
+  "notification_helper.exe",
+  "dbgcore.dll",
+  "dbghelp.dll",
+  "msvcp140.dll",
+  "msvcp140_atomic_wait.dll",
+  "vccorlib140.dll",
+  "vcruntime140.dll",
+  "vcruntime140_1.dll",
   "First Run"
 )
 
@@ -43,6 +54,11 @@ foreach ($name in $items) {
   if (Test-Path $src) {
     Copy-Item $src -Destination $OutDir -Force
   }
+}
+
+# Required Windows side-by-side version manifest (e.g. 159.0.8154.113.manifest).
+Get-ChildItem $ReleaseDir -Filter "*.manifest" -File | ForEach-Object {
+  Copy-Item $_.FullName -Destination $OutDir -Force
 }
 
 foreach ($dirName in @("locales", "MEIPreload", "PrivacySandboxAttestationsPreloaded")) {
