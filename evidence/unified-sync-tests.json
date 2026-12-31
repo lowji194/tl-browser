@@ -1,0 +1,89 @@
+{
+  "started_at": "2026-12-31T11:48:32.667Z",
+  "tests": {
+    "chooserAndCleanup": {
+      "ok": true,
+      "hasGoogleCard": true,
+      "hasGitHubCard": true,
+      "signedOutVisible": true,
+      "signedInHidden": true,
+      "removedLegacyInputs": true,
+      "noLegacyCopy": true
+    },
+    "githubConnectAvatarAndPush": {
+      "ok": true,
+      "ghAvatarInfo": {
+        "name": "Octo Tester",
+        "sub": "@octotester",
+        "badge": "Đồng bộ GitHub đang bật",
+        "hasImg": true,
+        "srcPrefix": "data:image/png;base64,iVBO",
+        "loaded": true
+      },
+      "ghAvatarFile": true,
+      "ghTokenLeaked": false,
+      "ghHasStoredPass": false,
+      "lastPublicFlag": false,
+      "pushes": 1,
+      "ghAppMenu": "BTN_NOT_FOUND::",
+      "ghAvatarMenu": "BTN_NOT_FOUND::"
+    },
+    "googlePkceAndAvatar": {
+      "ok": true,
+      "ghCleared": true,
+      "gdAvatarInfo": {
+        "name": "Nguyễn Thế Lợi",
+        "sub": "tester.crb@example.com",
+        "badge": "Đồng bộ Google Drive đang bật",
+        "hasImg": true,
+        "srcPrefix": "data:image/png;base64,iVBO",
+        "loaded": true
+      },
+      "gdAvatarFile": true,
+      "gdTokenLeaked": false,
+      "gdHasStoredPass": false,
+      "gdUploads": 1,
+      "gState": {
+        "authSeen": true,
+        "pkceS256": true,
+        "pkceVerified": true,
+        "tokenExchanged": true,
+        "avatarDownloaded": true
+      },
+      "gdAppMenu": "BTN_NOT_FOUND::",
+      "gdAvatarMenu": "BTN_NOT_FOUND::"
+    },
+    "profileB_githubPullAndWebstore": {
+      "ok": true,
+      "extCountB": 1,
+      "extDirExists": true,
+      "bmCountB": 1,
+      "ruleCountB": 1,
+      "themeB": "dark",
+      "pulls": 1,
+      "pullRes": {
+        "text": "Đã đồng bộ từ GitHub.",
+        "cls": "status ok",
+        "busy": false
+      }
+    },
+    "dailyAutoSyncOncePerDay": {
+      "ok": true,
+      "pullsAfterFirstOpen": 1,
+      "pullsAfterSecondOpen": 1,
+      "savedDate": "2026-12-31",
+      "todayStr": "2026-12-31"
+    },
+    "mutuallyExclusiveDirectSwitch": {
+      "ok": true,
+      "oldGdAvGone": true,
+      "ghAvPresent": true,
+      "activeName": "Octo Tester",
+      "activeImgOk": true,
+      "gdTokenRemoved": true,
+      "menuAfterOverride": "Tài khoản & Đồng bộ - Chromium | Octo Tester | Tài khoản & Đồng bộ | @octotester | Đồng bộ GitHub đang bật | Tự động đồng bộ ở lần mở đầu tiên mỗi ngày · Đã kèm mật khẩu proxy | Kéo về & đồng bộ ngay | Đã liên kết tài khoản GitHub. | Dữ liệu được đồng bộ | Tiện ích sẽ đồng bộ từ cửa hàng"
+    }
+  },
+  "errors": [],
+  "finished_at": "2026-12-31T11:49:13.919Z"
+}

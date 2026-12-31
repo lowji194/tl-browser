@@ -21,8 +21,8 @@
 | `chrome/browser/ui/views/toolbar/toolbar_view.cc` | Gắn 3 nút: `ThemeToolbarButton`, `ProxyToolbarButton`, `ContainerToolbarButton` |
 | `chrome/browser/ui/webui/chrome_web_ui_configs.cc` | Đăng ký `crb-sessions`, `crb-proxy`, `crb-mcp`, `crb-home`, `crb-shield`, `crb-cookies`, `crb-memory`, `crb-sync` |
 | `chrome/browser/search/search.cc` | Tab mới mặc định mở thẳng `chrome://crb-home/` |
-| `chrome/browser/ui/views/profiles/profile_menu_view.cc` | Hiển thị tài khoản Google Drive & lối tắt `Trang chủ` trong menu Avatar |
-| `chrome/browser/ui/toolbar/app_menu_model.cc` & `chrome/browser/ui/views/app_menu/action_app_menu_manager.cc` | Nhúng chip `Đã đăng nhập`, `Đồng bộ Google Drive`, `Trang chủ` và submenu `Công cụ & Tùy chỉnh` (8 trang) vào menu `⋮` |
+| `chrome/browser/ui/views/profiles/profile_menu_view.cc` | Hiển thị tài khoản Google Drive hoặc GitHub đang bật (ảnh đại diện thật) & lối tắt `Trang chủ` trong menu Avatar |
+| `chrome/browser/ui/toolbar/app_menu_model.cc` & `chrome/browser/ui/views/app_menu/action_app_menu_manager.cc` | Nhúng chip `Đã đăng nhập`, trạng thái đồng bộ hợp nhất (Google/GitHub), `Trang chủ` và submenu `Công cụ & Tùy chỉnh` (8 trang) vào menu `⋮` |
 | `chrome/common/chrome_switches.h` | Cờ CLI kiểm thử `--crb-*` |
 
 ## 3. Danh sách Patchset (`patches/`)
@@ -37,6 +37,7 @@
 9. `0009-feat-sync-E2EE-.crbsync-bundle-and-Chrome-Web-Store-.patch`
 10. `0010-feat-sync-s2-HTTPS-E2EE-cloud-sync-client-DPAPI-toke.patch`
 11. `0011-feat-sync-ui-Google-Drive-OAuth-PKCE-appDataFolder-e.patch`
+12. `0012-feat-sync-unified-Google-GitHub-sync-real-avatars-pa.patch` (thêm `github_gist_sync.{h,cc}`, tải ảnh đại diện thật Google/GitHub, chọn 1 trong 2, nhúng `Desktop client 1` Client ID trong `brand_config.h`, bỏ mật khẩu lưu & 2 ô tùy chọn, tự đồng bộ 1 lần/ngày kèm mật khẩu proxy)
 
 ## 4. Quy trình nâng phiên bản Chromium mới
 1. **Sao lưu dữ liệu:** Chạy `scripts/snapshot-profile.ps1 -Mode backup`.
