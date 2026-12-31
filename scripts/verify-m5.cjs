@@ -128,10 +128,10 @@ async function saveShot(page, outPng) {
     await pCk.goto("chrome://crb-cookies/", { waitUntil: "domcontentloaded" });
     await sleep(600);
     await pCk.evaluate(() => {
-      chrome.send("crbCookiesAction", ["set", JSON.stringify({ session_id: "shop1", domain: "shop-test.local", name: "m5_sid", value: "only-shop1" })]);
+      chrome.send("crbCookiesAction", ["set_header", JSON.stringify({ session_id: "shop1", domain: "shop-test.local", header: "m5_sid=only-shop1" })]);
     });
     await sleep(1000);
-    const shop1Text = await pCk.textContent("#ck-list");
+    const shop1Text = await pCk.textContent("#site-list");
     await saveShot(pCk, path.join(evidenceDir, "m5-cookies.png"));
     console.log("DEBUG CK:", JSON.stringify({ shop1Text }));
 
@@ -139,7 +139,7 @@ async function saveShot(page, outPng) {
       chrome.send("crbCookiesAction", ["list", JSON.stringify({ session_id: "shop2" })]);
     });
     await sleep(500);
-    const shop2Text = await pCk.textContent("#ck-list");
+    const shop2Text = await pCk.textContent("#site-list");
     results.tests.cookieManagerPerSessionIsolation = {
       ok: (shop1Text || "").includes("only-shop1") && !(shop2Text || "").includes("only-shop1"),
       foundInShop1: (shop1Text || "").includes("only-shop1"),

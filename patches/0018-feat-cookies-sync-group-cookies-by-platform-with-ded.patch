@@ -1,0 +1,1210 @@
+From 92c38de87b53457a096327d5cbfa65597dc81e70 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 19:51:47 +0700
+Subject: [PATCH] feat(cookies,sync): group cookies by platform with
+ dedup/header copy-paste, passphrase-first sync login, merge home option, fix
+ sync icon
+
+---
+ .../browser/crb_containers/m5_cookies_ui.cc   | 816 ++++++++++++++----
+ chrome/browser/crb_containers/sync_ui.cc      |  83 +-
+ 2 files changed, 707 insertions(+), 192 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/m5_cookies_ui.cc b/chrome/browser/crb_containers/m5_cookies_ui.cc
+index d8585cbf5c..3f634c12bc 100644
+--- a/chrome/browser/crb_containers/m5_cookies_ui.cc
++++ b/chrome/browser/crb_containers/m5_cookies_ui.cc
+@@ -4,19 +4,30 @@
+ 
+ #include "chrome/browser/crb_containers/m5_cookies_ui.h"
+ 
++#include <algorithm>
++#include <cstdint>
++#include <map>
+ #include <memory>
++#include <set>
+ #include <string>
+ #include <string_view>
+ #include <utility>
+ #include <vector>
+ 
++#include "base/base64.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/json/json_reader.h"
+-#include "base/json/json_writer.h"
++#include "base/memory/ref_counted.h"
+ #include "base/memory/ref_counted_memory.h"
+ #include "base/memory/weak_ptr.h"
++#include "base/strings/escape.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
++#include "base/task/thread_pool.h"
+ #include "base/time/time.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
+@@ -32,8 +43,12 @@
+ #include "net/cookies/canonical_cookie.h"
+ #include "net/cookies/cookie_inclusion_status.h"
+ #include "net/cookies/cookie_options.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/simple_url_loader.h"
+ #include "services/network/public/mojom/content_security_policy.mojom.h"
+ #include "services/network/public/mojom/cookie_manager.mojom.h"
++#include "third_party/boringssl/src/include/openssl/sha.h"
+ #include "url/gurl.h"
+ 
+ namespace crb_containers {
+@@ -50,7 +65,10 @@ inline constexpr char kCookiesHtml[] = R"HTML(<!doctype html>
+ <body>
+   <div class="shell">
+     <header class="topbar">
+-      <strong>Quản lý Cookie theo phiên</strong>
++      <h1>
++        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="var(--amber)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><circle cx="8.5" cy="10.5" r="1"/><circle cx="13.5" cy="14.5" r="1"/><circle cx="9.5" cy="15.5" r="0.8"/></svg>
++        Quản lý Cookie theo phiên
++      </h1>
+       <div class="theme-seg">
+         <button type="button" data-theme="auto">Tự động</button>
+         <button type="button" data-theme="light">Sáng</button>
+@@ -60,20 +78,40 @@ inline constexpr char kCookiesHtml[] = R"HTML(<!doctype html>
+ 
+     <div class="card toolbar">
+       <div id="sess-dd" class="cselect" data-value=""></div>
+-      <input id="ck-search" type="text" placeholder="Tìm theo tên miền hoặc tên cookie...">
+-      <button type="button" id="btn-export" class="ghost"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Xuất tệp</button>
+-      <button type="button" id="btn-import" class="ghost"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>Nhập tệp</button>
+-      <button type="button" id="btn-clear" class="danger"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>Xóa hết</button>
++      <input id="ck-search" type="text" placeholder="Tìm nền tảng hoặc tên cookie...">
++      <button type="button" id="btn-refresh" class="ghost">
++        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
++        Làm mới
++      </button>
++      <button type="button" id="btn-clear" class="danger">
++        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>
++        Xóa hết
++      </button>
+     </div>
+ 
+-    <div class="card">
+-      <form id="ck-form" class="add-grid">
++    <div class="card paste-card">
++      <div class="sec-head">
++        <strong>Dán nhanh chuỗi Cookie</strong>
++        <span class="muted">Tự tách cặp key=value; key2=value2 và gộp trùng tên</span>
++      </div>
++      <form id="ck-form" class="paste-grid">
+         <input id="f-domain" type="text" placeholder="Tên miền (vd: example.com)" required>
+-        <input id="f-name" type="text" placeholder="Tên cookie" required>
+-        <input id="f-value" type="text" placeholder="Giá trị" required>
+-        <button type="submit" class="primary"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Lưu</button>
++        <input id="f-header" type="text" placeholder="key1=value1; key2=value2; ..." required>
++        <button type="submit" class="save-btn">
++          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
++          Áp dụng
++        </button>
+       </form>
+-      <div id="ck-list" class="ck-list"></div>
++    </div>
++
++    <div class="stats">
++      <div class="stat"><b id="st-sites">0</b><span>Nền tảng</span></div>
++      <div class="stat"><b id="st-unique">0</b><span>Cookie duy nhất</span></div>
++      <div class="stat"><b id="st-dups">0</b><span>Bản trùng đã gộp</span></div>
++    </div>
++
++    <div class="card list-card">
++      <div id="site-list" class="site-list"></div>
+     </div>
+   </div>
+   <div id="toast" class="toast hidden"></div>
+@@ -84,45 +122,103 @@ inline constexpr char kCookiesHtml[] = R"HTML(<!doctype html>
+ 
+ inline constexpr char kCookiesCss[] = R"CSS(
+ * { box-sizing: border-box; }
+-body { margin: 0; min-height: 100vh; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); display: flex; justify-content: center; padding: 20px 14px; }
+-.shell { width: 820px; max-width: 100%; display: flex; flex-direction: column; gap: 12px; }
+-.topbar { display: flex; align-items: center; justify-content: space-between; }
+-.topbar strong { font-size: 16px; }
+-.theme-seg { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; }
+-.theme-seg button { border: none; background: transparent; color: var(--muted); padding: 4px 10px; border-radius: 999px; font-family: var(--font-ui); font-size: 11.5px; cursor: pointer; }
+-.theme-seg button.active { background: var(--surface-solid); color: var(--text); font-weight: 600; }
+-.card { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow); }
+-.card + .card { border-top-color: var(--green); }
+-.toolbar { display: grid; grid-template-columns: 180px 1fr auto auto auto; gap: 8px; align-items: center; }
+-.add-grid { display: grid; grid-template-columns: 180px 160px 1fr auto; gap: 8px; }
+-input[type="text"] { height: 34px; border: 1px solid var(--border-input); border-radius: 9px; padding: 0 11px; background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; outline: none; }
+-.primary { display: inline-flex; align-items: center; gap: 6px; height: 34px; border: none; background: var(--green); color: #fff; border-radius: 8px; padding: 0 14px; font-weight: 600; cursor: pointer; font-family: var(--font-ui); }
+-.primary:hover { background: var(--green-hover); }
+-.ghost { display: inline-flex; align-items: center; gap: 6px; height: 34px; border: 1px solid var(--border-input); background: var(--surface-subtle); color: var(--text); border-radius: 8px; padding: 0 11px; font-weight: 500; cursor: pointer; font-family: var(--font-ui); }
++body { margin: 0; min-height: 100vh; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); display: flex; justify-content: center; padding: 20px 14px 40px; }
++.shell { width: 920px; max-width: 100%; display: flex; flex-direction: column; gap: 12px; }
++.topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
++.topbar h1 { margin: 0; font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
++.theme-seg { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 8px; }
++.theme-seg button { border: none; background: transparent; color: var(--muted); padding: 4px 10px; border-radius: 6px; font-family: var(--font-ui); font-size: 12px; font-weight: 500; cursor: pointer; }
++.theme-seg button.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
++.card { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 12px; padding: 13px 15px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow); }
++.paste-card { border-top-color: var(--green); }
++.list-card { border-top-color: var(--amber); }
++.sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
++.muted { color: var(--muted); font-size: 12px; }
++.toolbar { display: grid; grid-template-columns: 200px 1fr auto auto; gap: 8px; align-items: center; }
++.paste-grid { display: grid; grid-template-columns: 200px 1fr auto; gap: 8px; align-items: center; }
++@media (max-width: 720px) {
++  .toolbar { grid-template-columns: 1fr 1fr; }
++  .paste-grid { grid-template-columns: 1fr; }
++}
++input[type="text"] { height: 35px; border: 1px solid var(--border-input); border-radius: 8px; padding: 0 11px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; outline: none; min-width: 0; }
++input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
++button { font-family: var(--font-ui); }
++.primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; border: none; background: var(--accent); color: #fff; border-radius: 8px; padding: 0 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
++.primary:hover { background: var(--accent-hover); }
++.save-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 35px; border: none; background: var(--green); color: #fff; border-radius: 8px; padding: 0 14px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
++.save-btn:hover { background: var(--green-hover); }
++.ghost { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; border: 1px solid var(--border-input); background: var(--surface-subtle); color: var(--text); border-radius: 8px; padding: 0 11px; font-size: 12px; font-weight: 500; cursor: pointer; }
++.ghost.sm { height: 32px; padding: 0 10px; }
+ .ghost:hover { border-color: var(--accent); color: var(--accent); }
+-.danger { display: inline-flex; align-items: center; gap: 6px; height: 34px; border: 1px solid rgba(220, 38, 38, 0.3); background: var(--red-soft); color: var(--red); border-radius: 8px; padding: 0 11px; font-weight: 600; cursor: pointer; font-family: var(--font-ui); }
++.danger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; border: 1px solid rgba(220, 38, 38, 0.32); background: var(--red-soft); color: var(--red); border-radius: 8px; padding: 0 11px; font-size: 12px; font-weight: 600; cursor: pointer; }
++.danger.sm { height: 32px; padding: 0 10px; }
+ .danger:hover { background: var(--red); color: #fff; }
++.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
++.stat { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 10px; padding: 10px; text-align: center; box-shadow: var(--shadow); }
++.stat:nth-child(1) { border-top-color: #2563eb; } .stat:nth-child(1) b { color: #2563eb; }
++.stat:nth-child(2) { border-top-color: #059669; } .stat:nth-child(2) b { color: #059669; }
++.stat:nth-child(3) { border-top-color: #d97706; } .stat:nth-child(3) b { color: #d97706; }
++:root[data-theme="dark"] .stat:nth-child(1) b { color: #60a5fa; }
++:root[data-theme="dark"] .stat:nth-child(2) b { color: #34d399; }
++:root[data-theme="dark"] .stat:nth-child(3) b { color: #fbbf24; }
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .stat:nth-child(1) b { color: #60a5fa; }
++  :root:not([data-theme="light"]) .stat:nth-child(2) b { color: #34d399; }
++  :root:not([data-theme="light"]) .stat:nth-child(3) b { color: #fbbf24; }
++}
++.stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
++.stat span { font-size: 11.5px; color: var(--muted); }
+ .cselect { position: relative; }
+-.cselect-btn { width: 100%; height: 34px; border: 1px solid var(--border-input); border-radius: 9px; background: var(--surface-solid); color: var(--text); padding: 0 10px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-family: var(--font-ui); font-size: 12.5px; }
+-.cselect-menu { position: absolute; top: 38px; left: 0; right: 0; background: var(--surface-solid); border: 1px solid var(--border); border-radius: 10px; padding: 4px; box-shadow: var(--shadow); z-index: 30; }
+-.cselect-opt { width: 100%; border: none; background: transparent; color: var(--text); text-align: left; padding: 6px 8px; border-radius: 7px; cursor: pointer; font-family: var(--font-ui); font-size: 12.5px; }
++.cselect-btn { width: 100%; height: 35px; border: 1px solid var(--border-input); border-radius: 8px; background: var(--surface); color: var(--text); padding: 0 10px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 12.5px; font-weight: 500; }
++.cselect-menu { position: absolute; top: 39px; left: 0; right: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 4px; box-shadow: 0 10px 24px rgba(0,0,0,0.12); z-index: 30; }
++.cselect-opt { width: 100%; border: none; background: transparent; color: var(--text); text-align: left; padding: 7px 9px; border-radius: 7px; cursor: pointer; font-size: 12.5px; }
+ .cselect-opt:hover { background: var(--accent-soft); }
+-.ck-list { display: flex; flex-direction: column; gap: 6px; max-height: 440px; overflow-y: auto; }
+-.ck-row { display: grid; grid-template-columns: 190px 150px 1fr auto; gap: 8px; align-items: center; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-solid); font-size: 12px; }
+-.ck-val { font-family: var(--font-mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+-.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 7px 14px; border-radius: 999px; font-size: 12px; }
++.site-list { display: flex; flex-direction: column; gap: 10px; }
++.site-card { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
++.site-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: var(--surface-subtle); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
++.site-id { display: flex; align-items: center; gap: 10px; min-width: 0; }
++.site-ico { width: 32px; height: 32px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; font-weight: 700; font-size: 13px; color: var(--text-2); }
++.site-ico img, .site-ico svg { width: 20px; height: 20px; display: block; object-fit: contain; }
++.site-ico.gh { color: #181717; }
++:root[data-theme="dark"] .site-ico.gh { color: #f8fafc; }
++@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .site-ico.gh { color: #f8fafc; } }
++.site-name { font-size: 14px; font-weight: 700; }
++.site-badges { display: flex; align-items: center; gap: 6px; margin-top: 2px; flex-wrap: wrap; }
++.badge { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
++.badge.dup { background: var(--amber-soft); color: var(--amber); }
++.site-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
++.site-body { padding: 10px 12px; }
++.header-box { width: 100%; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; color: var(--text-2); background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; word-break: break-all; max-height: 76px; overflow: hidden; cursor: pointer; }
++.header-box.expanded { max-height: none; overflow: visible; }
++.detail-list { margin-top: 8px; display: flex; flex-direction: column; gap: 5px; border-top: 1px dashed var(--border); padding-top: 8px; }
++.detail-row { display: grid; grid-template-columns: 150px 130px 1fr auto; gap: 8px; align-items: center; font-size: 11.5px; padding: 5px 8px; border-radius: 7px; background: var(--surface-subtle); }
++.detail-val { font-family: var(--font-mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.empty { text-align: center; color: var(--muted); padding: 24px 10px; font-size: 13px; }
++.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #111827; color: #fff; padding: 8px 15px; border-radius: 999px; font-size: 12px; font-weight: 500; box-shadow: 0 8px 20px rgba(0,0,0,0.22); z-index: 50; }
+ .hidden { display: none !important; }
+ )CSS";
+ 
+ inline constexpr char kCookiesJs[] = R"JS(
++const BRAND_SVGS = {
++  "google.com": '<svg viewBox="0 0 24 24"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.4H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.8-2.1-6.8-5H1.2v3.1C3.2 21.4 7.3 24 12 24z"/><path fill="#FBBC05" d="M5.2 14.3c-.2-.7-.4-1.5-.4-2.3s.2-1.6.4-2.3V6.6H1.2C.4 8.2 0 10.1 0 12s.4 3.8 1.2 5.4l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4C18 1.2 15.2 0 12 0 7.3 0 3.2 2.6 1.2 6.6l4 3.1c1-2.9 3.6-4.9 6.8-4.9z"/></svg>',
++  "youtube.com": '<svg viewBox="0 0 24 24"><path fill="#FF0000" d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1C24 15.9 24 12 24 12s0-3.9-.5-5.8z"/><path fill="#FFF" d="M9.6 15.6V8.4l6.3 3.6-6.3 3.6z"/></svg>',
++  "facebook.com": '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11.5" fill="#1877F2"/><path fill="#FFF" d="M16.1 15.4l.5-3.4h-3.2V9.8c0-.9.5-1.8 1.9-1.8h1.5V5.1s-1.3-.2-2.6-.2c-2.7 0-4.4 1.6-4.4 4.5V12H7v3.4h2.8v8.4c.6.1 1.1.2 1.8.2s1.2-.1 1.8-.2v-8.4h2.7z"/></svg>',
++  "shopee.vn": '<svg viewBox="0 0 24 24"><path fill="#EE4D2D" d="M19.8 7.5h-3.2a4.6 4.6 0 0 0-9.2 0H4.2a1 1 0 0 0-1 1.1l1.1 12.6A2 2 0 0 0 6.3 23h11.4a2 2 0 0 0 2-1.8l1.1-12.6a1 1 0 0 0-1-1.1zM12 4.5a3.1 3.1 0 0 1 3.1 3H8.9a3.1 3.1 0 0 1 3.1-3z"/><path fill="#FFF" d="M12 18.7c-2.1 0-3.3-.9-3.6-1.9l1.3-.5c.3.6 1.1 1.1 2.3 1.1 1 0 1.7-.4 1.7-1.1 0-.6-.5-1-1.9-1.3-1.8-.4-2.9-1-2.9-2.4 0-1.3 1.2-2.3 3-2.3 1.7 0 2.8.7 3.2 1.6l-1.2.5c-.3-.5-.9-.9-1.9-.9-1 0-1.6.4-1.6 1 0 .6.6.9 1.9 1.2 1.9.4 2.9 1 2.9 2.5 0 1.5-1.3 2.5-3.2 2.5z"/></svg>',
++  "github.com": '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg>',
++};
++
++const SVG_COPY = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
++const SVG_LIST = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>';
++const SVG_TRASH = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
++
+ let currentSession = "";
+-let allCookies = [];
++let allGroups = [];
+ let sessions = [];
+ 
+ function send(a, p = {}) { chrome.send("crbCookiesAction", [a, JSON.stringify(p)]); }
+ function toast(msg) {
+   const el = document.getElementById("toast"); el.textContent = msg; el.classList.remove("hidden");
+-  clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add("hidden"), 1800);
++  clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add("hidden"), 1900);
+ }
+ function applyTheme(t) {
+   if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+@@ -130,6 +226,7 @@ function applyTheme(t) {
+   document.querySelectorAll(".theme-seg button").forEach((b) => b.classList.toggle("active", b.dataset.theme === t));
+ }
+ window.crbApplyTheme = applyTheme;
++
+ function renderSessionSelect() {
+   const wrap = document.getElementById("sess-dd");
+   wrap.innerHTML = "";
+@@ -147,20 +244,113 @@ function renderSessionSelect() {
+ }
+ document.addEventListener("click", () => document.querySelectorAll(".cselect-menu").forEach((m) => m.classList.add("hidden")));
+ 
+-function renderCookies() {
++function copyText(text, label) {
++  if (navigator.clipboard && navigator.clipboard.writeText) {
++    navigator.clipboard.writeText(text).then(() => toast("Đã sao chép cookie của " + label))
++      .catch(() => fallbackCopy(text, label));
++  } else {
++    fallbackCopy(text, label);
++  }
++}
++function fallbackCopy(text, label) {
++  const ta = document.createElement("textarea");
++  ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
++  document.body.appendChild(ta); ta.select();
++  try { document.execCommand("copy"); toast("Đã sao chép cookie của " + label); } catch (e) {}
++  ta.remove();
++}
++
++function renderGroups() {
+   const q = (document.getElementById("ck-search").value || "").trim().toLowerCase();
+-  const list = q ? allCookies.filter((c) => c.domain.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)) : allCookies;
+-  const el = document.getElementById("ck-list"); el.innerHTML = "";
+-  if (!list.length) { el.innerHTML = '<div style="color:var(--muted);padding:12px 0">Chưa có cookie nào trong phiên này.</div>'; return; }
+-  for (const c of list) {
+-    const r = document.createElement("div"); r.className = "ck-row";
+-    const d = document.createElement("strong"); d.textContent = c.domain;
+-    const n = document.createElement("span"); n.textContent = c.name;
+-    const v = document.createElement("span"); v.className = "ck-val"; v.textContent = c.value;
+-    const del = document.createElement("button"); del.type = "button"; del.className = "ghost"; del.textContent = "Xóa";
+-    del.onclick = () => send("delete", { session_id: currentSession, domain: c.domain, name: c.name, path: c.path || "/" });
+-    r.appendChild(d); r.appendChild(n); r.appendChild(v); r.appendChild(del);
+-    el.appendChild(r);
++  const list = q
++    ? allGroups.filter((g) =>
++        g.site.toLowerCase().includes(q) ||
++        g.header.toLowerCase().includes(q))
++    : allGroups;
++
++  let uniqueTotal = 0, dupTotal = 0;
++  for (const g of list) {
++    uniqueTotal += g.unique_count || 0;
++    dupTotal += g.duplicate_count || 0;
++  }
++  document.getElementById("st-sites").textContent = String(list.length);
++  document.getElementById("st-unique").textContent = String(uniqueTotal);
++  document.getElementById("st-dups").textContent = String(dupTotal);
++
++  const el = document.getElementById("site-list");
++  el.innerHTML = "";
++  if (!list.length) {
++    el.innerHTML = '<div class="empty">Chưa có cookie nào trong phiên này.</div>';
++    return;
++  }
++
++  for (const g of list) {
++    const card = document.createElement("div"); card.className = "site-card";
++    const head = document.createElement("div"); head.className = "site-head";
++    const id = document.createElement("div"); id.className = "site-id";
++    const ico = document.createElement("div");
++    ico.className = "site-ico" + (g.site === "github.com" ? " gh" : "");
++    if (g.icon_data) {
++      const im = document.createElement("img"); im.src = g.icon_data; im.alt = g.site;
++      ico.appendChild(im);
++    } else if (BRAND_SVGS[g.site]) {
++      ico.innerHTML = BRAND_SVGS[g.site];
++    } else {
++      ico.textContent = (g.site || "?").charAt(0).toUpperCase();
++    }
++
++    const meta = document.createElement("div");
++    const name = document.createElement("div"); name.className = "site-name"; name.textContent = g.site;
++    const badges = document.createElement("div"); badges.className = "site-badges";
++    const b1 = document.createElement("span"); b1.className = "badge";
++    b1.textContent = g.unique_count + " cookie";
++    badges.appendChild(b1);
++    if (g.duplicate_count > 0) {
++      const b2 = document.createElement("span"); b2.className = "badge dup";
++      b2.textContent = "Đã gộp " + g.duplicate_count + " bản trùng";
++      badges.appendChild(b2);
++    }
++    meta.append(name, badges);
++    id.append(ico, meta);
++
++    const acts = document.createElement("div"); acts.className = "site-actions";
++    const copyBtn = document.createElement("button"); copyBtn.type = "button"; copyBtn.className = "primary";
++    copyBtn.innerHTML = SVG_COPY + "Sao chép";
++    copyBtn.onclick = () => copyText(g.header, g.site);
++
++    const detBtn = document.createElement("button"); detBtn.type = "button"; detBtn.className = "ghost sm";
++    detBtn.innerHTML = SVG_LIST + "Chi tiết";
++
++    const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.className = "danger sm";
++    delBtn.innerHTML = SVG_TRASH + "Xóa";
++    delBtn.onclick = () => send("delete_site", { session_id: currentSession, site: g.site });
++
++    acts.append(copyBtn, detBtn, delBtn);
++    head.append(id, acts);
++
++    const body = document.createElement("div"); body.className = "site-body";
++    const hbox = document.createElement("div"); hbox.className = "header-box";
++    hbox.textContent = g.header;
++    hbox.title = "Bấm để mở rộng / thu gọn";
++    hbox.onclick = () => hbox.classList.toggle("expanded");
++    body.appendChild(hbox);
++
++    const details = document.createElement("div"); details.className = "detail-list hidden";
++    for (const c of g.items || []) {
++      const r = document.createElement("div"); r.className = "detail-row";
++      const dm = document.createElement("span"); dm.className = "muted"; dm.textContent = c.domain;
++      const nm = document.createElement("strong"); nm.textContent = c.name;
++      const vl = document.createElement("span"); vl.className = "detail-val"; vl.textContent = c.value;
++      const rm = document.createElement("button"); rm.type = "button"; rm.className = "danger sm"; rm.textContent = "Xóa";
++      rm.onclick = () => send("delete", { session_id: currentSession, domain: c.domain, name: c.name, path: c.path || "/" });
++      r.append(dm, nm, vl, rm);
++      details.appendChild(r);
++    }
++    detBtn.onclick = () => details.classList.toggle("hidden");
++    body.appendChild(details);
++
++    card.append(head, body);
++    el.appendChild(card);
+   }
+ }
+ 
+@@ -168,42 +358,27 @@ window.crbReceiveCookiesState = (s) => {
+   if (!s) return;
+   applyTheme(s.theme || "auto");
+   sessions = s.sessions || [];
+-  allCookies = s.cookies || [];
++  allGroups = s.groups || [];
+   renderSessionSelect();
+-  renderCookies();
++  renderGroups();
+ };
+ window.crbToast = toast;
+ 
+ document.querySelectorAll(".theme-seg button").forEach((b) => {
+   b.onclick = () => { applyTheme(b.dataset.theme); send("set_theme", { theme: b.dataset.theme }); };
+ });
+-document.getElementById("ck-search").oninput = renderCookies;
++document.getElementById("ck-search").oninput = renderGroups;
++document.getElementById("btn-refresh").onclick = () => send("list", { session_id: currentSession });
++document.getElementById("btn-clear").onclick = () => send("clear", { session_id: currentSession });
+ document.getElementById("ck-form").onsubmit = (e) => {
+   e.preventDefault();
+-  send("set", {
++  send("set_header", {
+     session_id: currentSession,
+     domain: document.getElementById("f-domain").value.trim(),
+-    name: document.getElementById("f-name").value.trim(),
+-    value: document.getElementById("f-value").value,
++    header: document.getElementById("f-header").value.trim(),
+   });
+   e.target.reset();
+ };
+-document.getElementById("btn-export").onclick = () => {
+-  const blob = new Blob([JSON.stringify(allCookies, null, 2)], { type: "application/json" });
+-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `cookies-${currentSession || "default"}.json`; a.click();
+-  toast("Đã xuất tệp");
+-};
+-document.getElementById("btn-import").onclick = () => {
+-  const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".json,application/json";
+-  inp.onchange = () => {
+-    const f = inp.files[0]; if (!f) return;
+-    const rd = new FileReader();
+-    rd.onload = () => { send("import", { session_id: currentSession, json: String(rd.result || "[]") }); };
+-    rd.readAsText(f);
+-  };
+-  inp.click();
+-};
+-document.getElementById("btn-clear").onclick = () => send("clear", { session_id: currentSession });
+ send("list", { session_id: "" });
+ )JS";
+ 
+@@ -212,6 +387,163 @@ std::string_view StripQuery(std::string_view path) {
+   return (q == std::string_view::npos) ? path : path.substr(0, q);
+ }
+ 
++std::string NormalizeDomainToSite(const std::string& raw_domain) {
++  std::string h = base::ToLowerASCII(
++      std::string(base::TrimWhitespaceASCII(raw_domain, base::TRIM_ALL)));
++  while (!h.empty() && h.front() == '.') h.erase(h.begin());
++  if (h.empty()) return "";
++  // IP address stays intact.
++  bool is_ip = true;
++  for (char ch : h) {
++    if (!(ch >= '0' && ch <= '9') && ch != '.') {
++      is_ip = false;
++      break;
++    }
++  }
++  if (is_ip) return h;
++
++  const auto parts = base::SplitString(h, ".", base::KEEP_WHITESPACE,
++                                       base::SPLIT_WANT_NONEMPTY);
++  if (parts.size() <= 2) return h;
++
++  const std::string last2 = parts[parts.size() - 2] + "." + parts.back();
++  static const char* const kMultiPartTlds[] = {
++      "com.vn", "net.vn", "org.vn", "edu.vn", "gov.vn", "io.vn", "biz.vn",
++      "co.uk",  "org.uk", "ac.uk",  "com.au", "net.au", "co.jp", "co.kr",
++      "com.br", "com.sg", "com.hk", "com.tw", "com.cn"};
++  for (const char* tld : kMultiPartTlds) {
++    if (last2 == tld && parts.size() >= 3) {
++      return parts[parts.size() - 3] + "." + last2;
++    }
++  }
++  return last2;
++}
++
++bool IsBuiltInSite(const std::string& site) {
++  return site == "google.com" || site == "youtube.com" ||
++         site == "facebook.com" || site == "shopee.vn" || site == "github.com";
++}
++
++std::string HashSiteKey(const std::string& site) {
++  unsigned char digest[SHA256_DIGEST_LENGTH];
++  SHA256(reinterpret_cast<const unsigned char*>(site.data()), site.size(),
++         digest);
++  return base::ToLowerASCII(base::HexEncode(digest)).substr(0, 24);
++}
++
++std::string DetectImageMime(const std::string& bytes) {
++  if (bytes.size() >= 8 && static_cast<uint8_t>(bytes[0]) == 0x89 &&
++      bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
++    return "image/png";
++  }
++  if (bytes.size() >= 3 && static_cast<uint8_t>(bytes[0]) == 0xFF &&
++      static_cast<uint8_t>(bytes[1]) == 0xD8) {
++    return "image/jpeg";
++  }
++  if (bytes.size() >= 4 && bytes[0] == 0 && bytes[1] == 0 &&
++      bytes[2] == 1 && bytes[3] == 0) {
++    return "image/x-icon";
++  }
++  if (bytes.size() >= 12 && bytes.substr(0, 4) == "RIFF" &&
++      bytes.substr(8, 4) == "WEBP") {
++    return "image/webp";
++  }
++  if (bytes.find("<svg") != std::string::npos) return "image/svg+xml";
++  return "";
++}
++
++base::FilePath CookieFaviconPath(const base::FilePath& profile_path,
++                                 const std::string& site) {
++  return profile_path.AppendASCII("crb_favicons")
++      .AppendASCII(HashSiteKey(site) + ".img");
++}
++
++std::string LoadCookieFaviconDataUrl(const base::FilePath& profile_path,
++                                     const std::string& site) {
++  std::string raw;
++  if (!base::ReadFileToString(CookieFaviconPath(profile_path, site), &raw) ||
++      raw.empty()) {
++    return "";
++  }
++  const std::string mime = DetectImageMime(raw);
++  if (mime.empty()) return "";
++  return "data:" + mime + ";base64," + base::Base64Encode(raw);
++}
++
++class CookieFaviconFetcher : public base::RefCounted<CookieFaviconFetcher> {
++ public:
++  void Fetch(base::WeakPtr<Profile> profile,
++             std::string site,
++             base::OnceClosure on_done) {
++    if (!profile || site.empty()) {
++      if (on_done) std::move(on_done).Run();
++      return;
++    }
++    profile_ = std::move(profile);
++    site_ = std::move(site);
++    on_done_ = std::move(on_done);
++    const std::string origin = "https://" + site_ + "/";
++    const std::string s2 =
++        "https://www.google.com/s2/favicons?sz=64&domain_url=" +
++        base::EscapeQueryParamValue(origin, false);
++    Download(s2, true);
++  }
++
++ private:
++  friend class base::RefCounted<CookieFaviconFetcher>;
++  ~CookieFaviconFetcher() = default;
++
++  void Download(const std::string& url_str, bool tried_s2) {
++    if (!profile_) {
++      if (on_done_) std::move(on_done_).Run();
++      return;
++    }
++    auto* sp = profile_->GetDefaultStoragePartition();
++    if (!sp || !sp->GetURLLoaderFactoryForBrowserProcess()) {
++      if (on_done_) std::move(on_done_).Run();
++      return;
++    }
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(url_str);
++    req->method = "GET";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&CookieFaviconFetcher::OnLoaded, this, tried_s2),
++        128 * 1024);
++  }
++
++  void OnLoaded(bool tried_s2, std::optional<std::string> body) {
++    loader_.reset();
++    if (profile_ && body && !body->empty() && !DetectImageMime(*body).empty()) {
++      const base::FilePath dst =
++          CookieFaviconPath(profile_->GetPath(), site_);
++      base::ThreadPool::PostTaskAndReply(
++          FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
++          base::BindOnce(
++              [](base::FilePath p, std::string data) {
++                base::CreateDirectory(p.DirName());
++                base::WriteFile(p, data);
++              },
++              dst, std::move(*body)),
++          on_done_ ? std::move(on_done_) : base::OnceClosure());
++      return;
++    }
++    if (tried_s2) {
++      Download("https://" + site_ + "/favicon.ico", false);
++      return;
++    }
++    if (on_done_) std::move(on_done_).Run();
++  }
++
++  base::WeakPtr<Profile> profile_;
++  std::string site_;
++  base::OnceClosure on_done_;
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++};
++
+ void HandleCookiesResource(const std::string& path,
+                            content::WebUIDataSource::GotDataCallback callback) {
+   const std::string_view clean = StripQuery(path);
+@@ -240,23 +572,41 @@ bool ShouldHandleCookies(const std::string& path) {
+ 
+ content::StoragePartition* GetPartitionForSession(Profile* profile,
+                                                   const std::string& sid) {
+-  if (!profile) return nullptr;
+-  if (sid.empty()) {
++  if (sid.empty() || sid == "default") {
+     return profile->GetDefaultStoragePartition();
+   }
+-  const auto spec = FindContainer(profile->GetPath(), sid);
+-  const bool in_memory = spec ? spec->in_memory : false;
++  const std::string kPartitionDomain = "crb_containers";
+   const content::StoragePartitionConfig cfg =
+       content::StoragePartitionConfig::Create(profile, kPartitionDomain, sid,
+-                                              in_memory);
++                                              /*in_memory=*/false);
+   return profile->GetStoragePartition(cfg, /*can_create=*/true);
+ }
+ 
++// Deduplication scoring: prefers exact root domain, longer path, then newer
++// access/creation timestamp so the assembled Cookie header sends the most
++// relevant value when multiple subdomains/paths share the same cookie name.
++struct DedupCandidate {
++  net::CanonicalCookie cookie;
++  int score = 0;
++  int64_t ts = 0;
++};
++
++int ScoreCookieForSite(const net::CanonicalCookie& c,
++                       const std::string& site) {
++  std::string dom = base::ToLowerASCII(c.Domain());
++  while (!dom.empty() && dom.front() == '.') dom.erase(dom.begin());
++  int s = 0;
++  if (dom == site) s += 1000;
++  else if (c.IsDomainCookie()) s += 500;
++  s += static_cast<int>(c.Path().size()) * 5;
++  return s;
++}
++
+ class CookiesMessageHandler : public content::WebUIMessageHandler {
+  public:
+   void RegisterMessages() override {
+     theme_sub_ = RegisterThemeChangedCallback(base::BindRepeating(
+-        &CookiesMessageHandler::OnThemeBroadcast, base::Unretained(this)));
++        &CookiesMessageHandler::PushThemeOnly, base::Unretained(this)));
+     web_ui()->RegisterMessageCallback(
+         "crbCookiesAction",
+         base::BindRepeating(&CookiesMessageHandler::OnAction,
+@@ -265,53 +615,121 @@ class CookiesMessageHandler : public content::WebUIMessageHandler {
+ 
+  private:
+   base::CallbackListSubscription theme_sub_;
+-  void OnThemeBroadcast() {
++  std::string current_sid_;
++  std::set<std::string> attempted_favicons_;
++  base::WeakPtrFactory<CookiesMessageHandler> weak_factory_{this};
++
++  void PushThemeOnly() {
+     if (!IsJavascriptAllowed()) return;
+     Profile* profile = Profile::FromWebUI(web_ui());
+     if (!profile) return;
+     CallJavascriptFunction("window.crbApplyTheme",
+                            base::Value(GetM5Config(profile->GetPath()).theme));
+   }
+-  void PushCookies(Profile* profile, const std::string& sid) {
++
++  void SendList(const std::string& sid) {
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) return;
++    current_sid_ = sid;
+     content::StoragePartition* part = GetPartitionForSession(profile, sid);
+-    if (!part || !part->GetCookieManagerForBrowserProcess()) return;
+     part->GetCookieManagerForBrowserProcess()->GetAllCookies(
+-        base::BindOnce(&CookiesMessageHandler::OnCookiesLoaded,
+-                       weak_factory_.GetWeakPtr(), profile->GetPath()));
++        base::BindOnce(&CookiesMessageHandler::OnAllCookies,
++                       weak_factory_.GetWeakPtr(), sid));
+   }
+ 
+-  void OnCookiesLoaded(const base::FilePath& profile_path,
+-                       const std::vector<net::CanonicalCookie>& cookies) {
++  void OnAllCookies(const std::string& sid,
++                    const std::vector<net::CanonicalCookie>& cookies) {
+     if (!IsJavascriptAllowed()) return;
+-    const M5Config cfg = GetM5Config(profile_path);
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!profile) return;
++
++    struct GroupData {
++      std::map<std::string, DedupCandidate> best_by_name;
++      std::vector<net::CanonicalCookie> all_items;
++    };
++    std::map<std::string, GroupData> groups;
++
++    for (const auto& c : cookies) {
++      const std::string site = NormalizeDomainToSite(c.Domain());
++      if (site.empty()) continue;
++      auto& g = groups[site];
++      g.all_items.push_back(c);
++      DedupCandidate cand;
++      cand.cookie = c;
++      cand.score = ScoreCookieForSite(c, site);
++      cand.ts = c.LastAccessDate().InMillisecondsSinceUnixEpoch();
++      if (cand.ts == 0) {
++        cand.ts = c.CreationDate().InMillisecondsSinceUnixEpoch();
++      }
++      auto it = g.best_by_name.find(c.Name());
++      if (it == g.best_by_name.end() || cand.score > it->second.score ||
++          (cand.score == it->second.score && cand.ts > it->second.ts)) {
++        g.best_by_name[c.Name()] = std::move(cand);
++      }
++    }
++
+     base::DictValue out;
+-    out.Set("theme", cfg.theme);
+-    base::ListValue sess;
++    out.Set("theme", GetM5Config(profile->GetPath()).theme);
++    out.Set("active_session", sid);
++
++    base::ListValue sess_list;
+     {
+-      base::DictValue d;
+-      d.Set("id", "");
+-      d.Set("label", "🌐 Mặc định");
+-      sess.Append(std::move(d));
++      base::DictValue def;
++      def.Set("id", "");
++      def.Set("label", "Phiên chính");
++      sess_list.Append(std::move(def));
+     }
+-    for (const auto& c : GetContainers(profile_path)) {
++    for (const auto& c : GetContainers(profile->GetPath())) {
+       base::DictValue d;
+       d.Set("id", c.id);
+-      d.Set("label", NormalizeContainerEmoji(c.icon, c.id) + " " + c.name);
+-      sess.Append(std::move(d));
++      d.Set("label", c.icon + " " + c.name);
++      sess_list.Append(std::move(d));
+     }
+-    out.Set("sessions", std::move(sess));
+-    base::ListValue arr;
+-    for (const auto& ck : cookies) {
++    out.Set("sessions", std::move(sess_list));
++
++    base::ListValue group_list;
++    for (auto& [site, gd] : groups) {
+       base::DictValue d;
+-      d.Set("domain", ck.Domain());
+-      d.Set("name", ck.Name());
+-      d.Set("value", ck.Value());
+-      d.Set("path", ck.Path());
+-      d.Set("secure", ck.SecureAttribute());
+-      d.Set("httpOnly", ck.IsHttpOnly());
+-      arr.Append(std::move(d));
++      d.Set("site", site);
++      const int unique_count = static_cast<int>(gd.best_by_name.size());
++      const int total_count = static_cast<int>(gd.all_items.size());
++      d.Set("unique_count", unique_count);
++      d.Set("duplicate_count", std::max(0, total_count - unique_count));
++
++      std::string header;
++      for (const auto& [name, cand] : gd.best_by_name) {
++        if (!header.empty()) header += "; ";
++        header += name + "=" + cand.cookie.Value();
++      }
++      d.Set("header", header);
++
++      if (!IsBuiltInSite(site)) {
++        const std::string ic =
++            LoadCookieFaviconDataUrl(profile->GetPath(), site);
++        if (!ic.empty()) {
++          d.Set("icon_data", ic);
++        } else if (attempted_favicons_.insert(site).second) {
++          auto f = base::MakeRefCounted<CookieFaviconFetcher>();
++          f->Fetch(profile->GetWeakPtr(), site,
++                   base::BindOnce(&CookiesMessageHandler::SendList,
++                                  weak_factory_.GetWeakPtr(), sid));
++        }
++      }
++
++      base::ListValue items;
++      for (const auto& c : gd.all_items) {
++        base::DictValue ci;
++        ci.Set("domain", c.Domain());
++        ci.Set("name", c.Name());
++        ci.Set("value", c.Value());
++        ci.Set("path", c.Path());
++        items.Append(std::move(ci));
++      }
++      d.Set("items", std::move(items));
++      group_list.Append(std::move(d));
+     }
+-    out.Set("cookies", std::move(arr));
++    out.Set("groups", std::move(group_list));
++
+     CallJavascriptFunction("window.crbReceiveCookiesState",
+                            base::Value(std::move(out)));
+   }
+@@ -320,38 +738,36 @@ class CookiesMessageHandler : public content::WebUIMessageHandler {
+                     const std::string& domain,
+                     const std::string& name,
+                     const std::string& value,
+-                    const std::string& path_val,
+-                    base::OnceClosure done_cb) {
+-    if (!part || domain.empty() || name.empty()) {
+-      if (done_cb) std::move(done_cb).Run();
++                    const std::string& path,
++                    base::OnceClosure done) {
++    std::string clean_host = domain;
++    while (!clean_host.empty() && clean_host.front() == '.') {
++      clean_host.erase(clean_host.begin());
++    }
++    if (clean_host.empty() || name.empty()) {
++      std::move(done).Run();
+       return;
+     }
+-    std::string clean_dom = domain;
+-    if (base::StartsWith(clean_dom, ".")) clean_dom = clean_dom.substr(1);
++    const bool is_host_prefix =
++        base::StartsWith(name, "__Host-", base::CompareCase::SENSITIVE);
++    GURL url("https://" + clean_host + (path.empty() ? "/" : path));
+     const std::string cookie_domain =
+-        base::StartsWith(domain, ".") ? domain : std::string();
+-    const GURL url("https://" + clean_dom + (path_val.empty() ? "/" : path_val));
+-    net::CookieInclusionStatus status;
+-    auto ck = net::CanonicalCookie::CreateSanitizedCookie(
+-        url, name, value, cookie_domain, path_val.empty() ? "/" : path_val,
++        is_host_prefix ? std::string() : clean_host;
++    auto cookie = net::CanonicalCookie::CreateUnsafeCookieForTesting(
++        name, value, cookie_domain, path.empty() ? "/" : path,
+         base::Time::Now(), base::Time::Now() + base::Days(30),
+-        base::Time::Now(), /*secure=*/false, /*http_only=*/false,
+-        net::CookieSameSite::LAX_MODE, net::COOKIE_PRIORITY_DEFAULT,
+-        std::nullopt, &status);
+-    if (!ck) {
+-      if (done_cb) std::move(done_cb).Run();
++        base::Time::Now(), base::Time::Now(),
++        /*secure=*/true, /*httponly=*/false, net::CookieSameSite::LAX_MODE,
++        net::COOKIE_PRIORITY_DEFAULT, net::CookieSourceType::kOther);
++    if (!cookie) {
++      std::move(done).Run();
+       return;
+     }
+-    net::CookieOptions opts;
+-    opts.set_include_httponly();
+-    opts.set_same_site_cookie_context(
+-        net::CookieOptions::SameSiteCookieContext::MakeInclusive());
+     part->GetCookieManagerForBrowserProcess()->SetCanonicalCookie(
+-        *ck, url, opts,
++        *cookie, url, net::CookieOptions::MakeAllInclusive(),
+         base::BindOnce([](base::OnceClosure cb,
+-                          net::CookieAccessResult /*res*/) {
+-          if (cb) std::move(cb).Run();
+-        }, std::move(done_cb)));
++                          net::CookieAccessResult) { std::move(cb).Run(); },
++                       std::move(done)));
+   }
+ 
+   void OnAction(const base::ListValue& args) {
+@@ -372,73 +788,102 @@ class CookiesMessageHandler : public content::WebUIMessageHandler {
+         SetM5Theme(profile->GetPath(), *t);
+         ApplyBrowserColorScheme(profile, *t);
+       }
+-      PushCookies(profile, sid);
++      PushThemeOnly();
+       return;
+     }
+-    if (action == "set") {
+-      auto* part = GetPartitionForSession(profile, sid);
+-      SetOneCookie(part, p.FindString("domain") ? *p.FindString("domain") : "",
+-                   p.FindString("name") ? *p.FindString("name") : "",
+-                   p.FindString("value") ? *p.FindString("value") : "", "/",
+-                   base::BindOnce(&CookiesMessageHandler::PushCookies,
+-                                  weak_factory_.GetWeakPtr(), profile, sid));
++    if (action == "list") {
++      SendList(sid);
+       return;
+     }
+-    if (action == "delete") {
+-      auto* part = GetPartitionForSession(profile, sid);
+-      if (part) {
+-        auto filter = network::mojom::CookieDeletionFilter::New();
+-        if (const auto* n = p.FindString("name")) filter->cookie_name = *n;
+-        part->GetCookieManagerForBrowserProcess()->DeleteCookies(
+-            std::move(filter),
+-            base::BindOnce(
+-                [](base::WeakPtr<CookiesMessageHandler> self, Profile* prof,
+-                   std::string s, uint32_t /*n*/) {
+-                  if (self) self->PushCookies(prof, s);
+-                },
+-                weak_factory_.GetWeakPtr(), profile, sid));
++    if (action == "set_header") {
++      const std::string dom =
++          p.FindString("domain") ? *p.FindString("domain") : "";
++      const std::string header =
++          p.FindString("header") ? *p.FindString("header") : "";
++      const auto pairs = base::SplitString(header, ";", base::TRIM_WHITESPACE,
++                                           base::SPLIT_WANT_NONEMPTY);
++      content::StoragePartition* part = GetPartitionForSession(profile, sid);
++      int applied = 0;
++      for (const auto& pair : pairs) {
++        const size_t eq = pair.find('=');
++        if (eq == std::string::npos || eq == 0) continue;
++        const std::string k = std::string(
++            base::TrimWhitespaceASCII(pair.substr(0, eq), base::TRIM_ALL));
++        const std::string v = std::string(
++            base::TrimWhitespaceASCII(pair.substr(eq + 1), base::TRIM_ALL));
++        SetOneCookie(part, dom, k, v, "/", base::DoNothing());
++        applied++;
+       }
++      CallJavascriptFunction(
++          "window.crbToast",
++          base::Value("Đã áp dụng " + base::NumberToString(applied) +
++                      " cookie cho " + dom));
++      SendList(sid);
+       return;
+     }
+-    if (action == "clear") {
+-      auto* part = GetPartitionForSession(profile, sid);
+-      if (part) {
+-        part->GetCookieManagerForBrowserProcess()->DeleteCookies(
+-            network::mojom::CookieDeletionFilter::New(),
+-            base::BindOnce(
+-                [](base::WeakPtr<CookiesMessageHandler> self, Profile* prof,
+-                   std::string s, uint32_t /*n*/) {
+-                  if (self) self->PushCookies(prof, s);
+-                },
+-                weak_factory_.GetWeakPtr(), profile, sid));
+-      }
++    if (action == "delete_site") {
++      const std::string target_site =
++          p.FindString("site") ? *p.FindString("site") : "";
++      content::StoragePartition* part = GetPartitionForSession(profile, sid);
++      part->GetCookieManagerForBrowserProcess()->GetAllCookies(base::BindOnce(
++          [](base::WeakPtr<CookiesMessageHandler> self,
++             content::StoragePartition* p_part, std::string session_id,
++             std::string site,
++             const std::vector<net::CanonicalCookie>& all) {
++            if (!self) return;
++            for (const auto& c : all) {
++              if (NormalizeDomainToSite(c.Domain()) == site) {
++                auto filter = network::mojom::CookieDeletionFilter::New();
++                filter->cookie_name = c.Name();
++                filter->including_domains = std::vector<std::string>{c.Domain()};
++                p_part->GetCookieManagerForBrowserProcess()->DeleteCookies(
++                    std::move(filter), base::DoNothing());
++              }
++            }
++            self->CallJavascriptFunction(
++                "window.crbToast", base::Value("Đã xóa cookie của " + site));
++            self->SendList(session_id);
++          },
++          weak_factory_.GetWeakPtr(), part, sid, target_site));
+       return;
+     }
+-    if (action == "import") {
+-      auto* part = GetPartitionForSession(profile, sid);
+-      if (const auto* raw = p.FindString("json")) {
+-        auto arr = base::JSONReader::Read(*raw,
+-                                          base::JSON_PARSE_CHROMIUM_EXTENSIONS);
+-        if (arr && arr->is_list()) {
+-          for (const auto& item : arr->GetList()) {
+-            if (!item.is_dict()) continue;
+-            const auto& d = item.GetDict();
+-            SetOneCookie(part,
+-                         d.FindString("domain") ? *d.FindString("domain") : "",
+-                         d.FindString("name") ? *d.FindString("name") : "",
+-                         d.FindString("value") ? *d.FindString("value") : "",
+-                         d.FindString("path") ? *d.FindString("path") : "/",
+-                         base::DoNothing());
+-          }
+-        }
++    if (action == "delete") {
++      auto filter = network::mojom::CookieDeletionFilter::New();
++      if (const auto* n = p.FindString("name")) filter->cookie_name = *n;
++      if (const auto* d = p.FindString("domain")) {
++        filter->including_domains = std::vector<std::string>{*d};
+       }
+-      PushCookies(profile, sid);
++      GetPartitionForSession(profile, sid)
++          ->GetCookieManagerForBrowserProcess()
++          ->DeleteCookies(
++              std::move(filter),
++              base::BindOnce(
++                  [](base::WeakPtr<CookiesMessageHandler> self,
++                     std::string session_id, uint32_t /*n*/) {
++                    if (self) self->SendList(session_id);
++                  },
++                  weak_factory_.GetWeakPtr(), sid));
++      return;
++    }
++    if (action == "clear") {
++      GetPartitionForSession(profile, sid)
++          ->GetCookieManagerForBrowserProcess()
++          ->DeleteCookies(
++              network::mojom::CookieDeletionFilter::New(),
++              base::BindOnce(
++                  [](base::WeakPtr<CookiesMessageHandler> self,
++                     std::string session_id, uint32_t /*n*/) {
++                    if (self) {
++                      self->CallJavascriptFunction(
++                          "window.crbToast",
++                          base::Value("Đã xóa toàn bộ cookie trong phiên"));
++                      self->SendList(session_id);
++                    }
++                  },
++                  weak_factory_.GetWeakPtr(), sid));
+       return;
+     }
+-    PushCookies(profile, sid);
+   }
+-
+-  base::WeakPtrFactory<CookiesMessageHandler> weak_factory_{this};
+ };
+ 
+ }  // namespace
+@@ -450,6 +895,9 @@ CrbCookiesUI::CrbCookiesUI(content::WebUI* web_ui)
+       content::WebUIDataSource::CreateAndAdd(profile, kCookiesHost);
+   source->SetRequestFilter(base::BindRepeating(&ShouldHandleCookies),
+                            base::BindRepeating(&HandleCookiesResource));
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::ImgSrc,
++      "img-src 'self' data: https:;");
+   source->OverrideContentSecurityPolicy(
+       network::mojom::CSPDirectiveName::ScriptSrc,
+       "script-src 'self' 'unsafe-inline';");
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index 39929fff94..1976391f59 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -257,7 +257,7 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+ <body>
+ <div class="wrap">
+   <header>
+-    <h1><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9"/><polyline points="21 3 21 9 15 9"/></svg>Tài khoản &amp; Đồng bộ</h1>
++    <h1><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>Tài khoản &amp; Đồng bộ</h1>
+     <div class="nav">
+       <a class="pill-link" href="chrome://crb-home/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg>Trang chủ</a>
+       <a class="pill-link" href="chrome://crb-sessions/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="12" height="12" rx="2"/><path d="M9 16v3a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3"/></svg>Phiên</a>
+@@ -269,10 +269,20 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+     </div>
+   </header>
+ 
+-  <!-- SIGNED OUT: Choose ONE provider (Google OR GitHub) -->
++  <!-- SIGNED OUT: Enter passphrase FIRST, then choose Google OR GitHub -->
+   <section id="view-signed-out" class="card accent-blue">
+-    <h2 class="choose-title">Chọn tài khoản đồng bộ</h2>
+-    <p class="choose-sub">Chọn 1 phương thức để đồng bộ dữ liệu giữa các máy.</p>
++    <h2 class="choose-title">Đăng nhập &amp; Đồng bộ</h2>
++    <p class="choose-sub">Nhập mật khẩu bảo vệ dữ liệu, sau đó chọn 1 phương thức đồng bộ.</p>
++
++    <div style="margin-bottom:14px;">
++      <label class="field" for="login-pass">1. Mật khẩu bảo vệ dữ liệu (tối thiểu 6 ký tự)</label>
++      <div class="input-row">
++        <input type="password" id="login-pass" placeholder="Nhập mật khẩu để mã hóa dữ liệu trước khi đăng nhập" autocomplete="new-password" />
++        <button type="button" class="btn ghost" id="btn-login-eye"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>Hiện</button>
++      </div>
++    </div>
++
++    <label class="field" style="margin-bottom:8px;">2. Chọn tài khoản đồng bộ</label>
+     <div class="providers">
+       <button type="button" class="prov-card" id="btn-choose-google">
+         <div class="prov-top">
+@@ -365,7 +375,6 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+         <label class="opt"><input type="checkbox" id="opt-ext" checked /> Tiện ích Chrome Web Store</label>
+         <label class="opt"><input type="checkbox" id="opt-bm" checked /> Dấu trang</label>
+         <label class="opt"><input type="checkbox" id="opt-settings" checked /> Cài đặt trình duyệt</label>
+-        <label class="opt"><input type="checkbox" id="opt-home" checked /> Giao diện &amp; Trang chủ</label>
+         <label class="opt"><input type="checkbox" id="opt-sessions" checked /> Phiên &amp; Quy tắc</label>
+       </div>
+     </section>
+@@ -400,7 +409,7 @@ function readOpts() {
+     extensions: document.getElementById("opt-ext").checked,
+     bookmarks: document.getElementById("opt-bm").checked,
+     settings: document.getElementById("opt-settings").checked,
+-    theme_and_home: document.getElementById("opt-home").checked,
++    theme_and_home: document.getElementById("opt-settings").checked,
+     sessions_and_rules: document.getElementById("opt-sessions").checked,
+     include_proxy_passwords: true,
+   };
+@@ -520,8 +529,10 @@ window.crbSyncDone = (r) => {
+     return;
+   }
+   if (op === "gd_signin") {
++    document.getElementById("login-pass").value = "";
+     showBox("sync-status", "Đã đăng nhập Google Drive thành công.", "ok");
+   } else if (op === "gh_signin") {
++    document.getElementById("login-pass").value = "";
+     showBox("sync-status", "Đã đăng nhập GitHub thành công.", "ok");
+   } else if (op === "signout") {
+     showBox("login-status", "Đã đăng xuất tài khoản đồng bộ.", "");
+@@ -549,19 +560,39 @@ window.crbSyncDone = (r) => {
+ document.querySelectorAll(".theme-seg button").forEach((b) => {
+   b.onclick = () => { applyTheme(b.dataset.theme); send("set_theme", { theme: b.dataset.theme }); };
+ });
++document.getElementById("btn-login-eye").onclick = () => {
++  const ip = document.getElementById("login-pass");
++  const isPw = ip.type === "password";
++  ip.type = isPw ? "text" : "password";
++  document.getElementById("btn-login-eye").lastChild.textContent = isPw ? "Ẩn" : "Hiện";
++};
++function requireLoginPass() {
++  const ip = document.getElementById("login-pass");
++  const pw = ip.value || "";
++  if (pw.length < 6) {
++    showBox("login-status", "Vui lòng nhập mật khẩu bảo vệ dữ liệu (tối thiểu 6 ký tự) trước khi đăng nhập.", "err");
++    ip.focus();
++    return null;
++  }
++  return pw;
++}
+ document.getElementById("btn-choose-google").onclick = () => {
++  const pw = requireLoginPass();
++  if (pw === null) return;
+   document.getElementById("gh-device-box").classList.add("hidden");
+   document.getElementById("btn-choose-github").classList.remove("selected");
+   send("gh_cancel", {});
+   setBusy(true);
+   showBox("login-status", "Đang mở trang đăng nhập Google...", "");
+-  send("gd_signin", {});
++  send("gd_signin", { passphrase: pw });
+ };
+ document.getElementById("btn-choose-github").onclick = () => {
++  const pw = requireLoginPass();
++  if (pw === null) return;
+   document.getElementById("btn-choose-github").classList.add("selected");
+   setBusy(true);
+   showBox("login-status", "Đang kết nối tới GitHub...", "");
+-  send("gh_signin", {});
++  send("gh_signin", { passphrase: pw });
+ };
+ document.getElementById("btn-gh-copy").onclick = () => {
+   const code = document.getElementById("gh-user-code").textContent.trim();
+@@ -677,6 +708,7 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+ 
+  private:
+   base::CallbackListSubscription theme_sub_;
++  std::string pending_passphrase_;
+   base::WeakPtrFactory<SyncMessageHandler> weak_factory_{this};
+ 
+   void PushState() {
+@@ -761,6 +793,15 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+   }
+ 
+   void OnGoogleSignInDone(GoogleDriveStatus /*st*/, std::string err) {
++    if (err.empty() && pending_passphrase_.size() >= 6) {
++      if (Profile* profile = Profile::FromWebUI(web_ui())) {
++        std::string ignore_err;
++        SaveGoogleDriveOAuthConfig(profile->GetPath(), "", "", false,
++                                   pending_passphrase_, true, true,
++                                   &ignore_err);
++      }
++    }
++    pending_passphrase_.clear();
+     SyncSummary s;
+     s.ok = err.empty();
+     s.error = std::move(err);
+@@ -785,7 +826,13 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+     if (err.empty() && profile) {
+       // Mutually exclusive: only 1 active sync provider at a time.
+       SignOutGoogleDrive(profile, base::DoNothing());
++      if (pending_passphrase_.size() >= 6) {
++        std::string ignore_err;
++        SaveGitHubSyncPrefs(profile->GetPath(), pending_passphrase_, true, true,
++                            &ignore_err);
++      }
+     }
++    pending_passphrase_.clear();
+     SyncSummary s;
+     s.ok = err.empty();
+     s.error = std::move(err);
+@@ -822,6 +869,16 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+       return;
+     }
+     if (action == "gd_signin") {
++      const std::string pw =
++          p.FindString("passphrase") ? *p.FindString("passphrase") : "";
++      if (pw.size() < 6) {
++        SyncSummary s;
++        s.ok = false;
++        s.error = "Vui lòng nhập mật khẩu bảo vệ dữ liệu (tối thiểu 6 ký tự) trước khi đăng nhập.";
++        OnDone("gd_signin", std::move(s));
++        return;
++      }
++      pending_passphrase_ = pw;
+       StartGoogleDriveSignIn(
+           profile, GetLastActiveBrowserWindowInterfaceWithAnyProfile(),
+           base::BindRepeating(&SyncMessageHandler::OnProgress,
+@@ -831,6 +888,16 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+       return;
+     }
+     if (action == "gh_signin") {
++      const std::string pw =
++          p.FindString("passphrase") ? *p.FindString("passphrase") : "";
++      if (pw.size() < 6) {
++        SyncSummary s;
++        s.ok = false;
++        s.error = "Vui lòng nhập mật khẩu bảo vệ dữ liệu (tối thiểu 6 ký tự) trước khi đăng nhập.";
++        OnDone("gh_signin", std::move(s));
++        return;
++      }
++      pending_passphrase_ = pw;
+       StartGitHubDeviceSignIn(
+           profile, GetLastActiveBrowserWindowInterfaceWithAnyProfile(),
+           base::BindRepeating(&SyncMessageHandler::OnGitHubDeviceCode,
+-- 
+2.55.0.windows.3
+

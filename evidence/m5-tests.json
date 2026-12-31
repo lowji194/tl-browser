@@ -1,5 +1,5 @@
 {
-  "started_at": "2026-12-31T08:57:10.597Z",
+  "started_at": "2026-12-31T12:50:54.977Z",
   "tests": {
     "homeLightDarkAndShortcuts": {
       "ok": true,
@@ -21,6 +21,6 @@
     }
   },
   "errors": [],
-  "finished_at": "2026-12-31T08:57:18.852Z",
+  "finished_at": "2026-12-31T12:51:02.580Z",
   "all_ok": true
 }
