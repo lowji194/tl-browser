@@ -1,10 +1,10 @@
 {
-  "started_at": "2026-12-31T08:04:08.405Z",
+  "started_at": "2026-12-31T08:22:47.304Z",
   "tests": {
     "defaultTabLogoCapture": {
       "ok": true,
       "result": "SAVED",
-      "mainPid": 9476
+      "mainPid": 35240
     },
     "noDefaultPersonalSession": {
       "ok": true,
@@ -35,6 +35,6 @@
     }
   },
   "errors": [],
-  "finished_at": "2026-12-31T08:04:16.751Z",
+  "finished_at": "2026-12-31T08:22:55.095Z",
   "all_ok": true
 }

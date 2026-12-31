@@ -1,0 +1,76 @@
+{
+  "started_at": "2026-12-31T08:21:36.715Z",
+  "tests": {
+    "proxyThreeButtonsOneRow": {
+      "ok": true,
+      "capture": "SAVED",
+      "rects": [
+        {
+          "text": "Mạng gốc",
+          "top": 141,
+          "left": 449,
+          "width": 118,
+          "height": 36
+        },
+        {
+          "text": "Dùng proxy",
+          "top": 141,
+          "left": 573,
+          "width": 118,
+          "height": 36
+        },
+        {
+          "text": "Tự động",
+          "top": 141,
+          "left": 697,
+          "width": 118,
+          "height": 36
+        }
+      ],
+      "smalls": 0,
+      "sameRow": true
+    },
+    "dpapiNoPlaintextSecrets": {
+      "ok": true,
+      "noSecretsLeaked": true
+    },
+    "httpAuthProxyLoopback": {
+      "ok": true,
+      "stats": {
+        "requests": 4,
+        "authOk": 4,
+        "authRejected": 0
+      }
+    },
+    "socks5AuthProxyLoopback": {
+      "ok": true,
+      "stats": {
+        "connections": 7,
+        "authOk": 7,
+        "authFailed": 0,
+        "tunnels": 7
+      }
+    },
+    "ruleSavedAndSessionSnapshot": {
+      "ok": true,
+      "ruleSaved": true,
+      "snapExists": true,
+      "snapCount": 2
+    },
+    "ipCheckButtonResponded": {
+      "ok": true,
+      "text": "IP hiện tại: <redacted-ip> · 317 ms"
+    },
+    "sessionTabsRestoredOnRestart": {
+      "ok": true,
+      "restoredPages": [
+        "about:blank",
+        "http://127.0.0.1:19401/health?t=httpauth",
+        "http://127.0.0.1:19401/health?t=socks5auth"
+      ]
+    }
+  },
+  "errors": [],
+  "finished_at": "2026-12-31T08:21:49.320Z",
+  "all_ok": true
+}

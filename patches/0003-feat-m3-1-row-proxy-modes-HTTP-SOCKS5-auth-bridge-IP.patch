@@ -1,0 +1,1387 @@
+From af188b1fda5a1228224f5e96610075b8d684e80f Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 15:24:28 +0700
+Subject: [PATCH] feat(m3): 1-row proxy modes, HTTP/SOCKS5 auth bridge, IP
+ check, rules, Alt+T, tab restore & UI cleanup
+
+---
+ chrome/browser/crb_containers/BUILD.gn        |   8 +-
+ .../crb_containers/container_opener.cc        |  15 +-
+ .../crb_containers/container_registry.cc      |  93 +++-
+ .../crb_containers/container_registry.h       |  12 +-
+ .../container_toolbar_button.cc               |  64 ++-
+ .../crb_containers/container_toolbar_button.h |  10 +
+ .../crb_containers/proxy_auth_bridge.cc       | 527 ++++++++++++++++++
+ .../crb_containers/proxy_auth_bridge.h        |  32 ++
+ chrome/browser/crb_containers/proxy_ui.cc     |  82 +++
+ .../crb_containers/proxy_webui_assets.h       |  73 ++-
+ .../crb_containers/sessions_webui_assets.h    |  17 +-
+ chrome/browser/ui/navigator/BUILD.gn          |   2 +
+ .../browser/ui/navigator/browser_navigator.cc |  39 ++
+ .../startup/startup_browser_creator_impl.cc   |   7 +-
+ 14 files changed, 923 insertions(+), 58 deletions(-)
+ create mode 100644 chrome/browser/crb_containers/proxy_auth_bridge.cc
+ create mode 100644 chrome/browser/crb_containers/proxy_auth_bridge.h
+
+diff --git a/chrome/browser/crb_containers/BUILD.gn b/chrome/browser/crb_containers/BUILD.gn
+index 8bc361b44c..f1e7ef130b 100644
+--- a/chrome/browser/crb_containers/BUILD.gn
++++ b/chrome/browser/crb_containers/BUILD.gn
+@@ -12,10 +12,15 @@ source_set("crb_containers") {
+ 
+   if (is_win) {
+     sources += [
++      "proxy_auth_bridge.cc",
++      "proxy_auth_bridge.h",
+       "proxy_crypto_win.cc",
+       "proxy_crypto_win.h",
+     ]
+-    libs = [ "crypt32.lib" ]
++    libs = [
++      "crypt32.lib",
++      "ws2_32.lib",
++    ]
+   }
+ 
+   public_deps = [
+@@ -72,6 +77,7 @@ source_set("crb_containers_ui") {
+     "//components/prefs",
+     "//components/proxy_config",
+     "//content/public/common",
++    "//services/network/public/cpp",
+     "//services/network/public/mojom",
+     "//ui/base",
+     "//ui/color",
+diff --git a/chrome/browser/crb_containers/container_opener.cc b/chrome/browser/crb_containers/container_opener.cc
+index a49416cacd..759f996679 100644
+--- a/chrome/browser/crb_containers/container_opener.cc
++++ b/chrome/browser/crb_containers/container_opener.cc
+@@ -96,9 +96,11 @@ void ApplyMainProfileProxyPolicy(Profile* profile) {
+     return;
+   }
+   const ProxyPolicy policy = GetProxyPolicy(profile->GetPath());
++  const std::string effective_server =
++      GetEffectiveMainProxyServer(profile->GetPath());
+   PrefService* prefs = profile->GetPrefs();
+ 
+-  if (policy.mode == "direct" || policy.proxy_server.empty()) {
++  if (policy.mode == "direct" || effective_server.empty()) {
+     base::DictValue dict;
+     dict.Set("mode", "direct");
+     prefs->SetDict(proxy_config::prefs::kProxy, std::move(dict));
+@@ -107,7 +109,7 @@ void ApplyMainProfileProxyPolicy(Profile* profile) {
+ 
+   if (policy.mode == "auto_switch") {
+     // Default DIRECT; route only |proxy_exceptions| through the proxy.
+-    const std::string pac_directive = ServerToPacDirective(policy.proxy_server);
++    const std::string pac_directive = ServerToPacDirective(effective_server);
+     std::string pac_directive_json;
+     base::JSONWriter::Write(base::Value(pac_directive), &pac_directive_json);
+     const std::string direct_arr =
+@@ -150,7 +152,7 @@ void ApplyMainProfileProxyPolicy(Profile* profile) {
+   }
+   base::DictValue dict;
+   dict.Set("mode", "fixed_servers");
+-  dict.Set("server", policy.proxy_server);
++  dict.Set("server", effective_server);
+   dict.Set("bypass_list", bypass);
+   prefs->SetDict(proxy_config::prefs::kProxy, std::move(dict));
+ }
+@@ -418,13 +420,18 @@ void SaveSessionTabsSnapshot(BrowserWindowInterface* browser) {
+       continue;  // Never persist incognito/private tabs.
+     }
+     const GURL url = wc->GetVisibleURL();
+-    if (!url.is_valid()) continue;
++    if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) continue;
+     base::DictValue item;
+     item.Set("container_id", data->container_id());
+     item.Set("url", url.spec());
+     item.Set("active", i == model->active_index());
+     arr.Append(std::move(item));
+   }
++  if (arr.empty()) {
++    base::DeleteFile(
++        browser->GetProfile()->GetPath().AppendASCII(kSessionTabsFile));
++    return;
++  }
+   std::string json;
+   if (base::JSONWriter::Write(arr, &json)) {
+     base::WriteFile(browser->GetProfile()->GetPath().AppendASCII(kSessionTabsFile),
+diff --git a/chrome/browser/crb_containers/container_registry.cc b/chrome/browser/crb_containers/container_registry.cc
+index 99c369a6f0..9479b7fbd3 100644
+--- a/chrome/browser/crb_containers/container_registry.cc
++++ b/chrome/browser/crb_containers/container_registry.cc
+@@ -23,9 +23,11 @@
+ #include "base/synchronization/lock.h"
+ #include "base/time/time.h"
+ #include "base/values.h"
++#include "chrome/browser/crb_containers/proxy_auth_bridge.h"
+ #include "chrome/browser/crb_containers/proxy_crypto_win.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "crypto/hash.h"
++#include "url/gurl.h"
+ 
+ namespace crb_containers {
+ 
+@@ -997,24 +999,89 @@ std::string GetProxyServerForPartitionPath(
+     return std::string();
+   }
+   const auto overrides = ParseCliProxyOverrides();
+-  base::AutoLock auto_lock(GetRegistryLock());
+-  const auto& list = EnsureLoadedLocked(profile_path).containers;
+-  for (const auto& spec : list) {
+-    const base::FilePath expected = ComputePartitionRelativePath(spec.id);
+-    if (relative_partition_path == expected) {
+-      auto it = overrides.find(spec.id);
+-      if (it != overrides.end()) {
+-        return it->second;
++  std::string canonical;
++  std::string username;
++  std::string password_dpapi;
++  {
++    base::AutoLock auto_lock(GetRegistryLock());
++    const auto& list = EnsureLoadedLocked(profile_path).containers;
++    for (const auto& spec : list) {
++      const base::FilePath expected = ComputePartitionRelativePath(spec.id);
++      if (relative_partition_path == expected) {
++        auto it = overrides.find(spec.id);
++        if (it != overrides.end()) {
++          return it->second;
++        }
++        canonical = spec.proxy_server;
++        username = spec.proxy_username;
++        password_dpapi = spec.proxy_password_dpapi;
++        break;
++      }
++    }
++    if (canonical.empty()) {
++      for (const auto& [id, server] : overrides) {
++        if (relative_partition_path == ComputePartitionRelativePath(id)) {
++          return server;
++        }
+       }
+-      return spec.proxy_server;
++      return std::string();
+     }
+   }
+-  for (const auto& [id, server] : overrides) {
+-    if (relative_partition_path == ComputePartitionRelativePath(id)) {
+-      return server;
++  if (username.empty() && password_dpapi.empty()) {
++    return canonical;
++  }
++  return ResolveAuthenticatedProxyEndpoint(
++      canonical, username, DecryptSecretDpapi(password_dpapi));
++}
++
++std::string GetEffectiveMainProxyServer(const base::FilePath& profile_path) {
++  std::string canonical;
++  std::string username;
++  std::string password_dpapi;
++  {
++    base::AutoLock auto_lock(GetRegistryLock());
++    const auto& pp = EnsureLoadedLocked(profile_path).proxy_policy;
++    canonical = pp.proxy_server;
++    username = pp.proxy_username;
++    password_dpapi = pp.proxy_password_dpapi;
++  }
++  if (canonical.empty()) {
++    return std::string();
++  }
++  if (username.empty() && password_dpapi.empty()) {
++    return canonical;
++  }
++  return ResolveAuthenticatedProxyEndpoint(
++      canonical, username, DecryptSecretDpapi(password_dpapi));
++}
++
++std::optional<ContainerRule> MatchRuleForUrl(const base::FilePath& profile_path,
++                                             const GURL& url) {
++  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
++    return std::nullopt;
++  }
++  std::string host = base::ToLowerASCII(url.host());
++  if (base::StartsWith(host, "www.")) {
++    host = host.substr(4);
++  }
++  if (host.empty()) {
++    return std::nullopt;
++  }
++  base::AutoLock auto_lock(GetRegistryLock());
++  const auto& rules = EnsureLoadedLocked(profile_path).rules;
++  for (const auto& r : rules) {
++    if (!r.enabled || r.pattern.empty()) {
++      continue;
++    }
++    std::string p = base::ToLowerASCII(r.pattern);
++    if (base::StartsWith(p, "*.")) {
++      p = p.substr(2);
++    }
++    if (host == p || base::EndsWith(host, "." + p)) {
++      return r;
+     }
+   }
+-  return std::string();
++  return std::nullopt;
+ }
+ 
+ }  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/container_registry.h b/chrome/browser/crb_containers/container_registry.h
+index 533c9c292d..8a964addd7 100644
+--- a/chrome/browser/crb_containers/container_registry.h
++++ b/chrome/browser/crb_containers/container_registry.h
+@@ -12,6 +12,7 @@
+ 
+ #include "base/files/file_path.h"
+ #include "third_party/skia/include/core/SkColor.h"
++#include "url/gurl.h"
+ 
+ namespace crb_containers {
+ 
+@@ -185,11 +186,20 @@ void RemoveRegistryObserver(ContainerRegistryObserver* observer);
+ // Legacy helper for quick "+" menu entry.
+ ContainerSpec AddNextContainer(const base::FilePath& profile_path);
+ 
+-// Looks up configured proxy server (no credentials) for a StoragePartition.
++// Looks up configured proxy server (resolving to local loopback auth bridge
++// when username/password are stored) for a StoragePartition.
+ std::string GetProxyServerForPartitionPath(
+     const base::FilePath& profile_path,
+     const base::FilePath& relative_partition_path);
+ 
++// Returns the effective main-profile proxy endpoint (loopback auth bridge URL
++// when credentials exist, otherwise canonical server URL).
++std::string GetEffectiveMainProxyServer(const base::FilePath& profile_path);
++
++// Matches an HTTP/HTTPS URL against enabled "Quy tắc" rules for a profile.
++std::optional<ContainerRule> MatchRuleForUrl(const base::FilePath& profile_path,
++                                             const GURL& url);
++
+ }  // namespace crb_containers
+ 
+ #endif  // CHROME_BROWSER_CRB_CONTAINERS_CONTAINER_REGISTRY_H_
+diff --git a/chrome/browser/crb_containers/container_toolbar_button.cc b/chrome/browser/crb_containers/container_toolbar_button.cc
+index 54458e1bf6..fa63b4be30 100644
+--- a/chrome/browser/crb_containers/container_toolbar_button.cc
++++ b/chrome/browser/crb_containers/container_toolbar_button.cc
+@@ -12,7 +12,9 @@
+ #include "base/functional/bind.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/task/single_thread_task_runner.h"
++#include "base/time/time.h"
+ #include "cc/paint/paint_flags.h"
++#include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/container_tab_data.h"
+ #include "chrome/browser/crb_containers/sessions_ui.h"
+@@ -20,9 +22,11 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "content/public/browser/web_contents.h"
++#include "ui/base/accelerators/accelerator.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/color/color_id.h"
+ #include "ui/color/color_provider.h"
++#include "ui/events/keycodes/keyboard_codes.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/color_utils.h"
+ #include "ui/gfx/font.h"
+@@ -33,6 +37,7 @@
+ #include "ui/views/border.h"
+ #include "ui/views/bubble/bubble_dialog_delegate_view.h"
+ #include "ui/views/controls/label.h"
++#include "ui/views/focus/focus_manager.h"
+ #include "ui/views/controls/webview/webview.h"
+ #include "ui/views/widget/widget.h"
+ #include "url/gurl.h"
+@@ -148,13 +153,70 @@ ContainerToolbarButton::~ContainerToolbarButton() {
+   }
+ }
+ 
++void ContainerToolbarButton::AddedToWidget() {
++  views::LabelButton::AddedToWidget();
++  if (!accel_registered_) {
++    if (views::FocusManager* fm = GetFocusManager()) {
++      fm->RegisterAccelerator(
++          ui::Accelerator(ui::VKEY_T, ui::EF_ALT_DOWN),
++          ui::AcceleratorManager::kNormalPriority, this);
++      accel_registered_ = true;
++    }
++  }
++}
++
++void ContainerToolbarButton::RemovedFromWidget() {
++  if (accel_registered_) {
++    if (views::FocusManager* fm = GetFocusManager()) {
++      fm->UnregisterAccelerator(
++          ui::Accelerator(ui::VKEY_T, ui::EF_ALT_DOWN), this);
++    }
++    accel_registered_ = false;
++  }
++  views::LabelButton::RemovedFromWidget();
++}
++
++bool ContainerToolbarButton::AcceleratorPressed(
++    const ui::Accelerator& accelerator) {
++  if (accelerator.key_code() == ui::VKEY_T && accelerator.IsAltDown() &&
++      !accelerator.IsCtrlDown() && !accelerator.IsShiftDown()) {
++    OnButtonPressed();
++    return true;
++  }
++  return views::LabelButton::AcceleratorPressed(accelerator);
++}
++
++bool ContainerToolbarButton::CanHandleAccelerators() const {
++  return true;
++}
++
++void ContainerToolbarButton::ScheduleSnapshotSave() {
++  if (!browser_) {
++    return;
++  }
++  save_timer_.Start(FROM_HERE, base::Milliseconds(400),
++                    base::BindOnce(&SaveSessionTabsSnapshot,
++                                   base::Unretained(browser_.get())));
++}
++
+ void ContainerToolbarButton::OnTabStripModelChanged(
+     TabStripModel* /*tab_strip_model*/,
+-    const TabStripModelChange& /*change*/,
++    const TabStripModelChange& change,
+     const TabStripSelectionChange& selection) {
+   if (selection.active_tab_changed()) {
+     UpdateBadgeForActiveTab();
+   }
++  if (change.type() != TabStripModelChange::kSelectionOnly) {
++    ScheduleSnapshotSave();
++  }
++}
++
++void ContainerToolbarButton::OnTabChangedAt(tabs::TabInterface* /*tab*/,
++                                            TabChangeType change_type) {
++  if (change_type == TabChangeType::kAll ||
++      change_type == TabChangeType::kLoadingOnly) {
++    ScheduleSnapshotSave();
++  }
+ }
+ 
+ void ContainerToolbarButton::OnContainersChanged(
+diff --git a/chrome/browser/crb_containers/container_toolbar_button.h b/chrome/browser/crb_containers/container_toolbar_button.h
+index d6626f1be4..7da51248bd 100644
+--- a/chrome/browser/crb_containers/container_toolbar_button.h
++++ b/chrome/browser/crb_containers/container_toolbar_button.h
+@@ -9,6 +9,7 @@
+ 
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
++#include "base/timer/timer.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+@@ -68,11 +69,17 @@ class ContainerToolbarButton : public views::LabelButton,
+       TabStripModel* tab_strip_model,
+       const TabStripModelChange& change,
+       const TabStripSelectionChange& selection) override;
++  void OnTabChangedAt(tabs::TabInterface* tab,
++                      TabChangeType change_type) override;
+ 
+   // ContainerRegistryObserver:
+   void OnContainersChanged(const base::FilePath& profile_path) override;
+ 
+   // views::LabelButton:
++  void AddedToWidget() override;
++  void RemovedFromWidget() override;
++  bool AcceleratorPressed(const ui::Accelerator& accelerator) override;
++  bool CanHandleAccelerators() const override;
+   void OnPaintBackground(gfx::Canvas* canvas) override;
+   void PaintButtonContents(gfx::Canvas* canvas) override;
+   void OnThemeChanged() override;
+@@ -80,10 +87,13 @@ class ContainerToolbarButton : public views::LabelButton,
+  private:
+   void UpdateBadgeForActiveTab();
+   void OnButtonPressed();
++  void ScheduleSnapshotSave();
+ 
+   raw_ptr<BrowserWindowInterface> browser_;
+   SkColor current_accent_ = SkColorSetRGB(95, 99, 104);
+   bool has_active_session_ = false;
++  bool accel_registered_ = false;
++  base::OneShotTimer save_timer_;
+   SessionsBubbleController bubble_;
+ };
+ 
+diff --git a/chrome/browser/crb_containers/proxy_auth_bridge.cc b/chrome/browser/crb_containers/proxy_auth_bridge.cc
+new file mode 100644
+index 0000000000..2068ee1ef4
+--- /dev/null
++++ b/chrome/browser/crb_containers/proxy_auth_bridge.cc
+@@ -0,0 +1,527 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/proxy_auth_bridge.h"
++
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <winsock2.h>
++#include <ws2tcpip.h>
++
++#include <atomic>
++#include <cstdint>
++#include <cstring>
++#include <map>
++#include <memory>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include "base/base64.h"
++#include "base/compiler_specific.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/strings/stringprintf.h"
++#include "base/synchronization/lock.h"
++
++namespace crb_containers {
++
++namespace {
++
++constexpr int kConnectTimeoutMs = 12000;
++constexpr int kHandshakeTimeoutMs = 12000;
++constexpr size_t kMaxHttpHeaderBytes = 65536;
++constexpr size_t kRelayBufSize = 16384;
++
++void EnsureWinsock() {
++  static const bool kInit = []() {
++    WSADATA wsa = {};
++    return WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
++  }();
++  (void)kInit;
++}
++
++void SetSocketTimeoutMs(SOCKET sock, int timeout_ms) {
++  DWORD tv = static_cast<DWORD>(timeout_ms);
++  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO,
++             reinterpret_cast<const char*>(&tv), sizeof(tv));
++  setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO,
++             reinterpret_cast<const char*>(&tv), sizeof(tv));
++}
++
++void SetNoDelay(SOCKET sock) {
++  BOOL one = TRUE;
++  setsockopt(sock, IPPROTO_TCP, TCP_NODELAY,
++             reinterpret_cast<const char*>(&one), sizeof(one));
++}
++
++bool SendAll(SOCKET sock, const uint8_t* data, size_t len) {
++  size_t sent = 0;
++  while (sent < len) {
++    const int n =
++        send(sock, reinterpret_cast<const char*>(UNSAFE_TODO(data + sent)),
++             static_cast<int>(len - sent), 0);
++    if (n <= 0) {
++      return false;
++    }
++    sent += static_cast<size_t>(n);
++  }
++  return true;
++}
++
++bool RecvExact(SOCKET sock, uint8_t* buf, size_t len) {
++  size_t got = 0;
++  while (got < len) {
++    const int n =
++        recv(sock, reinterpret_cast<char*>(UNSAFE_TODO(buf + got)),
++             static_cast<int>(len - got), 0);
++    if (n <= 0) {
++      return false;
++    }
++    got += static_cast<size_t>(n);
++  }
++  return true;
++}
++
++SOCKET ConnectUpstreamTcp(const std::string& host, int port) {
++  struct addrinfo hints = {};
++  hints.ai_family = AF_UNSPEC;
++  hints.ai_socktype = SOCK_STREAM;
++  hints.ai_protocol = IPPROTO_TCP;
++
++  const std::string port_str = base::NumberToString(port);
++  struct addrinfo* res = nullptr;
++  if (getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
++    return INVALID_SOCKET;
++  }
++
++  SOCKET sock = INVALID_SOCKET;
++  for (struct addrinfo* p = res; p != nullptr; p = p->ai_next) {
++    SOCKET s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
++    if (s == INVALID_SOCKET) {
++      continue;
++    }
++    u_long nonblock = 1;
++    ioctlsocket(s, FIONBIO, &nonblock);
++    int rc = connect(s, p->ai_addr, static_cast<int>(p->ai_addrlen));
++    if (rc == 0) {
++      nonblock = 0;
++      ioctlsocket(s, FIONBIO, &nonblock);
++      sock = s;
++      break;
++    }
++    if (WSAGetLastError() == WSAEWOULDBLOCK) {
++      fd_set wfds;
++      FD_ZERO(&wfds);
++      UNSAFE_TODO(FD_SET(s, &wfds));
++      struct timeval tv = {};
++      tv.tv_sec = kConnectTimeoutMs / 1000;
++      tv.tv_usec = (kConnectTimeoutMs % 1000) * 1000;
++      if (select(0, nullptr, &wfds, nullptr, &tv) > 0) {
++        int so_err = 0;
++        int opt_len = sizeof(so_err);
++        if (getsockopt(s, SOL_SOCKET, SO_ERROR,
++                       reinterpret_cast<char*>(&so_err), &opt_len) == 0 &&
++            so_err == 0) {
++          nonblock = 0;
++          ioctlsocket(s, FIONBIO, &nonblock);
++          sock = s;
++          break;
++        }
++      }
++    }
++    closesocket(s);
++  }
++  freeaddrinfo(res);
++  if (sock != INVALID_SOCKET) {
++    SetNoDelay(sock);
++  }
++  return sock;
++}
++
++void RelayOneWay(SOCKET from, SOCKET to) {
++  std::vector<uint8_t> buf(kRelayBufSize);
++  for (;;) {
++    const int n =
++        recv(from, reinterpret_cast<char*>(buf.data()), kRelayBufSize, 0);
++    if (n <= 0) {
++      break;
++    }
++    if (!SendAll(to, buf.data(), static_cast<size_t>(n))) {
++      break;
++    }
++  }
++  shutdown(to, SD_SEND);
++}
++
++void RelayBidirectional(SOCKET client, SOCKET upstream) {
++  SetSocketTimeoutMs(client, 0);
++  SetSocketTimeoutMs(upstream, 0);
++  std::thread up_to_client([upstream, client]() {
++    RelayOneWay(upstream, client);
++  });
++  RelayOneWay(client, upstream);
++  up_to_client.join();
++}
++
++void ParseSchemeHostPort(const std::string& canonical_server,
++                         std::string* out_scheme,
++                         std::string* out_host,
++                         int* out_port) {
++  std::string s = canonical_server;
++  *out_scheme = "http";
++  const size_t sep = s.find("://");
++  if (sep != std::string::npos) {
++    *out_scheme = base::ToLowerASCII(s.substr(0, sep));
++    s = s.substr(sep + 3);
++  }
++  const size_t slash = s.find('/');
++  if (slash != std::string::npos) {
++    s = s.substr(0, slash);
++  }
++  const size_t colon = s.rfind(':');
++  if (colon == std::string::npos) {
++    *out_host = s;
++    *out_port = (*out_scheme == "https") ? 443 : 80;
++    return;
++  }
++  *out_host = s.substr(0, colon);
++  int p = 0;
++  if (base::StringToInt(s.substr(colon + 1), &p)) {
++    *out_port = p;
++  }
++}
++
++struct BridgeConfig {
++  std::string scheme;  // "http" | "socks5"
++  std::string host;
++  int port = 0;
++  std::string username;
++  std::string password;
++  std::string basic_auth_b64;
++};
++
++void HandleSocks5Client(SOCKET client, const BridgeConfig& cfg) {
++  SetSocketTimeoutMs(client, kHandshakeTimeoutMs);
++  SetNoDelay(client);
++
++  // 1. Read client greeting: VER (1), NMETHODS (1), METHODS (NMETHODS)
++  uint8_t hdr[2] = {};
++  if (!RecvExact(client, hdr, 2) || hdr[0] != 0x05) {
++    closesocket(client);
++    return;
++  }
++  std::vector<uint8_t> methods(hdr[1]);
++  if (hdr[1] > 0 && !RecvExact(client, methods.data(), hdr[1])) {
++    closesocket(client);
++    return;
++  }
++
++  // Tell local Chromium: no auth required on loopback.
++  const uint8_t ok_no_auth[2] = {0x05, 0x00};
++  if (!SendAll(client, ok_no_auth, 2)) {
++    closesocket(client);
++    return;
++  }
++
++  // 2. Connect upstream SOCKS5 and perform RFC 1929 user/pass handshake.
++  SOCKET upstream = ConnectUpstreamTcp(cfg.host, cfg.port);
++  if (upstream == INVALID_SOCKET) {
++    closesocket(client);
++    return;
++  }
++  SetSocketTimeoutMs(upstream, kHandshakeTimeoutMs);
++
++  const uint8_t up_greet[4] = {0x05, 0x02, 0x00, 0x02};
++  uint8_t up_choice[2] = {};
++  if (!SendAll(upstream, up_greet, 4) || !RecvExact(upstream, up_choice, 2) ||
++      up_choice[0] != 0x05) {
++    closesocket(upstream);
++    closesocket(client);
++    return;
++  }
++
++  if (up_choice[1] == 0x02) {
++    if (cfg.username.size() > 255 || cfg.password.size() > 255) {
++      closesocket(upstream);
++      closesocket(client);
++      return;
++    }
++    std::vector<uint8_t> auth_pkt;
++    auth_pkt.reserve(3 + cfg.username.size() + cfg.password.size());
++    auth_pkt.push_back(0x01);  // RFC 1929 auth version
++    auth_pkt.push_back(static_cast<uint8_t>(cfg.username.size()));
++    auth_pkt.insert(auth_pkt.end(), cfg.username.begin(), cfg.username.end());
++    auth_pkt.push_back(static_cast<uint8_t>(cfg.password.size()));
++    auth_pkt.insert(auth_pkt.end(), cfg.password.begin(), cfg.password.end());
++
++    uint8_t auth_resp[2] = {};
++    if (!SendAll(upstream, auth_pkt.data(), auth_pkt.size()) ||
++        !RecvExact(upstream, auth_resp, 2) || auth_resp[1] != 0x00) {
++      closesocket(upstream);
++      closesocket(client);
++      return;
++    }
++  } else if (up_choice[1] != 0x00) {
++    closesocket(upstream);
++    closesocket(client);
++    return;
++  }
++
++  // 3. Authenticated tunnel ready: relay client's CONNECT request and traffic.
++  RelayBidirectional(client, upstream);
++  closesocket(upstream);
++  closesocket(client);
++}
++
++void HandleHttpClient(SOCKET client, const BridgeConfig& cfg) {
++  SetSocketTimeoutMs(client, kHandshakeTimeoutMs);
++  SetNoDelay(client);
++
++  std::string raw;
++  raw.reserve(4096);
++  char chunk[4096];
++  size_t header_end = std::string::npos;
++  while (raw.size() < kMaxHttpHeaderBytes) {
++    const int n = recv(client, chunk, sizeof(chunk), 0);
++    if (n <= 0) {
++      closesocket(client);
++      return;
++    }
++    raw.append(chunk, static_cast<size_t>(n));
++    header_end = raw.find("\r\n\r\n");
++    if (header_end != std::string::npos) {
++      break;
++    }
++  }
++  if (header_end == std::string::npos) {
++    closesocket(client);
++    return;
++  }
++
++  const std::string header_part = raw.substr(0, header_end);
++  const std::string body_leftover = raw.substr(header_end + 4);
++
++  // Split request line + headers, drop any stale Proxy-Authorization.
++  const size_t first_crlf = header_part.find("\r\n");
++  const std::string req_line =
++      (first_crlf == std::string::npos) ? header_part
++                                        : header_part.substr(0, first_crlf);
++  const bool is_connect =
++      base::StartsWith(req_line, "CONNECT ", base::CompareCase::INSENSITIVE_ASCII);
++
++  std::string rebuilt = req_line + "\r\n";
++  if (first_crlf != std::string::npos) {
++    size_t pos = first_crlf + 2;
++    while (pos < header_part.size()) {
++      size_t next = header_part.find("\r\n", pos);
++      std::string line = (next == std::string::npos)
++                             ? header_part.substr(pos)
++                             : header_part.substr(pos, next - pos);
++      if (base::StartsWith(line, "proxy-authorization:",
++                           base::CompareCase::INSENSITIVE_ASCII)) {
++        // Replaced below.
++      } else if (!is_connect &&
++                 (base::StartsWith(line, "proxy-connection:",
++                                   base::CompareCase::INSENSITIVE_ASCII) ||
++                  base::StartsWith(line, "connection:",
++                                   base::CompareCase::INSENSITIVE_ASCII))) {
++        // Force clean close on non-CONNECT plain HTTP requests.
++      } else if (!line.empty()) {
++        rebuilt += line + "\r\n";
++      }
++      if (next == std::string::npos) {
++        break;
++      }
++      pos = next + 2;
++    }
++  }
++  rebuilt += "Proxy-Authorization: Basic " + cfg.basic_auth_b64 + "\r\n";
++  if (!is_connect) {
++    rebuilt += "Proxy-Connection: close\r\nConnection: close\r\n";
++  }
++  rebuilt += "\r\n";
++
++  SOCKET upstream = ConnectUpstreamTcp(cfg.host, cfg.port);
++  if (upstream == INVALID_SOCKET) {
++    const char kErr[] = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n";
++    SendAll(client, reinterpret_cast<const uint8_t*>(kErr), sizeof(kErr) - 1);
++    closesocket(client);
++    return;
++  }
++
++  if (!SendAll(upstream, reinterpret_cast<const uint8_t*>(rebuilt.data()),
++               rebuilt.size()) ||
++      (!body_leftover.empty() &&
++       !SendAll(upstream,
++                reinterpret_cast<const uint8_t*>(body_leftover.data()),
++                body_leftover.size()))) {
++    closesocket(upstream);
++    closesocket(client);
++    return;
++  }
++
++  RelayBidirectional(client, upstream);
++  closesocket(upstream);
++  closesocket(client);
++}
++
++class BridgeInstance {
++ public:
++  explicit BridgeInstance(BridgeConfig cfg) : cfg_(std::move(cfg)) {}
++  ~BridgeInstance() { Stop(); }
++
++  bool Start() {
++    EnsureWinsock();
++    listen_sock_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
++    if (listen_sock_ == INVALID_SOCKET) {
++      return false;
++    }
++    struct sockaddr_in addr = {};
++    addr.sin_family = AF_INET;
++    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++    addr.sin_port = 0;  // ephemeral port
++    if (bind(listen_sock_, reinterpret_cast<struct sockaddr*>(&addr),
++             sizeof(addr)) == SOCKET_ERROR) {
++      closesocket(listen_sock_);
++      listen_sock_ = INVALID_SOCKET;
++      return false;
++    }
++    int addr_len = sizeof(addr);
++    if (getsockname(listen_sock_, reinterpret_cast<struct sockaddr*>(&addr),
++                    &addr_len) == SOCKET_ERROR) {
++      closesocket(listen_sock_);
++      listen_sock_ = INVALID_SOCKET;
++      return false;
++    }
++    local_port_ = ntohs(addr.sin_port);
++    if (listen(listen_sock_, SOMAXCONN) == SOCKET_ERROR) {
++      closesocket(listen_sock_);
++      listen_sock_ = INVALID_SOCKET;
++      return false;
++    }
++    running_.store(true);
++    accept_thread_ = std::thread([this]() { AcceptLoop(); });
++    return true;
++  }
++
++  void Stop() {
++    if (!running_.exchange(false)) {
++      return;
++    }
++    if (listen_sock_ != INVALID_SOCKET) {
++      closesocket(listen_sock_);
++      listen_sock_ = INVALID_SOCKET;
++    }
++    if (accept_thread_.joinable()) {
++      accept_thread_.join();
++    }
++  }
++
++  int local_port() const { return local_port_; }
++  const std::string& scheme() const { return cfg_.scheme; }
++
++ private:
++  void AcceptLoop() {
++    while (running_.load()) {
++      struct sockaddr_in peer = {};
++      int peer_len = sizeof(peer);
++      SOCKET client =
++          accept(listen_sock_, reinterpret_cast<struct sockaddr*>(&peer),
++                 &peer_len);
++      if (client == INVALID_SOCKET) {
++        if (!running_.load()) {
++          break;
++        }
++        continue;
++      }
++      // Strict loopback-only check.
++      if (peer.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
++        closesocket(client);
++        continue;
++      }
++      BridgeConfig cfg_copy = cfg_;
++      std::thread([client, cfg_copy]() {
++        if (cfg_copy.scheme == "socks5") {
++          HandleSocks5Client(client, cfg_copy);
++        } else {
++          HandleHttpClient(client, cfg_copy);
++        }
++      }).detach();
++    }
++  }
++
++  BridgeConfig cfg_;
++  SOCKET listen_sock_ = INVALID_SOCKET;
++  int local_port_ = 0;
++  std::atomic<bool> running_{false};
++  std::thread accept_thread_;
++};
++
++base::Lock& GetBridgeLock() {
++  static base::NoDestructor<base::Lock> lock;
++  return *lock;
++}
++
++std::map<std::string, std::unique_ptr<BridgeInstance>>& GetBridgeMap() {
++  static base::NoDestructor<
++      std::map<std::string, std::unique_ptr<BridgeInstance>>>
++      map;
++  return *map;
++}
++
++}  // namespace
++
++std::string ResolveAuthenticatedProxyEndpoint(
++    const std::string& canonical_server,
++    const std::string& username,
++    const std::string& password_plaintext) {
++  if (canonical_server.empty() ||
++      (username.empty() && password_plaintext.empty())) {
++    return canonical_server;
++  }
++
++  BridgeConfig cfg;
++  ParseSchemeHostPort(canonical_server, &cfg.scheme, &cfg.host, &cfg.port);
++  if (cfg.host.empty() || cfg.port <= 0) {
++    return canonical_server;
++  }
++  if (cfg.scheme != "http" && cfg.scheme != "socks5") {
++    // Only plain HTTP proxy and SOCKS5 are bridged locally here.
++    return canonical_server;
++  }
++  cfg.username = username;
++  cfg.password = password_plaintext;
++  cfg.basic_auth_b64 = base::Base64Encode(username + ":" + password_plaintext);
++
++  const std::string key = cfg.scheme + "|" + cfg.host + "|" +
++                          base::NumberToString(cfg.port) + "|" + username +
++                          "|" + password_plaintext;
++
++  base::AutoLock lock(GetBridgeLock());
++  auto& map = GetBridgeMap();
++  auto it = map.find(key);
++  if (it != map.end() && it->second && it->second->local_port() > 0) {
++    return base::StringPrintf("%s://127.0.0.1:%d", it->second->scheme().c_str(),
++                              it->second->local_port());
++  }
++
++  auto inst = std::make_unique<BridgeInstance>(std::move(cfg));
++  if (!inst->Start()) {
++    return canonical_server;
++  }
++  const std::string endpoint = base::StringPrintf(
++      "%s://127.0.0.1:%d", inst->scheme().c_str(), inst->local_port());
++  map[key] = std::move(inst);
++  return endpoint;
++}
++
++void ShutdownAllProxyBridges() {
++  base::AutoLock lock(GetBridgeLock());
++  GetBridgeMap().clear();
++}
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/proxy_auth_bridge.h b/chrome/browser/crb_containers/proxy_auth_bridge.h
+new file mode 100644
+index 0000000000..bd2e089728
+--- /dev/null
++++ b/chrome/browser/crb_containers/proxy_auth_bridge.h
+@@ -0,0 +1,32 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_PROXY_AUTH_BRIDGE_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_PROXY_AUTH_BRIDGE_H_
++
++#include <string>
++
++namespace crb_containers {
++
++// Resolves a proxy configuration into a local loopback endpoint URL when
++// credentials are present, so Chromium can authenticate transparently against
++// BOTH HTTP/HTTPS proxies (Basic Proxy-Authorization) AND SOCKS5 proxies
++// (RFC 1929 username/password, which Chromium's net/SOCKS5ClientSocket does
++// not implement natively).
++//
++// Passwords are only ever held in memory inside the loopback bridge bound to
++// 127.0.0.1:0; non-loopback peers are rejected.
++//
++// If username and password are empty, returns |canonical_server| unchanged.
++std::string ResolveAuthenticatedProxyEndpoint(
++    const std::string& canonical_server,
++    const std::string& username,
++    const std::string& password_plaintext);
++
++// Shuts down all cached loopback bridge listeners (optional cleanup).
++void ShutdownAllProxyBridges();
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_PROXY_AUTH_BRIDGE_H_
+diff --git a/chrome/browser/crb_containers/proxy_ui.cc b/chrome/browser/crb_containers/proxy_ui.cc
+index dea894ffc8..0f5526969c 100644
+--- a/chrome/browser/crb_containers/proxy_ui.cc
++++ b/chrome/browser/crb_containers/proxy_ui.cc
+@@ -13,6 +13,9 @@
+ #include "base/functional/bind.h"
+ #include "base/json/json_reader.h"
+ #include "base/memory/ref_counted_memory.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/string_util.h"
++#include "base/time/time.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+@@ -20,10 +23,15 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "content/public/browser/storage_partition.h"
+ #include "content/public/browser/web_ui.h"
+ #include "content/public/browser/web_ui_data_source.h"
+ #include "content/public/browser/web_ui_message_handler.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/simple_url_loader.h"
+ #include "services/network/public/mojom/content_security_policy.mojom.h"
++#include "url/gurl.h"
+ 
+ namespace crb_containers {
+ 
+@@ -159,7 +167,81 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+       PushState();
+       return;
+     }
++    if (action == "check_proxy_ip") {
++      StartIpCheck(profile);
++      return;
++    }
++  }
++  void StartIpCheck(Profile* profile) {
++    if (!profile || !profile->GetDefaultStoragePartition()) {
++      return;
++    }
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL("https://api.ipify.org?format=json");
++    req->method = "GET";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++
++    const net::NetworkTrafficAnnotationTag tag =
++        net::DefineNetworkTrafficAnnotation("crb_proxy_ip_check", R"(
++          semantics {
++            sender: "Proxy Manager"
++            description: "Checks the active public IP address and latency."
++            trigger: "User clicks the Check IP button in chrome://crb-proxy/."
++            data: "None."
++            destination: OTHER
++          }
++          policy {
++            cookies_allowed: NO
++            setting: "User-initiated action."
++            policy_exception_justification: "Manual diagnostic request."
++          })");
++
++    ip_loader_ =
++        network::SimpleURLLoader::Create(std::move(req), tag);
++    ip_loader_->SetTimeoutDuration(base::Seconds(12));
++    const base::TimeTicks started = base::TimeTicks::Now();
++    ip_loader_->DownloadToString(
++        profile->GetDefaultStoragePartition()
++            ->GetURLLoaderFactoryForBrowserProcess()
++            .get(),
++        base::BindOnce(&ProxyMessageHandler::OnIpCheckComplete,
++                       weak_factory_.GetWeakPtr(), started),
++        4096);
++  }
++
++  void OnIpCheckComplete(base::TimeTicks started,
++                         std::optional<std::string> body) {
++    const int64_t ms = (base::TimeTicks::Now() - started).InMilliseconds();
++    ip_loader_.reset();
++    base::DictValue res;
++    if (!body || body->empty()) {
++      res.Set("ok", false);
++      res.Set("error", "Không kết nối được qua cấu hình hiện tại.");
++    } else {
++      std::string ip;
++      auto parsed = base::JSONReader::Read(*body,
++                                           base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++      if (parsed && parsed->is_dict()) {
++        if (const auto* s = parsed->GetDict().FindString("ip")) {
++          ip = *s;
++        }
++      }
++      if (ip.empty()) {
++        res.Set("ok", false);
++        res.Set("error", "Phản hồi kiểm tra IP không hợp lệ.");
++      } else {
++        res.Set("ok", true);
++        res.Set("ip", ip);
++        res.Set("latency_ms", static_cast<int>(ms));
++      }
++    }
++    if (IsJavascriptAllowed()) {
++      CallJavascriptFunction("window.crbReceiveIpCheck", base::Value(std::move(res)));
++    }
+   }
++
++  std::unique_ptr<network::SimpleURLLoader> ip_loader_;
++  base::WeakPtrFactory<ProxyMessageHandler> weak_factory_{this};
+ };
+ 
+ }  // namespace
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index 630d911155..ee461cbe8c 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -45,44 +45,40 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+       <!-- TAB 1: PROXY CHÍNH -->
+       <section id="panel-main" class="panel active">
+         <div class="surface-box form-compact">
+-          <strong class="sec-title">Proxy session chính (Hồ sơ mặc định)</strong>
++          <strong class="sec-title">Proxy chính</strong>
+           <div class="mode-cards">
+             <button type="button" class="mode-btn" data-mode="direct">
+               <span class="mode-ring red"></span>
+-              <div><strong>Mạng gốc</strong><small>Kết nối trực tiếp</small></div>
++              <span>Mạng gốc</span>
+             </button>
+             <button type="button" class="mode-btn" data-mode="proxy">
+               <span class="mode-ring green"></span>
+-              <div><strong>Dùng proxy</strong><small>Toàn bộ trừ ngoại lệ</small></div>
++              <span>Dùng proxy</span>
+             </button>
+             <button type="button" class="mode-btn" data-mode="auto_switch">
+               <span class="mode-ring purple"></span>
+-              <div><strong>Tự động chuyển</strong><small>Chỉ web trong danh sách</small></div>
++              <span>Tự động</span>
+             </button>
+           </div>
+ 
+           <label class="field">
+             <span>Máy chủ Proxy (HTTP / HTTPS / SOCKS5)</span>
+-            <input id="px-main-server" type="text" placeholder="host:port hoặc socks5://user:pass@host:port" autocomplete="off">
++            <input id="px-main-server" type="text" placeholder="ip:port:user:pass hoặc socks5://ip:port:user:pass" autocomplete="off">
+             <span id="px-main-current" class="muted-sm hidden"></span>
+           </label>
+-          <button type="button" id="px-btn-save" class="primary-btn full">Lưu &amp; Áp dụng</button>
+-        </div>
+-
+-        <div class="surface-box note-box">
+-          <strong>Ý nghĩa màu vòng nút Proxy</strong>
+-          <div class="legend-row"><span class="mode-ring red"></span><span>Đỏ — đang dùng mạng gốc (Direct)</span></div>
+-          <div class="legend-row"><span class="mode-ring green"></span><span>Xanh lá — đang đi qua Proxy</span></div>
+-          <div class="legend-row"><span class="mode-ring purple"></span><span>Tím — tự động chuyển theo ngoại lệ</span></div>
+-          <p class="muted" style="margin-top:6px">Mật khẩu proxy được bảo vệ an toàn trên máy này.</p>
++          <div class="btn-row">
++            <button type="button" id="px-btn-save" class="primary-btn">Lưu &amp; Áp dụng</button>
++            <button type="button" id="px-btn-check" class="ghost-btn">Kiểm tra IP</button>
++          </div>
++          <div id="px-check-result" class="check-result hidden"></div>
+         </div>
+       </section>
+ 
+       <!-- TAB 2: NGOẠI LỆ -->
+       <section id="panel-exceptions" class="panel">
+         <div class="surface-box form-compact">
+-          <strong class="sec-title">Trang luôn dùng mạng gốc (DIRECT)</strong>
+-          <p class="muted">Các tên miền này luôn bỏ qua proxy (áp dụng cho cả session chính và các session con).</p>
++          <strong class="sec-title">Luôn dùng mạng gốc</strong>
++          <p class="muted">Áp dụng cho toàn bộ trình duyệt và mọi phiên.</p>
+           <div class="ex-add-row">
+             <input id="px-direct-inp" type="text" placeholder="vd: vnexpress.net, *.local" autocomplete="off">
+             <button type="button" id="px-direct-add" class="ghost-btn sm">+</button>
+@@ -91,7 +87,7 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+         </div>
+ 
+         <div class="surface-box form-compact">
+-          <strong class="sec-title">Trang luôn dùng proxy (PROXY)</strong>
++          <strong class="sec-title">Luôn dùng proxy</strong>
+           <p class="muted">Khi ở chế độ <b>Tự động chuyển</b>, chỉ các tên miền này đi qua proxy.</p>
+           <div class="ex-add-row">
+             <input id="px-only-inp" type="text" placeholder="vd: chatgpt.com, x.com" autocomplete="off">
+@@ -106,7 +102,7 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+       <!-- TAB 3: PROXY CÁC PHIÊN -->
+       <section id="panel-sessions" class="panel">
+         <div class="surface-box">
+-          <p class="muted">Gắn, đổi hoặc gỡ proxy riêng cho từng phiên ngay tại đây. Phiên đang để trống sẽ dùng cấu hình riêng mặc định.</p>
++          <p class="muted">Gắn hoặc gỡ proxy riêng cho từng phiên.</p>
+         </div>
+         <div id="px-sessions-list" class="px-sessions-list"></div>
+       </section>
+@@ -231,17 +227,22 @@ body { display: flex; justify-content: center; align-items: flex-start; }
+ .muted { font-size: 11.5px; color: var(--muted); margin: 0; }
+ .muted-sm { font-size: 11px; color: var(--muted); font-weight: 400; }
+ 
+-.mode-cards { display: flex; flex-direction: column; gap: 6px; }
++.mode-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+ .mode-btn {
+-  width: 100%; border: 1.5px solid var(--border-input); background: var(--surface-solid);
+-  border-radius: 11px; padding: 9px 11px; display: flex; align-items: center; gap: 10px;
+-  cursor: pointer; text-align: left; color: var(--text); font-family: var(--font-ui);
+-  transition: all 130ms var(--ease);
++  width: 100%; height: 36px; border: 1.5px solid var(--border-input); background: var(--surface-solid);
++  border-radius: 10px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
++  cursor: pointer; color: var(--text); font-family: var(--font-ui); font-size: 12.5px; font-weight: 600;
++  white-space: nowrap; transition: all 130ms var(--ease);
+ }
+ .mode-btn:hover { border-color: var(--border-hover); }
+ .mode-btn.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent-ring); }
+-.mode-btn strong { display: block; font-size: 12.5px; font-weight: 600; }
+-.mode-btn small { display: block; font-size: 11px; color: var(--muted); }
++.btn-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
++.check-result {
++  font-size: 11.5px; padding: 7px 10px; border-radius: 9px;
++  border: 1px solid var(--border); background: var(--surface-subtle); color: var(--text-secondary);
++}
++.check-result.ok { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
++.check-result.err { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+ .mode-ring { width: 12px; height: 12px; border-radius: 50%; border: 3px solid #94a3b8; flex-shrink: 0; }
+ .mode-ring.red { border-color: #ef4444; }
+ .mode-ring.green { border-color: #10b981; }
+@@ -397,6 +398,20 @@ function render() {
+ 
+ window.crbReceiveProxyState = (next) => { state = next || state; render(); };
+ window.crbToast = (msg) => showToast(msg);
++window.crbReceiveIpCheck = (res) => {
++  const box = document.getElementById("px-check-result");
++  const btn = document.getElementById("px-btn-check");
++  if (btn) { btn.disabled = false; btn.textContent = "Kiểm tra IP"; }
++  if (!box || !res) return;
++  box.classList.remove("hidden", "ok", "err");
++  if (res.ok) {
++    box.classList.add("ok");
++    box.textContent = `IP hiện tại: ${res.ip} · ${res.latency_ms} ms`;
++  } else {
++    box.classList.add("err");
++    box.textContent = res.error || "Không kiểm tra được kết nối.";
++  }
++};
+ 
+ for (const btn of document.querySelectorAll(".tab-btn")) {
+   btn.onclick = () => {
+@@ -422,6 +437,14 @@ function savePolicy() {
+ }
+ document.getElementById("px-btn-save").onclick = savePolicy;
+ document.getElementById("px-ex-save").onclick = savePolicy;
++document.getElementById("px-btn-check").onclick = () => {
++  const btn = document.getElementById("px-btn-check");
++  const box = document.getElementById("px-check-result");
++  btn.disabled = true; btn.textContent = "Đang kiểm tra...";
++  box.classList.remove("hidden", "ok", "err");
++  box.textContent = "Đang đo IP và độ trễ...";
++  send("check_proxy_ip", { target: "main" });
++};
+ document.getElementById("px-direct-add").onclick = () => {
+   const v = (document.getElementById("px-direct-inp").value || "").trim().toLowerCase();
+   if (v && !draftDirectEx.includes(v)) { draftDirectEx.push(v); renderExceptionChips(); }
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index 374f78afd5..a0fa3a83ad 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -127,7 +127,7 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+       <section id="panel-settings" class="panel">
+         <div class="surface-box setting-list">
+           <label class="setting-row">
+-            <div><strong>Chip nhận diện trên thanh địa chỉ</strong><small>Hiển thị Tên Profile | Tên Session | IP Proxy bên trái URL</small></div>
++            <div><strong>Chip nhận diện trên thanh địa chỉ</strong><small>Hiện tên hồ sơ, phiên và proxy bên trái URL</small></div>
+             <span class="switch"><input type="checkbox" id="set-chip"><span class="slider"></span></span>
+           </label>
+           <label class="setting-row">
+@@ -135,22 +135,21 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+             <span class="switch"><input type="checkbox" id="set-color"><span class="slider"></span></span>
+           </label>
+           <label class="setting-row">
+-            <div><strong>Hiện emoji trên tiêu đề tab</strong><small>Hiển thị ký hiệu emoji trước tên trang web, không đổi nội dung gốc</small></div>
++            <div><strong>Hiện emoji trên tiêu đề tab</strong><small>Thêm emoji trước tiêu đề tab</small></div>
+             <span class="switch"><input type="checkbox" id="set-prefix"><span class="slider"></span></span>
+           </label>
+           <label class="setting-row">
+-            <div><strong>Khôi phục phiên khi mở lại</strong><small>Giữ đúng phiên cho các tab không tạm thời</small></div>
++            <div><strong>Khôi phục phiên khi mở lại</strong><small>Giữ lại các tab phiên đã mở</small></div>
+             <span class="switch"><input type="checkbox" id="set-restore"><span class="slider"></span></span>
+           </label>
+           <label class="setting-row">
+-            <div><strong>Chế độ bảo vệ nghiêm ngặt</strong><small>Tách chặt điều hướng giữa các phiên</small></div>
++            <div><strong>Chế độ nghiêm ngặt</strong><small>Tách chặt điều hướng giữa các phiên</small></div>
+             <span class="switch"><input type="checkbox" id="set-strict"><span class="slider"></span></span>
+           </label>
+         </div>
+         <div class="surface-box note-box">
+           <strong>Phím tắt nhanh</strong>
+-          <p><kbd>Alt</kbd> + <kbd>T</kbd> — mở phiên mới cho website hiện tại.</p>
+-          <p class="muted">Mật khẩu proxy được bảo vệ an toàn trên máy này.</p>
++          <p><kbd>Alt</kbd> + <kbd>T</kbd> — bật/tắt bảng Quản lý phiên.</p>
+         </div>
+       </section>
+     </main>
+@@ -928,15 +927,9 @@ const SORT_OPTIONS = [
+ const RULE_ACTION_OPTIONS = [
+   { value: "open_in", label: "Tự mở vào phiên" }, { value: "ask", label: "Luôn hỏi phiên" },
+ ];
+-const PROXY_MODE_OPTIONS = [
+-  { value: "direct", label: "Mạng gốc (Direct)" },
+-  { value: "proxy", label: "Dùng proxy (+ ngoại lệ mạng gốc)" },
+-  { value: "auto_switch", label: "Tự động chuyển (Auto Switch)" },
+-];
+ function initStaticSelects() {
+   buildCustomSelect("sort-dropdown", SORT_OPTIONS, "created", () => renderSessions());
+   buildCustomSelect("rule-action-dropdown", RULE_ACTION_OPTIONS, "open_in");
+-  buildCustomSelect("px-mode-dropdown", PROXY_MODE_OPTIONS, "direct");
+ }
+ function sessionOptions() {
+   return (state.containers || []).map((c) => ({
+diff --git a/chrome/browser/ui/navigator/BUILD.gn b/chrome/browser/ui/navigator/BUILD.gn
+index 29e1385322..17b1ea0b61 100644
+--- a/chrome/browser/ui/navigator/BUILD.gn
++++ b/chrome/browser/ui/navigator/BUILD.gn
+@@ -89,6 +89,8 @@ source_set("impl") {
+     deps += [
+       "//chrome/browser/apps/app_service",
+       "//chrome/browser/apps/link_capturing",
++      "//chrome/browser/crb_containers",
++      "//chrome/browser/crb_containers:crb_containers_ui",
+       "//chrome/browser/ui:browser_init_state",
+       "//chrome/browser/ui:browser_window_header",
+       "//chrome/browser/ui:singleton_tabs",
+diff --git a/chrome/browser/ui/navigator/browser_navigator.cc b/chrome/browser/ui/navigator/browser_navigator.cc
+index 3dd21b8a25..e8c97cf9d0 100644
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -24,6 +24,9 @@
+ #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
+ #include "chrome/browser/apps/link_capturing/link_capturing_tab_data.h"
+ #include "chrome/browser/browser_about_handler.h"
++#include "chrome/browser/crb_containers/container_opener.h"
++#include "chrome/browser/crb_containers/container_registry.h"
++#include "chrome/browser/crb_containers/container_tab_data.h"
+ #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
+ #include "chrome/browser/platform_util.h"
+ #include "chrome/browser/prefs/incognito_mode_prefs.h"
+@@ -683,6 +686,42 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
+   }
+   DCHECK(params->initiating_profile);
+ 
++#if BUILDFLAG(IS_WIN)
++  // Enforce "Quy tắc" automatic session routing before navigating.
++  {
++    static thread_local bool kInCrbRuleRedirect = false;
++    if (!kInCrbRuleRedirect && params->browser &&
++        params->url.SchemeIsHTTPOrHTTPS() &&
++        (params->disposition == ui::mojom::WindowOpenDisposition::kCurrentTab ||
++         params->disposition ==
++             ui::mojom::WindowOpenDisposition::kNewForegroundTab ||
++         params->disposition ==
++             ui::mojom::WindowOpenDisposition::kNewBackgroundTab)) {
++      const auto rule = crb_containers::MatchRuleForUrl(
++          params->initiating_profile->GetPath(), params->url);
++      if (rule && rule->action == "open_in" && !rule->container_id.empty()) {
++        std::string current_cid;
++        if (params->source_contents) {
++          if (auto* d = crb_containers::ContainerTabData::FromWebContents(
++                  params->source_contents)) {
++            current_cid = d->container_id();
++          }
++        }
++        if (current_cid != rule->container_id) {
++          kInCrbRuleRedirect = true;
++          const bool fg =
++              params->disposition !=
++              ui::mojom::WindowOpenDisposition::kNewBackgroundTab;
++          crb_containers::OpenTabInContainer(
++              params->browser, rule->container_id, params->url, fg);
++          kInCrbRuleRedirect = false;
++          return nullptr;
++        }
++      }
++    }
++  }
++#endif  // BUILDFLAG(IS_WIN)
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   if (params->disposition != ui::mojom::WindowOpenDisposition::kNewPopup &&
+       params->disposition != ui::mojom::WindowOpenDisposition::kCurrentTab &&
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+index 912fcf55b6..e4df2ec7a0 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -294,7 +294,12 @@ void StartupBrowserCreatorImpl::Launch(
+   }
+ 
+ #if BUILDFLAG(IS_WIN)
+-  crb_containers::MaybeOpenContainersFromCommandLine(browser, *command_line_);
++  crb_containers::ApplyMainProfileProxyPolicy(browser->GetProfile());
++  if (command_line_->HasSwitch(switches::kCrbOpenContainers)) {
++    crb_containers::MaybeOpenContainersFromCommandLine(browser, *command_line_);
++  } else {
++    crb_containers::MaybeRestoreSessionTabs(browser);
++  }
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+   MaybeToggleFullscreen(browser);
+-- 
+2.55.0.windows.3
+
