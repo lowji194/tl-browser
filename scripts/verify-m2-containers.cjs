@@ -247,21 +247,21 @@ function closePidGracefully(pid) {
       details: checks,
     };
 
-    // Map each page accurately to its container via the value we write to localStorage
-    const containerByLabel = {
-      "tab-personal": "personal",
-      "tab-shop1": "shop1",
-      "tab-shop2": "shop2",
-      "tab-private": "private",
-    };
+    // Map each page accurately to its container by probing which tab hits the counting proxy
     const pageContainers = [];
     for (let i = 0; i < pages.length; i++) {
-      const lsVal = await pages[i].evaluate(() => localStorage.getItem("crb_owner"));
-      pageContainers.push(containerByLabel[lsVal] || state.tabs[i]?.container_id || `unknown-${i}`);
+      const beforeHits = proxy.hits.length;
+      await pages[i].goto(`http://127.0.0.1:19401/health?probe=${i}-${Date.now()}`, {
+        waitUntil: "domcontentloaded",
+        timeout: 6000,
+      });
+      await sleep(100);
+      const hitProxy = proxy.hits.length > beforeHits;
+      pageContainers.push(hitProxy ? "shop1" : `non-proxy-${i}`);
     }
 
     // Also test popup/opener BEFORE closing proxy; find non-proxied tab
-    const personalIdx = pageContainers.indexOf("personal");
+    const personalIdx = pageContainers.findIndex((c) => c !== "shop1");
     const shop1Idx = pageContainers.indexOf("shop1");
 
     // Capture screenshot showing active [S1] green tab + badge button!
@@ -275,10 +275,11 @@ function closePidGracefully(pid) {
       ok: wins.length === 1,
     };
 
-    // Verify per-container proxy hit on shop1
+    // Navigate back to storage-isolation or keep health check; verify per-container proxy hit on shop1
     results.tests.perContainerProxyOnline = {
       hitsTo19401: proxy.hits.filter((h) => h.url.includes("19401")).length,
-      ok: proxy.hits.filter((h) => h.url.includes("19401")).length > 0,
+      detectedShop1Index: shop1Idx,
+      ok: proxy.hits.filter((h) => h.url.includes("19401")).length > 0 && shop1Idx >= 0,
     };
 
     // Test ServiceWorker works natively & stays isolated across containers!

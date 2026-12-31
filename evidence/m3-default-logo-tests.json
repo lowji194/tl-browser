@@ -1,0 +1,40 @@
+{
+  "started_at": "2026-12-31T08:04:08.405Z",
+  "tests": {
+    "defaultTabLogoCapture": {
+      "ok": true,
+      "result": "SAVED",
+      "mainPid": 9476
+    },
+    "noDefaultPersonalSession": {
+      "ok": true,
+      "sessionInfo": {
+        "names": [
+          "Shop 1",
+          "Shop 2",
+          "Công việc",
+          "Ẩn danh"
+        ],
+        "emojis": [
+          "🟢",
+          "🔶",
+          "⭐",
+          "🔴"
+        ],
+        "hasDeleteDisabled": [
+          false,
+          false,
+          false,
+          true
+        ]
+      }
+    },
+    "activeSessionEmojiCapture": {
+      "ok": true,
+      "result": "SAVED"
+    }
+  },
+  "errors": [],
+  "finished_at": "2026-12-31T08:04:16.751Z",
+  "all_ok": true
+}

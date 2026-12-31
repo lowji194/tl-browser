@@ -1,0 +1,52 @@
+{
+  "started_at": "2026-12-31T07:24:14.266Z",
+  "tests": {
+    "tabsParityNoBackup": {
+      "ok": true,
+      "tabs": [
+        "Phiên",
+        "Kịch bản",
+        "Cài đặt"
+      ]
+    },
+    "noInternalJargonOrCrb": {
+      "ok": true
+    },
+    "customSelectStyled": {
+      "ok": true
+    },
+    "modalCustomColorAndEmojis": {
+      "ok": true,
+      "hasCustomColor": true,
+      "emojiCount": 10
+    },
+    "createSessionAndDpapiProxy": {
+      "ok": true,
+      "storeFileExists": true,
+      "hasCiphertext": true,
+      "savedIcon": "🚀",
+      "proxyServer": "socks5://127.0.0.1:19499",
+      "proxyBadge": "SOCKS5 · 127.0.0.1:19499 (Auth)",
+      "plaintextLeaked": false
+    },
+    "addRulePersisted": {
+      "ok": true,
+      "count": 1
+    },
+    "settingsNoJargon": {
+      "ok": true
+    },
+    "openedSessionTabFromWebUI": {
+      "ok": true
+    },
+    "toggleFavoritePersisted": {
+      "ok": true
+    },
+    "editSessionPersisted": {
+      "ok": true
+    }
+  },
+  "errors": [],
+  "finished_at": "2026-12-31T07:24:26.780Z",
+  "all_ok": true
+}

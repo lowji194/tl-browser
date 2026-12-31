@@ -1,0 +1,30 @@
+{
+  "started_at": "2026-12-31T08:04:52.181Z",
+  "tests": {
+    "sessionManagerFourTabs": {
+      "ok": true,
+      "tabs": [
+        "Phiên",
+        "Kịch bản",
+        "Quy tắc",
+        "Cài đặt"
+      ]
+    },
+    "proxyManagerThreeTabs": {
+      "ok": true,
+      "tabs": [
+        "Chính",
+        "Ngoại lệ",
+        "Phiên"
+      ]
+    },
+    "proxyPolicyAndSessionProxySaved": {
+      "ok": true,
+      "mode": "auto_switch",
+      "plaintextLeaked": false
+    }
+  },
+  "errors": [],
+  "finished_at": "2026-12-31T08:04:55.019Z",
+  "all_ok": true
+}

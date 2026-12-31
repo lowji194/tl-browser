@@ -1,5 +1,5 @@
 {
-  "started_at": "2026-12-31T06:33:11.952Z",
+  "started_at": "2026-12-31T08:04:32.768Z",
   "exe_path": "D:\\cr\\src\\out\\Release\\chrome.exe",
   "tests": {
     "singleWindowSingleProfile": {
@@ -8,7 +8,7 @@
       "uniquePartitions": 4,
       "stateTabs": [
         {
-          "badge": "P",
+          "badge": "pe",
           "container_id": "personal",
           "in_memory": false,
           "index": 0,
@@ -99,29 +99,30 @@
       "count": 1,
       "windows": [
         {
-          "hwnd": "14485018",
-          "title": "Ki?m tra t�ch d? li?u theo h? s� - Chromium"
+          "hwnd": "4064944",
+          "title": "127.0.0.1:19401/health?probe=1-1798704279458 - Chromium"
         }
       ],
       "screenshot": "C:\\Users\\Admin\\.gemini\\antigravity\\scratch\\cr-browser\\evidence\\m2-containers-window.png",
       "ok": true
     },
     "perContainerProxyOnline": {
-      "hitsTo19401": 2,
+      "hitsTo19401": 3,
+      "detectedShop1Index": 1,
       "ok": true
     },
     "serviceWorkerNativeIsolation": {
       "ok": true,
       "register": [
         {
-          "container": "personal",
+          "container": "non-proxy-0",
           "reg": {
             "ok": true,
             "scope": "http://127.0.0.1:19401/"
           },
           "setR": {
             "ok": true,
-            "tag": "sw-personal"
+            "tag": "sw-non-proxy-0"
           }
         },
         {
@@ -136,22 +137,22 @@
           }
         },
         {
-          "container": "shop2",
+          "container": "non-proxy-2",
           "reg": {
             "ok": true,
             "scope": "http://127.0.0.1:19401/"
           },
           "setR": {
             "ok": true,
-            "tag": "sw-shop2"
+            "tag": "sw-non-proxy-2"
           }
         }
       ],
       "readback": [
         {
-          "container": "personal",
-          "expected": "sw-personal",
-          "actual": "sw-personal",
+          "container": "non-proxy-0",
+          "expected": "sw-non-proxy-0",
+          "actual": "sw-non-proxy-0",
           "ok": true
         },
         {
@@ -161,9 +162,9 @@
           "ok": true
         },
         {
-          "container": "shop2",
-          "expected": "sw-shop2",
-          "actual": "sw-shop2",
+          "container": "non-proxy-2",
+          "expected": "sw-non-proxy-2",
+          "actual": "sw-non-proxy-2",
           "ok": true
         }
       ]
@@ -175,22 +176,22 @@
     "perContainerProxyFailClosed": {
       "checks": [
         {
-          "container": "personal",
+          "container": "non-proxy-0",
           "okNav": true,
           "err": null
         },
         {
           "container": "shop1",
           "okNav": false,
-          "err": "page.goto: net::ERR_PROXY_CONNECTION_FAILED at http://127.0.0.1:19401/health?nc=1798698800111-1"
+          "err": "page.goto: net::ERR_PROXY_CONNECTION_FAILED at http://127.0.0.1:19401/health?nc=1798704282439-1"
         },
         {
-          "container": "shop2",
+          "container": "non-proxy-2",
           "okNav": true,
           "err": null
         },
         {
-          "container": "private",
+          "container": "non-proxy-3",
           "okNav": true,
           "err": null
         }
@@ -198,6 +199,6 @@
       "ok": true
     }
   },
-  "completed_at": "2026-12-31T06:33:20.395Z",
+  "completed_at": "2026-12-31T08:04:42.797Z",
   "all_ok": true
 }

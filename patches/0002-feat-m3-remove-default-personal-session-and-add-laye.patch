@@ -1,0 +1,293 @@
+From de2716914de0a7fc3718feb9681bf390469a5a14 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 15:05:06 +0700
+Subject: [PATCH] feat(m3): remove default personal session and add
+ layered-sessions toolbar logo
+
+---
+ .../crb_containers/container_opener.cc        |  2 +-
+ .../crb_containers/container_registry.cc      | 21 ++++----
+ .../crb_containers/container_registry.h       |  2 +-
+ .../container_toolbar_button.cc               | 52 +++++++++++++++++--
+ .../crb_containers/container_toolbar_button.h |  1 +
+ chrome/browser/crb_containers/sessions_ui.cc  |  2 +-
+ .../crb_containers/sessions_webui_assets.h    | 18 +++----
+ 7 files changed, 69 insertions(+), 29 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/container_opener.cc b/chrome/browser/crb_containers/container_opener.cc
+index 32042ffd00..a49416cacd 100644
+--- a/chrome/browser/crb_containers/container_opener.cc
++++ b/chrome/browser/crb_containers/container_opener.cc
+@@ -277,7 +277,7 @@ base::DictValue BuildDashboardState(BrowserWindowInterface* browser) {
+   const auto settings = GetSettings(profile_path);
+   const auto tab_counts = CountOpenTabsByContainer(browser);
+ 
+-  std::string active_container_id = "personal";
++  std::string active_container_id;
+   std::string active_host;
+   if (auto* model = browser->GetTabStripModel()) {
+     if (auto* wc = model->GetActiveWebContents()) {
+diff --git a/chrome/browser/crb_containers/container_registry.cc b/chrome/browser/crb_containers/container_registry.cc
+index 8787afb2ad..99c369a6f0 100644
+--- a/chrome/browser/crb_containers/container_registry.cc
++++ b/chrome/browser/crb_containers/container_registry.cc
+@@ -49,20 +49,17 @@ struct ProfileStore {
+ std::vector<ContainerSpec> DefaultContainers() {
+   const int64_t now = NowMs();
+   return {
+-      {"personal", "Cá nhân", "P", "", "🔵", SkColorSetRGB(59, 130, 246),
+-       "Tách biệt cookie & đăng nhập", false, false, true, false, now, now, "",
+-       "", "", ""},
+       {"shop1", "Shop 1", "S1", "", "🟢", SkColorSetRGB(16, 185, 129),
+-       "Tách biệt cookie & đăng nhập", true, false, false, false, now + 1, now,
+-       "", "", "", ""},
++       "Tách biệt cookie & đăng nhập", true, false, false, false, now, now, "",
++       "", "", ""},
+       {"shop2", "Shop 2", "S2", "", "🔶", SkColorSetRGB(245, 158, 11),
+-       "Tách biệt cookie & đăng nhập", false, false, false, false, now + 2, now,
++       "Tách biệt cookie & đăng nhập", false, false, false, false, now + 1, now,
+        "", "", "", ""},
+       {"work", "Công việc", "W", "", "⭐", SkColorSetRGB(139, 92, 246),
+-       "Tách biệt cookie & đăng nhập", false, false, false, true, now + 3, now,
++       "Tách biệt cookie & đăng nhập", false, false, false, true, now + 2, now,
+        "", "", "", ""},
+       {"private", "Ẩn danh", "I", "", "🔴", SkColorSetRGB(239, 68, 68),
+-       "Xóa sạch dấu vết ngay khi đóng", false, true, true, false, now + 4, now,
++       "Xóa sạch dấu vết ngay khi đóng", false, true, true, false, now + 3, now,
+        "", "", "", ""},
+   };
+ }
+@@ -632,7 +629,7 @@ bool UpdateContainer(const base::FilePath& profile_path,
+       ApplyProxyToSpec(&s, raw_proxy);
+     }
+     s.ai_allowed = ai_allowed;
+-    if (s.id != "personal" && s.id != "private") {
++    if (s.id != "private") {
+       s.locked = locked;
+     }
+     SaveToDiskLocked(profile_path, store);
+@@ -648,7 +645,7 @@ bool UpdateContainer(const base::FilePath& profile_path,
+ 
+ bool DeleteContainer(const base::FilePath& profile_path,
+                      const std::string& id) {
+-  if (id == "personal" || id == "private") {
++  if (id == "private") {
+     return false;
+   }
+   bool deleted = false;
+@@ -796,8 +793,8 @@ WorkflowSpec SaveWorkflow(const base::FilePath& profile_path,
+     if (workflow.name.empty()) {
+       workflow.name = "Kịch bản mới";
+     }
+-    if (workflow.container_id.empty()) {
+-      workflow.container_id = "personal";
++    if (workflow.container_id.empty() && !store.containers.empty()) {
++      workflow.container_id = store.containers.front().id;
+     }
+     bool replaced = false;
+     for (auto& existing : store.workflows) {
+diff --git a/chrome/browser/crb_containers/container_registry.h b/chrome/browser/crb_containers/container_registry.h
+index d3b28921ab..533c9c292d 100644
+--- a/chrome/browser/crb_containers/container_registry.h
++++ b/chrome/browser/crb_containers/container_registry.h
+@@ -61,7 +61,7 @@ struct WorkflowStep {
+ struct WorkflowSpec {
+   std::string id;
+   std::string name;
+-  std::string container_id = "personal";
++  std::string container_id;
+   bool enabled = true;
+   std::vector<WorkflowStep> steps;
+   int64_t last_run_at_ms = 0;
+diff --git a/chrome/browser/crb_containers/container_toolbar_button.cc b/chrome/browser/crb_containers/container_toolbar_button.cc
+index caf826c27e..54458e1bf6 100644
+--- a/chrome/browser/crb_containers/container_toolbar_button.cc
++++ b/chrome/browser/crb_containers/container_toolbar_button.cc
+@@ -123,7 +123,7 @@ ContainerToolbarButton::ContainerToolbarButton(BrowserWindowInterface* browser)
+     : views::LabelButton(
+           base::BindRepeating(&ContainerToolbarButton::OnButtonPressed,
+                               base::Unretained(this)),
+-          u"🔵"),
++          u""),
+       browser_(browser) {
+   SetHorizontalAlignment(gfx::ALIGN_CENTER);
+   SetMinSize(gfx::Size(kButtonMinWidth, kButtonHeight));
+@@ -189,19 +189,61 @@ void ContainerToolbarButton::OnPaintBackground(gfx::Canvas* canvas) {
+   flags.setStrokeWidth(stroke);
+   flags.setColor(has_active_session_
+                      ? current_accent_
+-                     : (is_dark ? SkColorSetRGB(154, 160, 166)
+-                                : SkColorSetRGB(95, 99, 104)));
++                     : (is_dark ? SkColorSetRGB(129, 140, 248)
++                                : SkColorSetRGB(79, 70, 229)));
+   canvas->DrawRoundRect(bounds, radius, flags);
+ }
+ 
++void ContainerToolbarButton::PaintButtonContents(gfx::Canvas* canvas) {
++  if (has_active_session_) {
++    views::LabelButton::PaintButtonContents(canvas);
++    return;
++  }
++  // Custom layered-sessions vector logo when on a default (non-session) tab.
++  const bool is_dark =
++      GetColorProvider()
++          ? color_utils::IsDark(
++                GetColorProvider()->GetColor(ui::kColorPrimaryBackground))
++          : false;
++  const SkColor fg = is_dark ? SkColorSetRGB(165, 180, 252)
++                             : SkColorSetRGB(67, 56, 202);
++  const SkColor bg_back = is_dark ? SkColorSetRGB(49, 46, 129)
++                                  : SkColorSetRGB(224, 231, 255);
++  const float cx = static_cast<float>(width()) / 2.0f;
++  const float cy = static_cast<float>(height()) / 2.0f;
++
++  // Back stacked layer card (slightly offset up-right).
++  gfx::RectF back(cx - 4.0f, cy - 5.5f, 9.5f, 8.0f);
++  cc::PaintFlags back_fill;
++  back_fill.setAntiAlias(true);
++  back_fill.setColor(bg_back);
++  canvas->DrawRoundRect(back, 2.0f, back_fill);
++
++  cc::PaintFlags stroke;
++  stroke.setAntiAlias(true);
++  stroke.setStyle(cc::PaintFlags::kStroke_Style);
++  stroke.setStrokeWidth(1.4f);
++  stroke.setColor(fg);
++  canvas->DrawRoundRect(back, 2.0f, stroke);
++
++  // Front session card (slightly offset down-left, crisp white/dark fill).
++  gfx::RectF front(cx - 5.8f, cy - 2.6f, 9.5f, 8.0f);
++  cc::PaintFlags front_fill;
++  front_fill.setAntiAlias(true);
++  front_fill.setColor(is_dark ? SkColorSetRGB(30, 36, 51)
++                              : SkColorSetRGB(255, 255, 255));
++  canvas->DrawRoundRect(front, 2.0f, front_fill);
++  canvas->DrawRoundRect(front, 2.0f, stroke);
++}
++
+ void ContainerToolbarButton::OnThemeChanged() {
+   views::LabelButton::OnThemeChanged();
+   UpdateBadgeForActiveTab();
+ }
+ 
+ void ContainerToolbarButton::UpdateBadgeForActiveTab() {
+-  std::string symbol = "🔵";
+-  std::string tip = "Quản lý phiên — Mặc định";
++  std::string symbol;
++  std::string tip = "Quản lý phiên — tab mặc định";
+   has_active_session_ = false;
+ 
+   if (browser_ && browser_->GetTabStripModel()) {
+diff --git a/chrome/browser/crb_containers/container_toolbar_button.h b/chrome/browser/crb_containers/container_toolbar_button.h
+index ae0d9381d5..d6626f1be4 100644
+--- a/chrome/browser/crb_containers/container_toolbar_button.h
++++ b/chrome/browser/crb_containers/container_toolbar_button.h
+@@ -74,6 +74,7 @@ class ContainerToolbarButton : public views::LabelButton,
+ 
+   // views::LabelButton:
+   void OnPaintBackground(gfx::Canvas* canvas) override;
++  void PaintButtonContents(gfx::Canvas* canvas) override;
+   void OnThemeChanged() override;
+ 
+  private:
+diff --git a/chrome/browser/crb_containers/sessions_ui.cc b/chrome/browser/crb_containers/sessions_ui.cc
+index 61341921e4..76849592e0 100644
+--- a/chrome/browser/crb_containers/sessions_ui.cc
++++ b/chrome/browser/crb_containers/sessions_ui.cc
+@@ -245,7 +245,7 @@ class SessionsMessageHandler : public content::WebUIMessageHandler,
+                                            : "open_in",
+               payload.FindString("container_id")
+                   ? *payload.FindString("container_id")
+-                  : "personal");
++                  : "");
+       Toast("Đã thêm quy tắc");
+       PushState();
+       return;
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index 4dcf242fcf..374f78afd5 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -95,7 +95,7 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+             <input id="rule-pattern" type="text" placeholder="vd: facebook.com" required autocomplete="off">
+             <div class="row-2">
+               <div id="rule-action-dropdown" class="cselect" data-value="open_in"></div>
+-              <div id="rule-target-dropdown" class="cselect" data-value="personal"></div>
++              <div id="rule-target-dropdown" class="cselect" data-value=""></div>
+             </div>
+             <button type="submit" class="primary-btn full" id="btn-add-rule">
+               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+@@ -191,7 +191,7 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+         <div class="studio-meta-bar">
+           <input id="st-wf-name" type="text" placeholder="Tên kịch bản tự động..." maxlength="48">
+           <div class="studio-session-pick">
+-            <div id="st-target-dropdown" class="cselect" data-value="personal"></div>
++            <div id="st-target-dropdown" class="cselect" data-value=""></div>
+           </div>
+         </div>
+         <div id="st-steps-canvas" class="steps-canvas"></div>
+@@ -301,7 +301,7 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+       </label>
+       <div class="field">
+         <span>Chạy trên phiên</span>
+-        <div id="wf-q-target-dropdown" class="cselect" data-value="personal"></div>
++        <div id="wf-q-target-dropdown" class="cselect" data-value=""></div>
+       </div>
+       <label class="field">
+         <span>URL mở đầu</span>
+@@ -835,7 +835,7 @@ const SVG = {
+ const params = new URLSearchParams(location.search);
+ const isStudio = params.get("view") === "studio";
+ 
+-let state = { containers: [], rules: [], workflows: [], proxy_policy: { mode: "direct", direct_exceptions: [], proxy_exceptions: [] }, settings: {}, active_host: "", active_container_id: "personal" };
++let state = { containers: [], rules: [], workflows: [], proxy_policy: { mode: "direct", direct_exceptions: [], proxy_exceptions: [] }, settings: {}, active_host: "", active_container_id: "" };
+ let draftDirectEx = [];
+ let draftProxyEx = [];
+ let selectedColor = PRESET_COLORS[1];
+@@ -1123,7 +1123,7 @@ function renderSessions() {
+       mkBtn("act-open", SVG.plus, "Mở tab mới", () => send("open_tab", { id: c.id }));
+       mkBtn("act-info", SVG.info, "Thông tin & xóa dữ liệu", () => openInfoModal(c));
+       mkBtn("act-edit", SVG.edit, "Sửa & Proxy", () => openModal(c));
+-      mkBtn("act-del", SVG.trash, "Xóa phiên", () => send("delete", { id: c.id }), Boolean(c.locked || c.id === "personal" || c.id === "private"));
++      mkBtn("act-del", SVG.trash, "Xóa phiên", () => send("delete", { id: c.id }), Boolean(c.locked || c.id === "private"));
+       row.appendChild(actions);
+       listEl.appendChild(row);
+     }
+@@ -1211,7 +1211,7 @@ function ensureDraftWf() {
+     draftWf = JSON.parse(JSON.stringify(found));
+     selectedStepIdx = draftWf.steps.length ? 0 : -1;
+   } else {
+-    draftWf = { id: "", name: "Kịch bản mới", container_id: (state.containers[0] && state.containers[0].id) || "personal", enabled: true, steps: [], last_status: "idle", last_log: "" };
++    draftWf = { id: "", name: "Kịch bản mới", container_id: (state.containers[0] && state.containers[0].id) || "", enabled: true, steps: [], last_status: "idle", last_log: "" };
+     selectedStepIdx = -1;
+   }
+ }
+@@ -1364,7 +1364,7 @@ document.getElementById("form-wf-quick").onsubmit = (e) => {
+   const wf = {
+     id: "wf" + Date.now(),
+     name: document.getElementById("wf-q-name").value.trim(),
+-    container_id: document.getElementById("wf-q-target-dropdown").dataset.value || "personal",
++    container_id: document.getElementById("wf-q-target-dropdown").dataset.value || (state.containers[0] && state.containers[0].id) || "",
+     enabled: true,
+     steps: [{ id: "s1", type: "navigate", label: "Mở trang", url: document.getElementById("wf-q-url").value.trim(), ms: 500 }],
+   };
+@@ -1376,7 +1376,7 @@ document.getElementById("form-wf-quick").onsubmit = (e) => {
+ // Studio events
+ document.getElementById("st-wf-name").oninput = (e) => { if (draftWf) draftWf.name = e.target.value; };
+ document.getElementById("st-btn-new").onclick = () => {
+-  draftWf = { id: "wf" + Date.now(), name: "Kịch bản mới", container_id: (state.containers[0] && state.containers[0].id) || "personal", enabled: true, steps: [], last_status: "idle", last_log: "" };
++  draftWf = { id: "wf" + Date.now(), name: "Kịch bản mới", container_id: (state.containers[0] && state.containers[0].id) || "", enabled: true, steps: [], last_status: "idle", last_log: "" };
+   selectedStepIdx = -1;
+   renderStudio();
+ };
+@@ -1449,7 +1449,7 @@ document.getElementById("form-rule").onsubmit = (e) => {
+   send("add_rule", {
+     pattern: document.getElementById("rule-pattern").value.trim(),
+     action: document.getElementById("rule-action-dropdown").dataset.value || "open_in",
+-    container_id: document.getElementById("rule-target-dropdown").dataset.value || "personal",
++    container_id: document.getElementById("rule-target-dropdown").dataset.value || (state.containers[0] && state.containers[0].id) || "",
+   });
+   document.getElementById("rule-pattern").value = "";
+ };
+-- 
+2.55.0.windows.3
+
