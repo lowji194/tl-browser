@@ -1,0 +1,2553 @@
+From 3b34c24d942c7786985bc1ecae26eb6967a41b9a Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 18:14:59 +0700
+Subject: [PATCH] feat(sync,ui): Google Drive OAuth PKCE appDataFolder,
+ embedded NTP Home, Avatar & GlowUp app menus
+
+---
+ chrome/browser/crb_containers/BUILD.gn        |    4 +
+ chrome/browser/crb_containers/brand_config.h  |    5 +
+ .../crb_containers/google_drive_sync.cc       | 1024 +++++++++++++++++
+ .../crb_containers/google_drive_sync.h        |   65 ++
+ chrome/browser/crb_containers/sync_manager.cc |   77 ++
+ chrome/browser/crb_containers/sync_manager.h  |   19 +
+ chrome/browser/crb_containers/sync_status.cc  |   56 +
+ chrome/browser/crb_containers/sync_status.h   |   38 +
+ chrome/browser/crb_containers/sync_ui.cc      |  530 +++++----
+ chrome/browser/search/search.cc               |    4 +
+ .../startup/startup_browser_creator_impl.cc   |    2 +
+ chrome/browser/ui/toolbar/app_menu_model.cc   |  101 +-
+ chrome/browser/ui/views/app_menu/BUILD.gn     |    1 +
+ .../views/app_menu/action_app_menu_manager.cc |  108 +-
+ .../ui/views/profiles/profile_menu_view.cc    |   36 +
+ 15 files changed, 1867 insertions(+), 203 deletions(-)
+ create mode 100644 chrome/browser/crb_containers/google_drive_sync.cc
+ create mode 100644 chrome/browser/crb_containers/google_drive_sync.h
+ create mode 100644 chrome/browser/crb_containers/sync_status.cc
+ create mode 100644 chrome/browser/crb_containers/sync_status.h
+
+diff --git a/chrome/browser/crb_containers/BUILD.gn b/chrome/browser/crb_containers/BUILD.gn
+index 9a23371987..1588220b1b 100644
+--- a/chrome/browser/crb_containers/BUILD.gn
++++ b/chrome/browser/crb_containers/BUILD.gn
+@@ -13,6 +13,8 @@ source_set("crb_containers") {
+     "m5_store.h",
+     "shield_url_loader_factory.cc",
+     "shield_url_loader_factory.h",
++    "sync_status.cc",
++    "sync_status.h",
+   ]
+ 
+   if (is_win) {
+@@ -51,6 +53,8 @@ source_set("crb_containers_ui") {
+     "container_opener.h",
+     "container_toolbar_button.cc",
+     "container_toolbar_button.h",
++    "google_drive_sync.cc",
++    "google_drive_sync.h",
+     "m5_cookies_ui.cc",
+     "m5_cookies_ui.h",
+     "m5_home_ui.cc",
+diff --git a/chrome/browser/crb_containers/brand_config.h b/chrome/browser/crb_containers/brand_config.h
+index 88ff46b710..9fd935db49 100644
+--- a/chrome/browser/crb_containers/brand_config.h
++++ b/chrome/browser/crb_containers/brand_config.h
+@@ -13,6 +13,11 @@ inline constexpr char kBrandDisplayName[] = "Trang chủ";
+ inline constexpr char kSearchUrlPrefix[] = "https://www.google.com/search?q=";
+ inline constexpr char kSearchPlaceholder[] = "Tìm kiếm trên Google hoặc nhập địa chỉ web...";
+ 
++// Google OAuth 2.0 Desktop Client ID for 1-click Google Drive AppData sync.
++// Set once before packaging for end users so fresh installs never require setup.
++inline constexpr char kGoogleOAuthClientId[] = "";
++inline constexpr char kGoogleOAuthClientSecret[] = "";
++
+ // Shared Light/Dark theme CSS variables for all M5 pages.
+ // Supports both system preference and explicit data-theme="light"|"dark".
+ inline constexpr char kSharedThemeCss[] = R"CSS(
+diff --git a/chrome/browser/crb_containers/google_drive_sync.cc b/chrome/browser/crb_containers/google_drive_sync.cc
+new file mode 100644
+index 0000000000..8764b9f6fc
+--- /dev/null
++++ b/chrome/browser/crb_containers/google_drive_sync.cc
+@@ -0,0 +1,1024 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/google_drive_sync.h"
++
++#include <winsock2.h>
++#include <ws2tcpip.h>
++
++#include <array>
++#include <cstdint>
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include "base/base64url.h"
++#include "base/command_line.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/memory/ref_counted.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/escape.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/task/thread_pool.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/proxy_crypto_win.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/singleton_tabs.h"
++#include "content/public/browser/storage_partition.h"
++#include "crypto/random.h"
++#include "net/base/url_util.h"
++#include "net/http/http_response_headers.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/mojom/url_response_head.mojom.h"
++#include "third_party/boringssl/src/include/openssl/sha.h"
++#include "ui/base/page_transition_types.h"
++#include "ui/base/window_open_disposition.h"
++#include "url/gurl.h"
++
++namespace crb_containers {
++
++namespace {
++
++constexpr char kDriveBundleName[] = "crbrowser-sync.crbsync";
++constexpr char kOAuthScopes[] =
++    "openid email profile https://www.googleapis.com/auth/drive.appdata";
++constexpr char kTestBaseSwitch[] = "crb-gdrive-test-base";
++constexpr size_t kMaxDriveBundleBytes = 32 * 1024 * 1024;
++constexpr int kOAuthTimeoutSec = 180;
++
++constexpr char kCallbackHtmlOk[] = R"HTML(<!doctype html>
++<html lang="vi"><head><meta charset="utf-8"><title>Đăng nhập thành công</title>
++<style>
++body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;
++font-family:"Segoe UI",system-ui,sans-serif;background:#f4f7fc;color:#0f172a}
++.card{background:#fff;border:1px solid rgba(15,23,42,.1);border-radius:18px;
++padding:28px 34px;text-align:center;box-shadow:0 12px 32px rgba(15,23,42,.08)}
++h1{margin:0 0 8px;font-size:20px;color:#15803d}p{margin:0;font-size:14px;color:#475569}
++@media(prefers-color-scheme:dark){body{background:#0b1120;color:#f1f5f9}
++.card{background:#1e293b;border-color:rgba(255,255,255,.12)}h1{color:#4ade80}p{color:#cbd5e1}}
++</style></head><body><div class="card"><h1>Đăng nhập thành công</h1>
++<p>Tài khoản Google đã liên kết để đồng bộ. Bạn có thể đóng tab này.</p></div></body></html>)HTML";
++
++constexpr char kCallbackHtmlErr[] = R"HTML(<!doctype html>
++<html lang="vi"><head><meta charset="utf-8"><title>Đăng nhập không thành công</title>
++<style>
++body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;
++font-family:"Segoe UI",system-ui,sans-serif;background:#f4f7fc;color:#0f172a}
++.card{background:#fff;border:1px solid rgba(15,23,42,.1);border-radius:18px;
++padding:28px 34px;text-align:center;box-shadow:0 12px 32px rgba(15,23,42,.08)}
++h1{margin:0 0 8px;font-size:20px;color:#b91c1c}p{margin:0;font-size:14px;color:#475569}
++</style></head><body><div class="card"><h1>Đăng nhập bị hủy hoặc lỗi</h1>
++<p>Bạn có thể đóng tab này và thử lại trong trang Đồng bộ.</p></div></body></html>)HTML";
++
++int64_t NowMsGDrive() {
++  return (base::Time::Now() - base::Time::UnixEpoch()).InMilliseconds();
++}
++
++base::FilePath GDriveConfigPath(const base::FilePath& profile_path) {
++  return profile_path.AppendASCII(kGDriveSyncFileName);
++}
++
++base::DictValue LoadRawGDrive(const base::FilePath& profile_path) {
++  std::string raw;
++  if (!base::ReadFileToString(GDriveConfigPath(profile_path), &raw)) {
++    return base::DictValue();
++  }
++  auto parsed = base::JSONReader::Read(raw, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++  if (!parsed || !parsed->is_dict()) {
++    return base::DictValue();
++  }
++  return std::move(*parsed).TakeDict();
++}
++
++void SaveRawGDrive(const base::FilePath& profile_path,
++                   const base::DictValue& dict) {
++  std::string json;
++  if (base::JSONWriter::WriteWithOptions(
++          dict, base::JSONWriter::OPTIONS_PRETTY_PRINT, &json)) {
++    base::WriteFile(GDriveConfigPath(profile_path), json);
++  }
++}
++
++void RecordGDriveStatus(const base::FilePath& profile_path,
++                        const std::string& status,
++                        const std::string& msg,
++                        const std::string& file_id) {
++  base::DictValue d = LoadRawGDrive(profile_path);
++  d.Set("last_sync_status", status);
++  d.Set("last_sync_message", msg);
++  d.Set("last_sync_at_ms", static_cast<double>(NowMsGDrive()));
++  if (!file_id.empty()) {
++    d.Set("drive_file_id", file_id);
++  }
++  SaveRawGDrive(profile_path, d);
++}
++
++// Endpoint resolver (honors --crb-gdrive-test-base ONLY for isolated E2E tests).
++struct Endpoints {
++  std::string auth;
++  std::string token;
++  std::string userinfo;
++  std::string revoke;
++  std::string drive_api;
++  std::string drive_upload;
++};
++
++Endpoints GetEndpoints() {
++  const auto* cl = base::CommandLine::ForCurrentProcess();
++  if (cl && cl->HasSwitch(kTestBaseSwitch)) {
++    std::string base_url = cl->GetSwitchValueASCII(kTestBaseSwitch);
++    while (!base_url.empty() && base_url.back() == '/') base_url.pop_back();
++    if (base::StartsWith(base_url, "http://127.0.0.1",
++                         base::CompareCase::INSENSITIVE_ASCII)) {
++      return {
++          base_url + "/o/oauth2/v2/auth",
++          base_url + "/token",
++          base_url + "/oauth2/v3/userinfo",
++          base_url + "/revoke",
++          base_url + "/drive/v3",
++          base_url + "/upload/drive/v3",
++      };
++    }
++  }
++  return {
++      "https://accounts.google.com/o/oauth2/v2/auth",
++      "https://oauth2.googleapis.com/token",
++      "https://www.googleapis.com/oauth2/v3/userinfo",
++      "https://oauth2.googleapis.com/revoke",
++      "https://www.googleapis.com/drive/v3",
++      "https://www.googleapis.com/upload/drive/v3",
++  };
++}
++
++std::string ResolveClientId(const base::DictValue& cfg) {
++  if (const auto* cid = cfg.FindString("client_id"); cid && !cid->empty()) {
++    return *cid;
++  }
++  return std::string(kGoogleOAuthClientId);
++}
++
++std::string ResolveClientSecret(const base::DictValue& cfg) {
++  if (const auto* cs = cfg.FindString("client_secret_dpapi");
++      cs && !cs->empty()) {
++    return DecryptSecretDpapi(*cs);
++  }
++  return std::string(kGoogleOAuthClientSecret);
++}
++
++std::string RandomBase64Url(size_t num_bytes) {
++  std::vector<uint8_t> buf(num_bytes);
++  crypto::RandBytes(buf);
++  std::string out;
++  base::Base64UrlEncode(buf, base::Base64UrlEncodePolicy::OMIT_PADDING, &out);
++  return out;
++}
++
++std::string ComputePkceChallengeS256(const std::string& verifier) {
++  std::array<uint8_t, SHA256_DIGEST_LENGTH> digest{};
++  SHA256(reinterpret_cast<const uint8_t*>(verifier.data()), verifier.size(),
++         digest.data());
++  std::string out;
++  base::Base64UrlEncode(digest, base::Base64UrlEncodePolicy::OMIT_PADDING,
++                        &out);
++  return out;
++}
++
++struct LoopbackResult {
++  bool ok = false;
++  std::string code;
++  std::string error;
++};
++
++void SendHttpResponse(SOCKET s,
++                      const char* status_line,
++                      std::string_view html) {
++  std::string resp = "HTTP/1.1 ";
++  resp += status_line;
++  resp += "\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: ";
++  resp += base::NumberToString(html.size());
++  resp += "\r\n\r\n";
++  resp += html;
++  send(s, resp.data(), static_cast<int>(resp.size()), 0);
++}
++
++LoopbackResult WaitForOAuthCallback(SOCKET listen_sock,
++                                    std::string expected_state) {
++  LoopbackResult res;
++  fd_set read_fds;
++  FD_ZERO(&read_fds);
++  // Single socket wait; avoid pointer-arithmetic macros cleanly.
++  timeval tv{};
++  tv.tv_sec = kOAuthTimeoutSec;
++  tv.tv_usec = 0;
++  read_fds.fd_count = 1;
++  read_fds.fd_array[0] = listen_sock;
++
++  const int sel = select(0, &read_fds, nullptr, nullptr, &tv);
++  if (sel <= 0) {
++    closesocket(listen_sock);
++    res.error = "Hết thời gian chờ đăng nhập Google.";
++    return res;
++  }
++
++  sockaddr_in peer{};
++  int peer_len = sizeof(peer);
++  SOCKET client =
++      accept(listen_sock, reinterpret_cast<sockaddr*>(&peer), &peer_len);
++  closesocket(listen_sock);
++  if (client == INVALID_SOCKET) {
++    res.error = "Không nhận được phản hồi đăng nhập.";
++    return res;
++  }
++  if (peer.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
++    closesocket(client);
++    res.error = "Kết nối không hợp lệ.";
++    return res;
++  }
++
++  char buf[4096];
++  const int n = recv(client, buf, sizeof(buf) - 1, 0);
++  if (n <= 0) {
++    closesocket(client);
++    res.error = "Phản hồi đăng nhập trống.";
++    return res;
++  }
++  std::string req(buf, static_cast<size_t>(n));
++  const size_t line_end = req.find("\r\n");
++  const std::string first_line =
++      (line_end == std::string::npos) ? req : req.substr(0, line_end);
++  const size_t sp1 = first_line.find(' ');
++  const size_t sp2 = (sp1 == std::string::npos) ? std::string::npos
++                                                : first_line.find(' ', sp1 + 1);
++  if (sp1 == std::string::npos || sp2 == std::string::npos) {
++    SendHttpResponse(client, "400 Bad Request", kCallbackHtmlErr);
++    closesocket(client);
++    res.error = "Đường dẫn phản hồi không hợp lệ.";
++    return res;
++  }
++  const std::string target = first_line.substr(sp1 + 1, sp2 - sp1 - 1);
++  GURL cb_url("http://127.0.0.1" + target);
++  std::string code, state, oauth_err;
++  net::GetValueForKeyInQuery(cb_url, "code", &code);
++  net::GetValueForKeyInQuery(cb_url, "state", &state);
++  net::GetValueForKeyInQuery(cb_url, "error", &oauth_err);
++
++  if (!oauth_err.empty()) {
++    SendHttpResponse(client, "200 OK", kCallbackHtmlErr);
++    closesocket(client);
++    res.error = "Đăng nhập Google bị hủy.";
++    return res;
++  }
++  if (state != expected_state || code.empty()) {
++    SendHttpResponse(client, "400 Bad Request", kCallbackHtmlErr);
++    closesocket(client);
++    res.error = "Phiên đăng nhập không hợp lệ, vui lòng thử lại.";
++    return res;
++  }
++
++  SendHttpResponse(client, "200 OK", kCallbackHtmlOk);
++  closesocket(client);
++  res.ok = true;
++  res.code = std::move(code);
++  return res;
++}
++
++int ExtractHttpCode(const network::SimpleURLLoader* loader) {
++  if (!loader || !loader->ResponseInfo() || !loader->ResponseInfo()->headers) {
++    return 0;
++  }
++  return loader->ResponseInfo()->headers->response_code();
++}
++
++void OpenUrlInBrowser(BrowserWindowInterface* browser,
++                      Profile* /*profile*/,
++                      const GURL& url) {
++  if (!browser) {
++    browser = GetLastActiveBrowserWindowInterfaceWithAnyProfile();
++  }
++  if (!browser) return;
++  ShowSingletonTab(browser, url);
++}
++
++class OAuthSignInFlow : public base::RefCounted<OAuthSignInFlow> {
++ public:
++  void Start(base::WeakPtr<Profile> profile,
++             BrowserWindowInterface* browser,
++             std::string client_id,
++             std::string client_secret,
++             base::RepeatingCallback<void(const std::string&)> progress,
++             base::OnceCallback<void(GoogleDriveStatus, std::string)> done) {
++    profile_ = std::move(profile);
++    client_id_ = std::move(client_id);
++    client_secret_ = std::move(client_secret);
++    progress_ = std::move(progress);
++    done_ = std::move(done);
++
++    if (!profile_) {
++      FinishError("Không tìm thấy hồ sơ trình duyệt.");
++      return;
++    }
++
++    WSADATA wsa{};
++    WSAStartup(MAKEWORD(2, 2), &wsa);
++    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
++    if (s == INVALID_SOCKET) {
++      FinishError("Không khởi tạo được kênh đăng nhập cục bộ.");
++      return;
++    }
++    sockaddr_in addr{};
++    addr.sin_family = AF_INET;
++    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++    addr.sin_port = 0;
++    if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
++        listen(s, 4) != 0) {
++      closesocket(s);
++      FinishError("Không mở được cổng chờ đăng nhập cục bộ.");
++      return;
++    }
++    int alen = sizeof(addr);
++    getsockname(s, reinterpret_cast<sockaddr*>(&addr), &alen);
++    const int port = ntohs(addr.sin_port);
++
++    redirect_uri_ = "http://127.0.0.1:" + base::NumberToString(port) +
++                    "/oauth/callback";
++    code_verifier_ = RandomBase64Url(32);
++    const std::string challenge = ComputePkceChallengeS256(code_verifier_);
++    const std::string state = RandomBase64Url(16);
++
++    const Endpoints ep = GetEndpoints();
++    const std::string auth_url =
++        ep.auth + "?client_id=" +
++        base::EscapeQueryParamValue(client_id_, false) +
++        "&redirect_uri=" + base::EscapeQueryParamValue(redirect_uri_, false) +
++        "&response_type=code&scope=" +
++        base::EscapeQueryParamValue(kOAuthScopes, false) +
++        "&code_challenge=" + challenge +
++        "&code_challenge_method=S256&access_type=offline&prompt=consent&state=" +
++        state;
++
++    if (progress_) {
++      progress_.Run("Đang chờ bạn xác nhận đăng nhập Google trên tab mới...");
++    }
++    OpenUrlInBrowser(browser, profile_.get(), GURL(auth_url));
++
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++        base::BindOnce(&WaitForOAuthCallback, s, state),
++        base::BindOnce(&OAuthSignInFlow::OnCallbackReceived, this));
++  }
++
++ private:
++  friend class base::RefCounted<OAuthSignInFlow>;
++  ~OAuthSignInFlow() = default;
++
++  void FinishError(const std::string& err) {
++    GoogleDriveStatus st;
++    if (profile_) {
++      RecordGDriveStatus(profile_->GetPath(), "error", err, "");
++      st = GetGoogleDriveStatus(profile_->GetPath());
++    }
++    std::move(done_).Run(std::move(st), err);
++  }
++
++  void OnCallbackReceived(LoopbackResult res) {
++    if (!profile_) {
++      FinishError("Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    if (!res.ok) {
++      FinishError(res.error);
++      return;
++    }
++    if (progress_) {
++      progress_.Run("Đang hoàn tất liên kết tài khoản Google...");
++    }
++    const Endpoints ep = GetEndpoints();
++    std::string body =
++        "grant_type=authorization_code&code=" +
++        base::EscapeQueryParamValue(res.code, false) +
++        "&code_verifier=" +
++        base::EscapeQueryParamValue(code_verifier_, false) +
++        "&redirect_uri=" + base::EscapeQueryParamValue(redirect_uri_, false) +
++        "&client_id=" + base::EscapeQueryParamValue(client_id_, false);
++    if (!client_secret_.empty()) {
++      body += "&client_secret=" +
++              base::EscapeQueryParamValue(client_secret_, false);
++    }
++
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(ep.token);
++    req->method = "POST";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    loader_->AttachStringForUpload(body, "application/x-www-form-urlencoded");
++    loader_->SetAllowHttpErrorResults(true);
++    auto* sp = profile_->GetDefaultStoragePartition();
++    if (!sp || !sp->GetURLLoaderFactoryForBrowserProcess()) {
++      FinishError("Không kết nối được tới dịch vụ đăng nhập Google.");
++      return;
++    }
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&OAuthSignInFlow::OnTokenExchanged, this), 1024 * 1024);
++  }
++
++  void OnTokenExchanged(std::optional<std::string> body) {
++    const int code = ExtractHttpCode(loader_.get());
++    loader_.reset();
++    if (!profile_) {
++      FinishError("Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    if (code < 200 || code >= 300 || !body) {
++      FinishError("Không xác thực được tài khoản Google (HTTP " +
++                  base::NumberToString(code) + ").");
++      return;
++    }
++    auto parsed =
++        base::JSONReader::Read(*body, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++    if (!parsed || !parsed->is_dict()) {
++      FinishError("Phản hồi đăng nhập Google không hợp lệ.");
++      return;
++    }
++    const base::DictValue& d = parsed->GetDict();
++    const auto* at = d.FindString("access_token");
++    const auto* rt = d.FindString("refresh_token");
++    if (!at || at->empty()) {
++      FinishError("Không nhận được quyền truy cập từ Google.");
++      return;
++    }
++    access_token_ = *at;
++    if (rt && !rt->empty()) {
++      refresh_token_ = *rt;
++    }
++
++    const Endpoints ep = GetEndpoints();
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(ep.userinfo);
++    req->method = "GET";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    req->headers.SetHeader("Authorization", "Bearer " + access_token_);
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    loader_->SetAllowHttpErrorResults(true);
++    auto* sp = profile_->GetDefaultStoragePartition();
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&OAuthSignInFlow::OnUserInfoFetched, this), 256 * 1024);
++  }
++
++  void OnUserInfoFetched(std::optional<std::string> body) {
++    loader_.reset();
++    if (!profile_) {
++      FinishError("Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    base::DictValue cfg = LoadRawGDrive(profile_->GetPath());
++    if (!refresh_token_.empty()) {
++      cfg.Set("refresh_token_dpapi", EncryptSecretDpapi(refresh_token_));
++    }
++    if (body) {
++      if (auto parsed = base::JSONReader::Read(
++              *body, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++          parsed && parsed->is_dict()) {
++        const auto& u = parsed->GetDict();
++        if (const auto* em = u.FindString("email")) cfg.Set("email", *em);
++        if (const auto* nm = u.FindString("name")) cfg.Set("display_name", *nm);
++        if (const auto* pic = u.FindString("picture"))
++          cfg.Set("picture_url", *pic);
++      }
++    }
++    cfg.Set("last_sync_status", "ok");
++    cfg.Set("last_sync_message", "Đã liên kết tài khoản Google Drive.");
++    cfg.Set("last_sync_at_ms", static_cast<double>(NowMsGDrive()));
++    SaveRawGDrive(profile_->GetPath(), cfg);
++
++    std::move(done_).Run(GetGoogleDriveStatus(profile_->GetPath()), "");
++  }
++
++  base::WeakPtr<Profile> profile_;
++  std::string client_id_;
++  std::string client_secret_;
++  std::string redirect_uri_;
++  std::string code_verifier_;
++  std::string access_token_;
++  std::string refresh_token_;
++  base::RepeatingCallback<void(const std::string&)> progress_;
++  base::OnceCallback<void(GoogleDriveStatus, std::string)> done_;
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++};
++
++class DriveSyncJob : public base::RefCounted<DriveSyncJob> {
++ public:
++  void RunPush(base::WeakPtr<Profile> profile,
++               std::string passphrase,
++               SyncOptions options,
++               base::RepeatingCallback<void(const std::string&)> progress,
++               base::OnceCallback<void(SyncSummary)> done) {
++    is_push_ = true;
++    StartCommon(std::move(profile), std::move(passphrase), options,
++                std::move(progress), std::move(done));
++  }
++
++  void RunPull(base::WeakPtr<Profile> profile,
++               std::string passphrase,
++               SyncOptions options,
++               base::RepeatingCallback<void(const std::string&)> progress,
++               base::OnceCallback<void(SyncSummary)> done) {
++    is_push_ = false;
++    StartCommon(std::move(profile), std::move(passphrase), options,
++                std::move(progress), std::move(done));
++  }
++
++ private:
++  friend class base::RefCounted<DriveSyncJob>;
++  ~DriveSyncJob() = default;
++
++  void StartCommon(base::WeakPtr<Profile> profile,
++                   std::string passphrase,
++                   SyncOptions options,
++                   base::RepeatingCallback<void(const std::string&)> progress,
++                   base::OnceCallback<void(SyncSummary)> done) {
++    profile_ = std::move(profile);
++    passphrase_ = std::move(passphrase);
++    options_ = options;
++    progress_ = std::move(progress);
++    done_ = std::move(done);
++
++    if (!profile_) {
++      FinishError("Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    const base::DictValue cfg = LoadRawGDrive(profile_->GetPath());
++    client_id_ = ResolveClientId(cfg);
++    client_secret_ = ResolveClientSecret(cfg);
++    if (const auto* rt = cfg.FindString("refresh_token_dpapi");
++        rt && !rt->empty()) {
++      refresh_token_ = DecryptSecretDpapi(*rt);
++    }
++    if (refresh_token_.empty() || client_id_.empty()) {
++      FinishError("Bạn chưa đăng nhập tài khoản Google.");
++      return;
++    }
++    if (passphrase_.empty()) {
++      if (const auto* pp = cfg.FindString("passphrase_dpapi");
++          pp && !pp->empty()) {
++        passphrase_ = DecryptSecretDpapi(*pp);
++      }
++    }
++    if (passphrase_.size() < 6) {
++      FinishError("Cần nhập mật khẩu bảo vệ đồng bộ (tối thiểu 6 ký tự).");
++      return;
++    }
++    if (const auto* fid = cfg.FindString("drive_file_id")) {
++      file_id_ = *fid;
++    }
++    RefreshAccessToken();
++  }
++
++  void FinishError(const std::string& msg) {
++    if (profile_) {
++      RecordGDriveStatus(profile_->GetPath(), "error", msg, "");
++    }
++    summary_.ok = false;
++    summary_.error = msg;
++    std::move(done_).Run(std::move(summary_));
++  }
++
++  void RefreshAccessToken() {
++    if (!profile_) {
++      FinishError("Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    if (progress_) progress_.Run("Đang kết nối Google Drive...");
++    const Endpoints ep = GetEndpoints();
++    std::string body =
++        "grant_type=refresh_token&refresh_token=" +
++        base::EscapeQueryParamValue(refresh_token_, false) +
++        "&client_id=" + base::EscapeQueryParamValue(client_id_, false);
++    if (!client_secret_.empty()) {
++      body += "&client_secret=" +
++              base::EscapeQueryParamValue(client_secret_, false);
++    }
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(ep.token);
++    req->method = "POST";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    loader_->AttachStringForUpload(body, "application/x-www-form-urlencoded");
++    loader_->SetAllowHttpErrorResults(true);
++    auto* sp = profile_->GetDefaultStoragePartition();
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&DriveSyncJob::OnRefreshed, this), 512 * 1024);
++  }
++
++  void OnRefreshed(std::optional<std::string> body) {
++    const int code = ExtractHttpCode(loader_.get());
++    loader_.reset();
++    if (code < 200 || code >= 300 || !body) {
++      FinishError("Phiên đăng nhập Google đã hết hạn. Vui lòng đăng nhập lại.");
++      return;
++    }
++    auto parsed =
++        base::JSONReader::Read(*body, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++    if (!parsed || !parsed->is_dict()) {
++      FinishError("Không đọc được phản hồi từ Google.");
++      return;
++    }
++    const auto* at = parsed->GetDict().FindString("access_token");
++    if (!at || at->empty()) {
++      FinishError("Phiên đăng nhập Google đã hết hạn. Vui lòng đăng nhập lại.");
++      return;
++    }
++    access_token_ = *at;
++    FindFileInAppData();
++  }
++
++  void FindFileInAppData() {
++    if (!profile_) {
++      FinishError("Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    const Endpoints ep = GetEndpoints();
++    const std::string q = "name='" + std::string(kDriveBundleName) + "'";
++    const std::string url =
++        ep.drive_api + "/files?spaces=appDataFolder&q=" +
++        base::EscapeQueryParamValue(q, false) +
++        "&fields=files(id,name,modifiedTime)";
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(url);
++    req->method = "GET";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    req->headers.SetHeader("Authorization", "Bearer " + access_token_);
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    loader_->SetAllowHttpErrorResults(true);
++    auto* sp = profile_->GetDefaultStoragePartition();
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&DriveSyncJob::OnFileFound, this), 1024 * 1024);
++  }
++
++  void OnFileFound(std::optional<std::string> body) {
++    const int code = ExtractHttpCode(loader_.get());
++    loader_.reset();
++    if (!profile_) {
++      FinishError("Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    if (code < 200 || code >= 300 || !body) {
++      FinishError("Không truy cập được dữ liệu trên Google Drive (HTTP " +
++                  base::NumberToString(code) + ").");
++      return;
++    }
++    file_id_.clear();
++    if (auto parsed = base::JSONReader::Read(
++            *body, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++        parsed && parsed->is_dict()) {
++      if (const auto* files = parsed->GetDict().FindList("files");
++          files && !files->empty() && (*files)[0].is_dict()) {
++        if (const auto* id = (*files)[0].GetDict().FindString("id")) {
++          file_id_ = *id;
++        }
++      }
++    }
++    if (is_push_) {
++      StartUpload();
++    } else {
++      StartDownload();
++    }
++  }
++
++  void StartUpload() {
++    if (!profile_) return;
++    if (progress_) progress_.Run("Đang mã hóa và sao lưu lên Google Drive...");
++    SealCurrentProfileForSync(
++        profile_.get(), passphrase_, options_,
++        base::BindOnce(&DriveSyncJob::OnSealedForUpload, this));
++  }
++
++  void OnSealedForUpload(std::optional<std::string> sealed_json,
++                         SyncSummary summary,
++                         std::string err) {
++    summary_ = std::move(summary);
++    if (!profile_) {
++      FinishError("Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    if (!sealed_json) {
++      FinishError(err.empty() ? "Không mã hóa được dữ liệu." : err);
++      return;
++    }
++    const Endpoints ep = GetEndpoints();
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    req->headers.SetHeader("Authorization", "Bearer " + access_token_);
++
++    std::string body, ctype;
++    if (!file_id_.empty()) {
++      req->url = GURL(ep.drive_upload + "/files/" + file_id_ +
++                      "?uploadType=media");
++      req->method = "PATCH";
++      body = std::move(*sealed_json);
++      ctype = "application/json";
++    } else {
++      req->url = GURL(ep.drive_upload + "/files?uploadType=multipart&fields=id");
++      req->method = "POST";
++      const std::string boundary = "crb_sync_boundary_9281";
++      ctype = "multipart/related; boundary=" + boundary;
++      std::string meta = "{\"name\":\"" + std::string(kDriveBundleName) +
++                         "\",\"parents\":[\"appDataFolder\"]}";
++      body = "--" + boundary +
++             "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
++             meta + "\r\n--" + boundary +
++             "\r\nContent-Type: application/json\r\n\r\n" + *sealed_json +
++             "\r\n--" + boundary + "--\r\n";
++    }
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    loader_->AttachStringForUpload(body, ctype);
++    loader_->SetAllowHttpErrorResults(true);
++    auto* sp = profile_->GetDefaultStoragePartition();
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&DriveSyncJob::OnUploaded, this), 1024 * 1024);
++  }
++
++  void OnUploaded(std::optional<std::string> body) {
++    const int code = ExtractHttpCode(loader_.get());
++    loader_.reset();
++    if (code < 200 || code >= 300) {
++      FinishError("Không lưu được bản sao lưu lên Google Drive (HTTP " +
++                  base::NumberToString(code) + ").");
++      return;
++    }
++    if (body) {
++      if (auto parsed = base::JSONReader::Read(
++              *body, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++          parsed && parsed->is_dict()) {
++        if (const auto* id = parsed->GetDict().FindString("id");
++            id && !id->empty()) {
++          file_id_ = *id;
++        }
++      }
++    }
++    summary_.ok = true;
++    if (profile_) {
++      RecordGDriveStatus(profile_->GetPath(), "ok",
++                         "Đã sao lưu lên Google Drive.", file_id_);
++    }
++    std::move(done_).Run(std::move(summary_));
++  }
++
++  void StartDownload() {
++    if (file_id_.empty()) {
++      FinishError("Chưa có bản sao lưu nào trên Google Drive của tài khoản này.");
++      return;
++    }
++    if (progress_) progress_.Run("Đang tải bản sao lưu từ Google Drive...");
++    const Endpoints ep = GetEndpoints();
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(ep.drive_api + "/files/" + file_id_ + "?alt=media");
++    req->method = "GET";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    req->headers.SetHeader("Authorization", "Bearer " + access_token_);
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    loader_->SetAllowHttpErrorResults(true);
++    auto* sp = profile_->GetDefaultStoragePartition();
++    loader_->DownloadToString(
++        sp->GetURLLoaderFactoryForBrowserProcess().get(),
++        base::BindOnce(&DriveSyncJob::OnDownloaded, this),
++        kMaxDriveBundleBytes);
++  }
++
++  void OnDownloaded(std::optional<std::string> body) {
++    const int code = ExtractHttpCode(loader_.get());
++    loader_.reset();
++    if (!profile_) {
++      FinishError("Hồ sơ trình duyệt đã đóng.");
++      return;
++    }
++    if (code < 200 || code >= 300 || !body || body->empty()) {
++      FinishError("Không tải được bản sao lưu từ Google Drive (HTTP " +
++                  base::NumberToString(code) + ").");
++      return;
++    }
++    const base::FilePath pp = profile_->GetPath();
++    const std::string fid = file_id_;
++    ApplySealedBundleString(
++        profile_.get(), std::move(*body), passphrase_, options_,
++        std::move(progress_),
++        base::BindOnce(&DriveSyncJob::OnApplied, this, pp, fid));
++  }
++
++  void OnApplied(base::FilePath profile_path,
++                 std::string fid,
++                 SyncSummary s) {
++    RecordGDriveStatus(profile_path, s.ok ? "ok" : "error",
++                       s.ok ? "Đã đồng bộ từ Google Drive." : s.error, fid);
++    std::move(done_).Run(std::move(s));
++  }
++
++  bool is_push_ = false;
++  base::WeakPtr<Profile> profile_;
++  std::string client_id_;
++  std::string client_secret_;
++  std::string refresh_token_;
++  std::string access_token_;
++  std::string file_id_;
++  std::string passphrase_;
++  SyncOptions options_;
++  SyncSummary summary_;
++  base::RepeatingCallback<void(const std::string&)> progress_;
++  base::OnceCallback<void(SyncSummary)> done_;
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++};
++
++void RunAutoGDriveSyncNow(base::WeakPtr<Profile> profile_weak) {
++  Profile* profile = profile_weak.get();
++  if (!profile) return;
++  const GoogleDriveStatus st = GetGoogleDriveStatus(profile->GetPath());
++  if (!st.connected || !st.auto_sync_enabled || !st.has_saved_passphrase) {
++    return;
++  }
++  SyncOptions opts;
++  opts.include_proxy_passwords = st.include_proxy_passwords;
++  PullFromGoogleDrive(profile, "", opts, base::DoNothing(), base::DoNothing());
++}
++
++}  // namespace
++
++bool SaveGoogleDriveOAuthConfig(const base::FilePath& profile_path,
++                                const std::string& client_id,
++                                const std::string& client_secret,
++                                bool update_secret,
++                                const std::string& passphrase,
++                                bool auto_sync_enabled,
++                                bool include_proxy_passwords,
++                                std::string* out_error) {
++  base::DictValue d = LoadRawGDrive(profile_path);
++  const std::string trimmed_cid =
++      std::string(base::TrimWhitespaceASCII(client_id, base::TRIM_ALL));
++  if (!trimmed_cid.empty()) {
++    d.Set("client_id", trimmed_cid);
++  } else {
++    d.Remove("client_id");
++  }
++  if (update_secret) {
++    if (client_secret.empty()) {
++      d.Remove("client_secret_dpapi");
++    } else {
++      d.Set("client_secret_dpapi", EncryptSecretDpapi(client_secret));
++    }
++  }
++  d.Set("auto_sync_enabled", auto_sync_enabled);
++  d.Set("include_proxy_passwords", include_proxy_passwords);
++  if (auto_sync_enabled) {
++    if (passphrase.size() >= 6) {
++      d.Set("passphrase_dpapi", EncryptSecretDpapi(passphrase));
++    } else if (!d.FindString("passphrase_dpapi")) {
++      if (out_error) {
++        *out_error =
++            "Cần nhập mật khẩu đồng bộ (tối thiểu 6 ký tự) để bật tự động đồng bộ.";
++      }
++      return false;
++    }
++  } else {
++    d.Remove("passphrase_dpapi");
++  }
++  SaveRawGDrive(profile_path, d);
++  return true;
++}
++
++void StartGoogleDriveSignIn(
++    Profile* profile,
++    BrowserWindowInterface* browser,
++    base::RepeatingCallback<void(const std::string&)> progress,
++    base::OnceCallback<void(GoogleDriveStatus, std::string)> done) {
++  if (!profile) {
++    std::move(done).Run(GoogleDriveStatus(), "Không tìm thấy hồ sơ trình duyệt.");
++    return;
++  }
++  const base::DictValue cfg = LoadRawGDrive(profile->GetPath());
++  const std::string cid = ResolveClientId(cfg);
++  if (cid.empty()) {
++    std::move(done).Run(
++        GetGoogleDriveStatus(profile->GetPath()),
++        "Chưa gắn Google Client ID. Mở mục Thiết lập nâng cao để nhập 1 lần.");
++    return;
++  }
++  auto flow = base::MakeRefCounted<OAuthSignInFlow>();
++  flow->Start(profile->GetWeakPtr(), browser, cid, ResolveClientSecret(cfg),
++              std::move(progress), std::move(done));
++}
++
++void PushToGoogleDrive(
++    Profile* profile,
++    const std::string& passphrase,
++    const SyncOptions& options,
++    base::RepeatingCallback<void(const std::string&)> progress,
++    base::OnceCallback<void(SyncSummary)> done) {
++  if (!profile) {
++    SyncSummary s;
++    s.error = "Không tìm thấy hồ sơ trình duyệt.";
++    std::move(done).Run(std::move(s));
++    return;
++  }
++  auto job = base::MakeRefCounted<DriveSyncJob>();
++  job->RunPush(profile->GetWeakPtr(), passphrase, options, std::move(progress),
++               std::move(done));
++}
++
++void PullFromGoogleDrive(
++    Profile* profile,
++    const std::string& passphrase,
++    const SyncOptions& options,
++    base::RepeatingCallback<void(const std::string&)> progress,
++    base::OnceCallback<void(SyncSummary)> done) {
++  if (!profile) {
++    SyncSummary s;
++    s.error = "Không tìm thấy hồ sơ trình duyệt.";
++    std::move(done).Run(std::move(s));
++    return;
++  }
++  auto job = base::MakeRefCounted<DriveSyncJob>();
++  job->RunPull(profile->GetWeakPtr(), passphrase, options, std::move(progress),
++               std::move(done));
++}
++
++void SignOutGoogleDrive(Profile* profile, base::OnceClosure done) {
++  if (!profile) {
++    if (done) std::move(done).Run();
++    return;
++  }
++  base::DictValue cfg = LoadRawGDrive(profile->GetPath());
++  // Preserve client_id / client_secret_dpapi so signing back in is 1 click.
++  std::string rt;
++  if (const auto* r = cfg.FindString("refresh_token_dpapi"); r && !r->empty()) {
++    rt = DecryptSecretDpapi(*r);
++  }
++  cfg.Remove("refresh_token_dpapi");
++  cfg.Remove("email");
++  cfg.Remove("display_name");
++  cfg.Remove("picture_url");
++  cfg.Remove("drive_file_id");
++  cfg.Remove("passphrase_dpapi");
++  cfg.Set("auto_sync_enabled", false);
++  cfg.Set("last_sync_status", "idle");
++  cfg.Set("last_sync_message", "Đã đăng xuất tài khoản Google.");
++  SaveRawGDrive(profile->GetPath(), cfg);
++
++  if (!rt.empty()) {
++    const Endpoints ep = GetEndpoints();
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(ep.revoke + "?token=" + base::EscapeQueryParamValue(rt, false));
++    req->method = "POST";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    auto loader = network::SimpleURLLoader::Create(std::move(req),
++                                                   MISSING_TRAFFIC_ANNOTATION);
++    auto* raw = loader.get();
++    if (auto* sp = profile->GetDefaultStoragePartition();
++        sp && sp->GetURLLoaderFactoryForBrowserProcess()) {
++      raw->DownloadToString(
++          sp->GetURLLoaderFactoryForBrowserProcess().get(),
++          base::BindOnce([](std::unique_ptr<network::SimpleURLLoader>,
++                            std::optional<std::string>) {},
++                         std::move(loader)),
++          4096);
++    }
++  }
++  if (done) std::move(done).Run();
++}
++
++void MaybeAutoGoogleDriveSyncOnStartup(Profile* profile) {
++  if (!profile) return;
++  const GoogleDriveStatus st = GetGoogleDriveStatus(profile->GetPath());
++  if (!st.connected || !st.auto_sync_enabled || !st.has_saved_passphrase) {
++    return;
++  }
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE, base::BindOnce(&RunAutoGDriveSyncNow, profile->GetWeakPtr()),
++      base::Seconds(3));
++}
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/google_drive_sync.h b/chrome/browser/crb_containers/google_drive_sync.h
+new file mode 100644
+index 0000000000..0fcfcb31ba
+--- /dev/null
++++ b/chrome/browser/crb_containers/google_drive_sync.h
+@@ -0,0 +1,65 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_GOOGLE_DRIVE_SYNC_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_GOOGLE_DRIVE_SYNC_H_
++
++#include <string>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback.h"
++#include "chrome/browser/crb_containers/sync_manager.h"
++#include "chrome/browser/crb_containers/sync_status.h"
++
++class BrowserWindowInterface;
++class Profile;
++
++namespace crb_containers {
++
++// Saves optional Desktop OAuth Client ID/Secret override (stored with DPAPI)
++// and Google Drive auto-sync preferences.
++bool SaveGoogleDriveOAuthConfig(const base::FilePath& profile_path,
++                                const std::string& client_id,
++                                const std::string& client_secret,
++                                bool update_secret,
++                                const std::string& passphrase,
++                                bool auto_sync_enabled,
++                                bool include_proxy_passwords,
++                                std::string* out_error);
++
++// Starts OAuth 2.0 PKCE loopback sign-in in a real browser tab.
++// Requests scopes: openid email profile https://www.googleapis.com/auth/drive.appdata
++void StartGoogleDriveSignIn(
++    Profile* profile,
++    BrowserWindowInterface* browser,
++    base::RepeatingCallback<void(const std::string&)> progress,
++    base::OnceCallback<void(GoogleDriveStatus, std::string error)> done);
++
++// Encrypts current profile data (AES-256-GCM) and uploads/updates
++// crbrowser-sync.crbsync inside the user's hidden Google Drive appDataFolder.
++void PushToGoogleDrive(Profile* profile,
++                       const std::string& passphrase,
++                       const SyncOptions& options,
++                       base::RepeatingCallback<void(const std::string&)> progress,
++                       base::OnceCallback<void(SyncSummary)> done);
++
++// Downloads crbrowser-sync.crbsync from Google Drive appDataFolder, decrypts,
++// applies selected data, and installs missing Chrome Web Store extensions.
++void PullFromGoogleDrive(
++    Profile* profile,
++    const std::string& passphrase,
++    const SyncOptions& options,
++    base::RepeatingCallback<void(const std::string&)> progress,
++    base::OnceCallback<void(SyncSummary)> done);
++
++// Revokes the refresh token (best-effort) and clears local Google Drive credentials.
++void SignOutGoogleDrive(Profile* profile, base::OnceClosure done);
++
++// Starts a quiet delayed Drive pull on browser startup ONLY when connected and
++// auto_sync_enabled is true.
++void MaybeAutoGoogleDriveSyncOnStartup(Profile* profile);
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_GOOGLE_DRIVE_SYNC_H_
+diff --git a/chrome/browser/crb_containers/sync_manager.cc b/chrome/browser/crb_containers/sync_manager.cc
+index cdad79755f..cf9496abd4 100644
+--- a/chrome/browser/crb_containers/sync_manager.cc
++++ b/chrome/browser/crb_containers/sync_manager.cc
+@@ -1543,4 +1543,81 @@ void MaybeAutoSyncOnStartup(Profile* profile) {
+       base::Seconds(3));
+ }
+ 
++namespace {
++
++void DeliverSealedResult(
++    SyncSummary summary,
++    base::OnceCallback<void(std::optional<std::string>,
++                            SyncSummary,
++                            std::string)> done,
++    std::pair<std::optional<std::string>, std::string> sealed) {
++  std::move(done).Run(std::move(sealed.first), std::move(summary),
++                      std::move(sealed.second));
++}
++
++std::pair<std::optional<std::string>, std::string> SealStringOnPool(
++    std::string payload_json,
++    std::string passphrase) {
++  std::string err;
++  auto s = SealBundleToString(payload_json, passphrase, &err);
++  return {std::move(s), std::move(err)};
++}
++
++std::pair<std::optional<std::string>, std::string> OpenStringOnPool(
++    std::string raw_crbsync,
++    std::string passphrase) {
++  std::string err;
++  auto p = OpenBundleString(raw_crbsync, passphrase, &err);
++  return {std::move(p), std::move(err)};
++}
++
++}  // namespace
++
++void SealCurrentProfileForSync(
++    Profile* profile,
++    const std::string& passphrase,
++    const SyncOptions& options,
++    base::OnceCallback<void(std::optional<std::string> sealed_json,
++                            SyncSummary summary,
++                            std::string error)> done) {
++  SyncSummary summary;
++  if (!profile) {
++    std::move(done).Run(std::nullopt, std::move(summary),
++                        "Không tìm thấy hồ sơ trình duyệt.");
++    return;
++  }
++  std::string payload = SerializeProfilePayload(profile, options, &summary);
++  if (payload.empty()) {
++    std::move(done).Run(std::nullopt, std::move(summary),
++                        "Không tạo được dữ liệu đồng bộ.");
++    return;
++  }
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, {base::TaskPriority::USER_VISIBLE},
++      base::BindOnce(&SealStringOnPool, std::move(payload), passphrase),
++      base::BindOnce(&DeliverSealedResult, std::move(summary),
++                     std::move(done)));
++}
++
++void ApplySealedBundleString(
++    Profile* profile,
++    std::string raw_crbsync,
++    const std::string& passphrase,
++    const SyncOptions& options,
++    base::RepeatingCallback<void(const std::string&)> progress,
++    base::OnceCallback<void(SyncSummary)> done) {
++  if (!profile) {
++    SyncSummary s;
++    s.error = "Không tìm thấy hồ sơ trình duyệt.";
++    std::move(done).Run(std::move(s));
++    return;
++  }
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, {base::TaskPriority::USER_VISIBLE},
++      base::BindOnce(&OpenStringOnPool, std::move(raw_crbsync), passphrase),
++      base::BindOnce(&ApplyImportPayloadOnUiThread, profile->GetWeakPtr(),
++                     options, base::FilePath::FromUTF8Unsafe("google-drive"),
++                     std::move(progress), std::move(done)));
++}
++
+ }  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/sync_manager.h b/chrome/browser/crb_containers/sync_manager.h
+index f95091784b..78dbdf7dec 100644
+--- a/chrome/browser/crb_containers/sync_manager.h
++++ b/chrome/browser/crb_containers/sync_manager.h
+@@ -5,6 +5,7 @@
+ #ifndef CHROME_BROWSER_CRB_CONTAINERS_SYNC_MANAGER_H_
+ #define CHROME_BROWSER_CRB_CONTAINERS_SYNC_MANAGER_H_
+ 
++#include <optional>
+ #include <string>
+ #include <vector>
+ 
+@@ -129,6 +130,24 @@ void PullSyncFromRemote(
+ // Starts a quiet delayed pull on browser startup ONLY when auto_sync_enabled.
+ void MaybeAutoSyncOnStartup(Profile* profile);
+ 
++// Shared helpers for Google Drive OAuth sync (reuses identical AES-256-GCM +
++// PBKDF2-HMAC-SHA256 encryption, DPAPI proxy re-wrapping, and CRX3 installer).
++void SealCurrentProfileForSync(
++    Profile* profile,
++    const std::string& passphrase,
++    const SyncOptions& options,
++    base::OnceCallback<void(std::optional<std::string> sealed_json,
++                            SyncSummary summary,
++                            std::string error)> done);
++
++void ApplySealedBundleString(
++    Profile* profile,
++    std::string raw_crbsync,
++    const std::string& passphrase,
++    const SyncOptions& options,
++    base::RepeatingCallback<void(const std::string&)> progress,
++    base::OnceCallback<void(SyncSummary)> done);
++
+ }  // namespace crb_containers
+ 
+ #endif  // CHROME_BROWSER_CRB_CONTAINERS_SYNC_MANAGER_H_
+diff --git a/chrome/browser/crb_containers/sync_status.cc b/chrome/browser/crb_containers/sync_status.cc
+new file mode 100644
+index 0000000000..2066edcac0
+--- /dev/null
++++ b/chrome/browser/crb_containers/sync_status.cc
+@@ -0,0 +1,56 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/sync_status.h"
++
++#include <string>
++
++#include "base/files/file_util.h"
++#include "base/json/json_reader.h"
++#include "base/values.h"
++#include "chrome/browser/crb_containers/brand_config.h"
++
++namespace crb_containers {
++
++GoogleDriveStatus GetGoogleDriveStatus(const base::FilePath& profile_path) {
++  GoogleDriveStatus st;
++  const std::string built_in_cid(kGoogleOAuthClientId);
++  st.has_client_id = !built_in_cid.empty();
++
++  std::string raw;
++  if (!base::ReadFileToString(profile_path.AppendASCII(kGDriveSyncFileName),
++                              &raw)) {
++    return st;
++  }
++  auto parsed = base::JSONReader::Read(raw, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++  if (!parsed || !parsed->is_dict()) {
++    return st;
++  }
++  const base::DictValue& d = parsed->GetDict();
++  if (const auto* cid = d.FindString("client_id"); cid && !cid->empty()) {
++    st.client_id_override = *cid;
++    st.has_client_id = true;
++  }
++  if (const auto* rt = d.FindString("refresh_token_dpapi");
++      rt && !rt->empty()) {
++    st.connected = true;
++  }
++  if (const auto* em = d.FindString("email")) st.email = *em;
++  if (const auto* nm = d.FindString("display_name")) st.display_name = *nm;
++  if (const auto* pic = d.FindString("picture_url")) st.picture_url = *pic;
++  st.auto_sync_enabled = d.FindBool("auto_sync_enabled").value_or(false);
++  st.include_proxy_passwords =
++      d.FindBool("include_proxy_passwords").value_or(false);
++  if (const auto* pp = d.FindString("passphrase_dpapi"); pp && !pp->empty()) {
++    st.has_saved_passphrase = true;
++  }
++  if (const auto* s = d.FindString("last_sync_status")) st.last_sync_status = *s;
++  if (const auto* m = d.FindString("last_sync_message"))
++    st.last_sync_message = *m;
++  if (auto ms = d.FindDouble("last_sync_at_ms"))
++    st.last_sync_at_ms = static_cast<int64_t>(*ms);
++  return st;
++}
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/sync_status.h b/chrome/browser/crb_containers/sync_status.h
+new file mode 100644
+index 0000000000..5d4d190253
+--- /dev/null
++++ b/chrome/browser/crb_containers/sync_status.h
+@@ -0,0 +1,38 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_SYNC_STATUS_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_SYNC_STATUS_H_
++
++#include <cstdint>
++#include <string>
++
++#include "base/files/file_path.h"
++
++namespace crb_containers {
++
++inline constexpr char kGDriveSyncFileName[] = "crb_gdrive_sync.json";
++
++struct GoogleDriveStatus {
++  bool connected = false;
++  std::string email;
++  std::string display_name;
++  std::string picture_url;
++  bool auto_sync_enabled = false;
++  bool include_proxy_passwords = false;
++  bool has_saved_passphrase = false;
++  bool has_client_id = false;
++  std::string client_id_override;
++  std::string last_sync_status = "idle";  // "idle" | "ok" | "error"
++  std::string last_sync_message;
++  int64_t last_sync_at_ms = 0;
++};
++
++// Lightweight read-only status for browser menus (ProfileMenuView, AppMenuModel)
++// and WebUI. Never returns tokens, client secrets, or passphrases.
++GoogleDriveStatus GetGoogleDriveStatus(const base::FilePath& profile_path);
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_SYNC_STATUS_H_
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index b554da774b..229fc03e49 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -20,9 +20,12 @@
+ #include "chrome/browser/crb_containers/brand_config.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
++#include "chrome/browser/crb_containers/google_drive_sync.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/crb_containers/sync_manager.h"
++#include "chrome/browser/crb_containers/sync_status.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #include "components/bookmarks/browser/bookmark_model.h"
+ #include "content/public/browser/web_ui.h"
+ #include "content/public/browser/web_ui_data_source.h"
+@@ -43,19 +46,17 @@ constexpr char kSyncHtml[] = R"HTML(<!doctype html>
+ <head>
+ <meta charset="utf-8" />
+ <meta name="viewport" content="width=device-width, initial-scale=1" />
+-<title>Đồng bộ & Sao lưu</title>
++<title>Tài khoản & Đồng bộ</title>
+ <style>
+-)HTML"
+-                             R"CSS(
+ :root {
+   color-scheme: light dark;
+   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+   --bg:
+-    radial-gradient(120% 80% at 0% 0%, rgba(191, 219, 254, 0.52) 0%, transparent 52%),
++    radial-gradient(120% 80% at 0% 0%, rgba(191, 219, 254, 0.55) 0%, transparent 52%),
+     radial-gradient(110% 80% at 100% 0%, rgba(221, 214, 254, 0.48) 0%, transparent 50%),
+-    radial-gradient(110% 80% at 50% 100%, rgba(187, 247, 208, 0.42) 0%, transparent 58%),
++    radial-gradient(110% 80% at 50% 100%, rgba(187, 247, 208, 0.40) 0%, transparent 58%),
+     linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+-  --surface: rgba(255, 255, 255, 0.80);
++  --surface: rgba(255, 255, 255, 0.84);
+   --surface-solid: #ffffff;
+   --border: rgba(15, 23, 42, 0.09);
+   --border-input: rgba(15, 23, 42, 0.14);
+@@ -76,7 +77,7 @@ constexpr char kSyncHtml[] = R"HTML(<!doctype html>
+       radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.22) 0%, transparent 55%),
+       radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
+       linear-gradient(180deg, #0b1120 0%, #111827 100%);
+-    --surface: rgba(17, 24, 39, 0.78);
++    --surface: rgba(17, 24, 39, 0.80);
+     --surface-solid: #1e293b;
+     --border: rgba(255, 255, 255, 0.10);
+     --border-input: rgba(255, 255, 255, 0.16);
+@@ -97,7 +98,7 @@ constexpr char kSyncHtml[] = R"HTML(<!doctype html>
+     radial-gradient(110% 70% at 0% 0%, rgba(37, 99, 235, 0.22) 0%, transparent 55%),
+     radial-gradient(100% 70% at 100% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 55%),
+     linear-gradient(180deg, #0b1120 0%, #111827 100%);
+-  --surface: rgba(17, 24, 39, 0.78);
++  --surface: rgba(17, 24, 39, 0.80);
+   --surface-solid: #1e293b;
+   --border: rgba(255, 255, 255, 0.10);
+   --border-input: rgba(255, 255, 255, 0.16);
+@@ -110,11 +111,11 @@ constexpr char kSyncHtml[] = R"HTML(<!doctype html>
+   --ok-bg: rgba(34, 197, 94, 0.16);
+   --danger: #fca5a5;
+   --danger-bg: rgba(239, 68, 68, 0.18);
+-  --shadow: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
++  --shadow: 0 14px 36px rgba(0, 0, 0, 0.45), inset 1px 1px 0 rgba(255, 255, 255, 0.04);
+ }
+ * { box-sizing: border-box; }
+ html, body { margin: 0; padding: 0; min-height: 100vh; font-family: var(--font-ui); background: var(--bg); color: var(--text); }
+-.wrap { max-width: 960px; margin: 0 auto; padding: 20px 18px 40px; }
++.wrap { max-width: 960px; margin: 0 auto; padding: 20px 18px 44px; }
+ header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+ h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+ .nav { display: flex; align-items: center; gap: 8px; }
+@@ -123,50 +124,64 @@ h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+ .theme-seg { display: inline-flex; gap: 3px; padding: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; }
+ .theme-seg button { border: none; background: transparent; color: var(--muted); padding: 4px 10px; border-radius: 999px; font-family: var(--font-ui); font-size: 12px; font-weight: 500; cursor: pointer; }
+ .theme-seg button.active { background: var(--surface-solid); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+-.grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 14px; }
+-@media (max-width: 780px) { .grid { grid-template-columns: 1fr; } }
+-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px; box-shadow: var(--shadow); backdrop-filter: blur(18px); }
++
++.card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 20px; box-shadow: var(--shadow); backdrop-filter: blur(18px); margin-bottom: 14px; }
+ .card h2 { margin: 0 0 12px; font-size: 14px; font-weight: 650; }
++.account-hero { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
++.account-id { display: flex; align-items: center; gap: 14px; min-width: 0; }
++.avatar { width: 48px; height: 48px; border-radius: 50%; background: linear-gradient(135deg, #2563eb, #7c3aed); color: #fff; font-size: 20px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-shadow: 0 6px 16px rgba(37, 99, 235, 0.25); }
++.acct-name { font-size: 16px; font-weight: 700; }
++.acct-sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
++.badge { padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--accent-bg); color: var(--accent); white-space: nowrap; }
++.badge.on { background: var(--ok-bg); color: var(--ok); }
++.badge.off { background: var(--danger-bg); color: var(--danger); }
++
+ .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+ .stat { background: var(--surface-solid); border: 1px solid var(--border); border-radius: 12px; padding: 10px; text-align: center; }
+ .stat b { display: block; font-size: 19px; font-weight: 700; }
+ .stat span { font-size: 11px; color: var(--muted); }
++.grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 14px; }
++@media (max-width: 780px) { .grid { grid-template-columns: 1fr; } }
++
+ label.field { display: block; font-size: 12px; font-weight: 600; color: var(--text-2); margin: 10px 0 5px; }
+ .input-row { display: flex; gap: 6px; }
+-input[type="text"], input[type="password"] { display: block; width: 100%; height: 36px; border: 1px solid var(--border-input); border-radius: 10px; padding: 0 11px; background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); font-size: 13px; outline: none; }
++input[type="text"], input[type="password"] { display: block; width: 100%; height: 38px; border: 1px solid var(--border-input); border-radius: 10px; padding: 0 12px; background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); font-size: 13px; outline: none; }
+ .input-row input[type="text"], .input-row input[type="password"] { flex: 1; min-width: 0; }
+ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+-.opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0; }
++.opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+ @media (max-width: 520px) { .opts { grid-template-columns: 1fr; } }
+ .opt { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface-solid); border: 1px solid var(--border); font-size: 12.5px; cursor: pointer; }
+ .opt input { margin: 0; accent-color: #2563eb; }
+-.actions { display: flex; gap: 8px; margin-top: 10px; }
+-.btn { flex: 1; height: 38px; border-radius: 10px; border: 1px solid var(--border-input); background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); font-size: 13px; font-weight: 600; cursor: pointer; }
++.actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
++.btn { flex: 1; min-width: 120px; height: 38px; border-radius: 10px; border: 1px solid var(--border-input); background: var(--surface-solid); color: var(--text); font-family: var(--font-ui); font-size: 13px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+ .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+ .btn.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+ .btn.primary:hover:not(:disabled) { background: #1d4ed8; color: #fff; }
+-.btn.ghost { flex: 0 0 auto; padding: 0 11px; height: 36px; font-size: 12px; }
++.btn.danger { color: var(--danger); border-color: rgba(220, 38, 38, 0.25); flex: 0 0 auto; padding: 0 14px; min-width: auto; }
++.btn.ghost { flex: 0 0 auto; padding: 0 12px; min-width: auto; }
+ .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+ .status { margin-top: 12px; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; line-height: 1.45; border: 1px solid var(--border); background: var(--surface-solid); color: var(--text-2); }
+ .status.ok { background: var(--ok-bg); color: var(--ok); border-color: rgba(22, 163, 74, 0.25); }
+ .status.err { background: var(--danger-bg); color: var(--danger); border-color: rgba(220, 38, 38, 0.25); }
+-.ext-list { display: flex; flex-direction: column; gap: 7px; max-height: 360px; overflow-y: auto; }
++.ext-list { display: flex; flex-direction: column; gap: 7px; max-height: 280px; overflow-y: auto; }
+ .ext-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 11px; border-radius: 12px; background: var(--surface-solid); border: 1px solid var(--border); }
+ .ext-meta { min-width: 0; }
+ .ext-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .ext-sub { font-size: 11px; color: var(--muted); }
+ .badges { display: flex; gap: 4px; flex-shrink: 0; }
+-.badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--accent-bg); color: var(--accent); }
+-.badge.on { background: var(--ok-bg); color: var(--ok); }
+-.badge.off { background: var(--danger-bg); color: var(--danger); }
+-.empty { text-align: center; color: var(--muted); font-size: 12.5px; padding: 24px 10px; }
++.empty { text-align: center; color: var(--muted); font-size: 12.5px; padding: 20px 10px; }
++details.adv { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 14px 18px; box-shadow: var(--shadow); }
++details.adv summary { cursor: pointer; font-size: 13px; font-weight: 650; color: var(--text-2); user-select: none; }
++details.adv[open] summary { margin-bottom: 12px; }
++.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
++@media (max-width: 680px) { .two-col { grid-template-columns: 1fr; } }
+ .hidden { display: none !important; }
+ </style>
+ </head>
+ <body>
+ <div class="wrap">
+   <header>
+-    <h1>Đồng bộ & Sao lưu</h1>
++    <h1>Tài khoản &amp; Đồng bộ</h1>
+     <div class="nav">
+       <a class="pill-link" href="chrome://crb-home/">Trang chủ</a>
+       <a class="pill-link" href="chrome://crb-sessions/">Phiên</a>
+@@ -178,6 +193,46 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+     </div>
+   </header>
+ 
++  <section class="card">
++    <div class="account-hero">
++      <div class="account-id">
++        <div class="avatar" id="gd-avatar">G</div>
++        <div>
++          <div class="acct-name" id="gd-name">Chưa đăng nhập Google</div>
++          <div class="acct-sub" id="gd-email">Đăng nhập một chạm để tự đồng bộ dữ liệu và tiện ích từ Chrome Web Store qua Google Drive cá nhân.</div>
++        </div>
++      </div>
++      <span id="gd-badge" class="badge">Chưa kết nối</span>
++    </div>
++
++    <div class="two-col">
++      <div>
++        <label class="field" for="sync-pass" style="margin-top:0;">Mật khẩu bảo vệ dữ liệu đồng bộ</label>
++        <div class="input-row">
++          <input type="password" id="sync-pass" placeholder="Tối thiểu 6 ký tự" autocomplete="new-password" />
++          <button type="button" class="btn ghost" id="btn-eye">Hiện</button>
++        </div>
++      </div>
++      <div class="opts" style="margin:20px 0 0;">
++        <label class="opt"><input type="checkbox" id="opt-gd-auto" /> Tự đồng bộ khi mở</label>
++        <label class="opt"><input type="checkbox" id="opt-proxy-pass" /> Kèm mật khẩu proxy</label>
++      </div>
++    </div>
++
++    <div id="gd-signed-out" class="actions" style="margin-top:14px;">
++      <button type="button" class="btn primary" id="btn-gd-signin" style="flex:0 0 auto;padding:0 24px;">Đăng nhập bằng Google</button>
++    </div>
++
++    <div id="gd-signed-in" class="actions hidden" style="margin-top:14px;">
++      <button type="button" class="btn primary" id="btn-gd-pull">Kéo về &amp; đồng bộ ngay</button>
++      <button type="button" class="btn" id="btn-gd-push">Sao lưu lên Google Drive</button>
++      <button type="button" class="btn" id="btn-gd-save-pref">Lưu tùy chọn</button>
++      <button type="button" class="btn danger" id="btn-gd-signout">Đăng xuất</button>
++    </div>
++
++    <div id="gd-status" class="status hidden"></div>
++  </section>
++
+   <div class="stats">
+     <div class="stat"><b id="st-ext">0</b><span>Tiện ích cửa hàng</span></div>
+     <div class="stat"><b id="st-bm">0</b><span>Dấu trang</span></div>
+@@ -185,66 +240,63 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+     <div class="stat"><b id="st-rule">0</b><span>Quy tắc</span></div>
+   </div>
+ 
+-  <div class="grid">
+-    <section class="card">
+-      <h2>Gói đồng bộ mã hóa (.crbsync)</h2>
+-      <label class="field" for="sync-path">Đường dẫn tệp</label>
+-      <input type="text" id="sync-path" placeholder="Đường dẫn tệp .crbsync" />
+-
+-      <label class="field" for="sync-pass">Mật khẩu đồng bộ (tối thiểu 6 ký tự)</label>
+-      <div class="input-row">
+-        <input type="password" id="sync-pass" placeholder="Nhập mật khẩu bảo vệ gói đồng bộ" autocomplete="new-password" />
+-        <button type="button" class="btn ghost" id="btn-eye">Hiện</button>
+-      </div>
+-
+-      <div class="opts">
+-        <label class="opt"><input type="checkbox" id="opt-ext" checked /> Tiện ích cửa hàng</label>
++  <div class="grid" style="margin-bottom:14px;">
++    <section class="card" style="margin-bottom:0;">
++      <h2>Dữ liệu được đồng bộ</h2>
++      <div class="opts" style="margin:0;">
++        <label class="opt"><input type="checkbox" id="opt-ext" checked /> Tiện ích Chrome Web Store</label>
+         <label class="opt"><input type="checkbox" id="opt-bm" checked /> Dấu trang</label>
+         <label class="opt"><input type="checkbox" id="opt-settings" checked /> Cài đặt trình duyệt</label>
+-        <label class="opt"><input type="checkbox" id="opt-home" checked /> Giao diện & Trang chủ</label>
+-        <label class="opt"><input type="checkbox" id="opt-sessions" checked /> Phiên & Quy tắc</label>
+-        <label class="opt"><input type="checkbox" id="opt-proxy-pass" /> Kèm mật khẩu proxy</label>
++        <label class="opt"><input type="checkbox" id="opt-home" checked /> Giao diện &amp; Trang chủ</label>
++        <label class="opt"><input type="checkbox" id="opt-sessions" checked /> Phiên &amp; Quy tắc</label>
+       </div>
+-
+-      <div class="actions">
+-        <button type="button" class="btn primary" id="btn-export">Xuất gói đồng bộ</button>
+-        <button type="button" class="btn" id="btn-import">Nhập & đồng bộ ngay</button>
+-      </div>
+-      <div id="sync-status" class="status hidden"></div>
+     </section>
+ 
+-    <section class="card">
++    <section class="card" style="margin-bottom:0;">
+       <h2>Tiện ích sẽ đồng bộ từ cửa hàng</h2>
+       <div id="ext-list" class="ext-list"></div>
+     </section>
+   </div>
+ 
+-  <section class="card" style="margin-top:14px;">
+-    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+-      <h2 style="margin:0;">Đồng bộ đám mây (đa thiết bị)</h2>
+-      <span id="cloud-badge" class="badge">Chưa cấu hình</span>
+-    </div>
+-    <div class="grid" style="grid-template-columns:1.2fr 0.8fr;gap:10px;">
++  <details class="adv">
++    <summary>Thiết lập nâng cao &amp; sao lưu tệp cục bộ (.crbsync)</summary>
++    <div class="two-col" style="margin-bottom:12px;">
+       <div>
+-        <label class="field" for="cloud-url" style="margin-top:0;">Địa chỉ máy chủ đồng bộ</label>
+-        <input type="text" id="cloud-url" placeholder="https://sync.ten-mien-cua-ban.workers.dev" />
++        <label class="field" for="gd-cid" style="margin-top:0;">Google Client ID (nhập 1 lần nếu chưa gắn sẵn)</label>
++        <input type="text" id="gd-cid" placeholder="123456-xxx.apps.googleusercontent.com" />
+       </div>
+       <div>
+-        <label class="field" for="cloud-token" style="margin-top:0;">Mã truy cập (để trống nếu giữ nguyên)</label>
+-        <input type="password" id="cloud-token" placeholder="Nhập mã truy cập máy chủ" autocomplete="new-password" />
++        <label class="field" for="gd-csec" style="margin-top:0;">Google Client Secret (tùy chọn)</label>
++        <input type="password" id="gd-csec" placeholder="Để trống nếu giữ nguyên" autocomplete="new-password" />
+       </div>
+     </div>
+-    <div class="opts" style="margin:10px 0;">
+-      <label class="opt"><input type="checkbox" id="opt-auto-sync" /> Tự đồng bộ khi mở trình duyệt</label>
+-      <label class="opt"><input type="checkbox" id="opt-force-push" /> Ghi đè nếu máy chủ có bản khác</label>
++    <div class="actions" style="margin-bottom:14px;">
++      <button type="button" class="btn" id="btn-gd-save-cid" style="flex:0 0 auto;padding:0 18px;">Lưu khóa Google</button>
+     </div>
+-    <div class="actions">
+-      <button type="button" class="btn" id="btn-cloud-save">Lưu cấu hình</button>
+-      <button type="button" class="btn primary" id="btn-cloud-push">Đẩy lên mây</button>
+-      <button type="button" class="btn" id="btn-cloud-pull">Kéo về &amp; đồng bộ</button>
++
++    <div class="two-col">
++      <div>
++        <label class="field" for="sync-path" style="margin-top:0;">Sao lưu / khôi phục tệp cục bộ</label>
++        <input type="text" id="sync-path" placeholder="Đường dẫn tệp .crbsync" />
++        <div class="actions">
++          <button type="button" class="btn" id="btn-export">Xuất .crbsync</button>
++          <button type="button" class="btn" id="btn-import">Nhập .crbsync</button>
++        </div>
++        <div id="sync-status" class="status hidden"></div>
++      </div>
++      <div>
++        <label class="field" for="cloud-url" style="margin-top:0;">Máy chủ đồng bộ riêng (tùy chọn)</label>
++        <input type="text" id="cloud-url" placeholder="https://sync.example.com" />
++        <input type="password" id="cloud-token" placeholder="Mã truy cập (để trống nếu giữ nguyên)" style="margin-top:6px;" autocomplete="new-password" />
++        <div class="actions">
++          <button type="button" class="btn" id="btn-cloud-save">Lưu</button>
++          <button type="button" class="btn" id="btn-cloud-push">Đẩy lên</button>
++          <button type="button" class="btn" id="btn-cloud-pull">Kéo về</button>
++        </div>
++        <div id="cloud-status" class="status hidden"></div>
++      </div>
+     </div>
+-    <div id="cloud-status" class="status hidden"></div>
+-  </section>
++  </details>
+ </div>
+ <script>
+ const send = (action, payload = {}) => chrome.send("crbSyncAction", [action, JSON.stringify(payload)]);
+@@ -253,22 +305,16 @@ function applyTheme(t) {
+   else document.documentElement.removeAttribute("data-theme");
+   document.querySelectorAll(".theme-seg button").forEach((b) => b.classList.toggle("active", b.dataset.theme === t));
+ }
+-function setStatus(text, kind) {
+-  const el = document.getElementById("sync-status");
++function showBox(id, text, kind) {
++  const el = document.getElementById(id);
++  if (!el) return;
+   el.textContent = text;
+   el.className = "status" + (kind ? " " + kind : "");
+ }
+ function setBusy(busy) {
+-  ["btn-export", "btn-import", "btn-cloud-save", "btn-cloud-push", "btn-cloud-pull"].forEach((id) => {
+-    const el = document.getElementById(id);
+-    if (el) el.disabled = busy;
+-  });
+-}
+-function setCloudStatus(text, kind) {
+-  const el = document.getElementById("cloud-status");
+-  if (!el) return;
+-  el.textContent = text;
+-  el.className = "status" + (kind ? " " + kind : "");
++  ["btn-gd-signin", "btn-gd-pull", "btn-gd-push", "btn-gd-save-pref", "btn-gd-signout",
++   "btn-gd-save-cid", "btn-export", "btn-import", "btn-cloud-save", "btn-cloud-push", "btn-cloud-pull"]
++    .forEach((id) => { const el = document.getElementById(id); if (el) el.disabled = busy; });
+ }
+ function readOpts() {
+   return {
+@@ -285,23 +331,46 @@ window.crbReceiveSyncState = (s) => {
+   applyTheme(s.theme || "auto");
+   const pathEl = document.getElementById("sync-path");
+   if (!pathEl.value && s.default_path) pathEl.value = s.default_path;
+-  if (s.remote) {
+-    const cu = document.getElementById("cloud-url");
+-    if (!cu.value && s.remote.remote_url) cu.value = s.remote.remote_url;
+-    document.getElementById("opt-auto-sync").checked = Boolean(s.remote.auto_sync_enabled);
+-    const badge = document.getElementById("cloud-badge");
+-    if (s.remote.remote_url) {
+-      badge.textContent = s.remote.has_token ? "Đã kết nối · Có mã truy cập" : "Đã lưu địa chỉ";
++
++  if (s.gdrive) {
++    const g = s.gdrive;
++    document.getElementById("opt-gd-auto").checked = Boolean(g.auto_sync_enabled);
++    if (g.include_proxy_passwords) document.getElementById("opt-proxy-pass").checked = true;
++    const cidEl = document.getElementById("gd-cid");
++    if (!cidEl.value && g.client_id_override) cidEl.value = g.client_id_override;
++
++    const badge = document.getElementById("gd-badge");
++    const outBox = document.getElementById("gd-signed-out");
++    const inBox = document.getElementById("gd-signed-in");
++    if (g.connected) {
++      const label = g.display_name || g.email || "Tài khoản Google";
++      document.getElementById("gd-name").textContent = label;
++      document.getElementById("gd-email").textContent = g.email || "Đã liên kết Google Drive cá nhân.";
++      document.getElementById("gd-avatar").textContent = label.trim().charAt(0).toUpperCase() || "G";
++      badge.textContent = "Đã đăng nhập · Đồng bộ đang bật";
+       badge.className = "badge on";
++      outBox.classList.add("hidden");
++      inBox.classList.remove("hidden");
+     } else {
+-      badge.textContent = "Chưa cấu hình";
+-      badge.className = "badge";
++      document.getElementById("gd-name").textContent = "Chưa đăng nhập Google";
++      document.getElementById("gd-email").textContent = "Đăng nhập một chạm để tự đồng bộ dữ liệu và tiện ích từ Chrome Web Store qua Google Drive cá nhân.";
++      document.getElementById("gd-avatar").textContent = "G";
++      badge.textContent = g.has_client_id ? "Sẵn sàng đăng nhập" : "Cần khóa Google";
++      badge.className = g.has_client_id ? "badge" : "badge off";
++      outBox.classList.remove("hidden");
++      inBox.classList.add("hidden");
+     }
+-    if (s.remote.last_sync_message) {
+-      const cls = s.remote.last_sync_status === "ok" ? "ok" : (s.remote.last_sync_status === "idle" ? "" : "err");
+-      setCloudStatus(s.remote.last_sync_message, cls);
++    if (g.last_sync_message) {
++      const k = g.last_sync_status === "ok" ? "ok" : (g.last_sync_status === "idle" ? "" : "err");
++      showBox("gd-status", g.last_sync_message, k);
+     }
+   }
++
++  if (s.remote) {
++    const cu = document.getElementById("cloud-url");
++    if (!cu.value && s.remote.remote_url) cu.value = s.remote.remote_url;
++  }
++
+   document.getElementById("st-ext").textContent = String((s.extensions || []).length);
+   document.getElementById("st-bm").textContent = String(s.bookmarks_count || 0);
+   document.getElementById("st-ses").textContent = String(s.sessions_count || 0);
+@@ -342,71 +411,55 @@ window.crbReceiveSyncState = (s) => {
+     st.className = "badge " + (e.enabled ? "on" : "off");
+     st.textContent = e.enabled ? "Đang bật" : "Đang tắt";
+     badges.appendChild(st);
+-
+     row.append(meta, badges);
+     list.appendChild(row);
+   }
+ };
+ window.crbSyncProgress = (msg) => {
+-  setStatus(msg, "");
+-  setCloudStatus(msg, "");
++  showBox("gd-status", msg, "");
+ };
+ window.crbSyncDone = (r) => {
+   setBusy(false);
++  const op = r && r.op ? r.op : "";
++  const target = (op === "export" || op === "import")
++                     ? "sync-status"
++                     : (op.startsWith("cloud_") ? "cloud-status" : "gd-status");
+   if (!r || !r.ok) {
+-    const err = (r && r.error) ? r.error : "Thao tác không thành công.";
+-    if (r && (r.op === "cloud_push" || r.op === "cloud_pull" || r.op === "cloud_save")) {
+-      setCloudStatus(err, "err");
+-    } else {
+-      setStatus(err, "err");
+-    }
++    showBox(target, (r && r.error) ? r.error : "Thao tác không thành công.", "err");
+     return;
+   }
+-  if (r.op === "cloud_save") {
+-    setCloudStatus("Đã lưu cấu hình đồng bộ đám mây.", "ok");
+-    send("get_state");
+-    return;
+-  }
+-  if (r.op === "cloud_push") {
+-    setCloudStatus(
+-      "Đã đẩy lên mây: " + r.extensions_total + " tiện ích cửa hàng, " +
+-      r.bookmarks_imported + " dấu trang, " + r.sessions_count + " phiên, " +
+-      r.rules_count + " quy tắc.",
+-      "ok"
+-    );
+-    send("get_state");
+-    return;
+-  }
+-  if (r.op === "cloud_pull") {
+-    const msg =
+-      "Đã kéo về & đồng bộ: tiện ích đã cài " + r.extensions_installed +
+-      ", có sẵn " + r.extensions_already_present +
+-      ", lỗi " + r.extensions_failed +
+-      " · dấu trang mới " + r.bookmarks_imported +
+-      " · phiên " + r.sessions_count +
+-      " · quy tắc " + r.rules_count + ".";
+-    setCloudStatus(msg, r.extensions_failed > 0 ? "" : "ok");
+-    send("get_state");
+-    return;
+-  }
+-  if (r.op === "export") {
+-    setStatus(
+-      "Đã xuất gói đồng bộ: " + r.extensions_total + " tiện ích cửa hàng, " +
+-      r.bookmarks_imported + " dấu trang, " + r.sessions_count + " phiên, " +
+-      r.rules_count + " quy tắc.",
+-      "ok"
+-    );
++  if (op === "gd_signin") {
++    showBox("gd-status", "Đã đăng nhập Google Drive thành công.", "ok");
++  } else if (op === "gd_signout") {
++    showBox("gd-status", "Đã đăng xuất tài khoản Google.", "");
++  } else if (op === "gd_save") {
++    showBox("gd-status", "Đã lưu cấu hình đồng bộ Google Drive.", "ok");
++  } else if (op === "gd_push") {
++    showBox("gd-status",
++            "Đã sao lưu lên Google Drive: " + r.extensions_total + " tiện ích, " +
++            r.bookmarks_imported + " dấu trang, " + r.sessions_count + " phiên, " +
++            r.rules_count + " quy tắc.", "ok");
++  } else if (op === "gd_pull") {
++    showBox("gd-status",
++            "Đồng bộ Google Drive xong: tiện ích đã cài " + r.extensions_installed +
++            ", có sẵn " + r.extensions_already_present +
++            ", lỗi " + r.extensions_failed +
++            " · dấu trang mới " + r.bookmarks_imported +
++            " · phiên " + r.sessions_count + " · quy tắc " + r.rules_count + ".",
++            r.extensions_failed > 0 ? "" : "ok");
++  } else if (op === "export" || op === "cloud_push") {
++    showBox(target, "Đã xuất: " + r.extensions_total + " tiện ích, " + r.bookmarks_imported + " dấu trang, " + r.sessions_count + " phiên.", "ok");
++  } else if (op === "cloud_save") {
++    showBox(target, "Đã lưu máy chủ đồng bộ.", "ok");
+   } else {
+-    let msg =
+-      "Đồng bộ xong: tiện ích đã cài " + r.extensions_installed +
+-      ", có sẵn " + r.extensions_already_present +
+-      ", lỗi " + r.extensions_failed +
+-      " · dấu trang mới " + r.bookmarks_imported +
+-      " · phiên " + r.sessions_count +
+-      " · quy tắc " + r.rules_count + ".";
+-    setStatus(msg, r.extensions_failed > 0 ? "" : "ok");
+-    send("get_state");
++    showBox(target,
++            "Đồng bộ xong: tiện ích đã cài " + r.extensions_installed +
++            ", có sẵn " + r.extensions_already_present +
++            ", lỗi " + r.extensions_failed +
++            " · dấu trang mới " + r.bookmarks_imported + ".",
++            r.extensions_failed > 0 ? "" : "ok");
+   }
++  send("get_state");
+ };
+ document.querySelectorAll(".theme-seg button").forEach((b) => {
+   b.onclick = () => { applyTheme(b.dataset.theme); send("set_theme", { theme: b.dataset.theme }); };
+@@ -417,56 +470,73 @@ document.getElementById("btn-eye").onclick = () => {
+   ip.type = isPw ? "text" : "password";
+   document.getElementById("btn-eye").textContent = isPw ? "Ẩn" : "Hiện";
+ };
++document.getElementById("btn-gd-signin").onclick = () => {
++  setBusy(true);
++  showBox("gd-status", "Đang mở trang đăng nhập Google...", "");
++  send("gd_signin", {});
++};
++document.getElementById("btn-gd-signout").onclick = () => {
++  setBusy(true);
++  send("gd_signout", {});
++};
++document.getElementById("btn-gd-save-pref").onclick = () => {
++  setBusy(true);
++  send("gd_save", {
++    client_id: document.getElementById("gd-cid").value.trim(),
++    client_secret: document.getElementById("gd-csec").value,
++    update_secret: document.getElementById("gd-csec").value.length > 0,
++    passphrase: document.getElementById("sync-pass").value,
++    auto_sync_enabled: document.getElementById("opt-gd-auto").checked,
++    include_proxy_passwords: document.getElementById("opt-proxy-pass").checked,
++  });
++  document.getElementById("gd-csec").value = "";
++};
++document.getElementById("btn-gd-save-cid").onclick = () => {
++  document.getElementById("btn-gd-save-pref").onclick();
++};
++document.getElementById("btn-gd-push").onclick = () => {
++  setBusy(true);
++  showBox("gd-status", "Đang mã hóa và sao lưu lên Google Drive...", "");
++  send("gd_push", { passphrase: document.getElementById("sync-pass").value, options: readOpts() });
++};
++document.getElementById("btn-gd-pull").onclick = () => {
++  setBusy(true);
++  showBox("gd-status", "Đang kéo dữ liệu từ Google Drive...", "");
++  send("gd_pull", { passphrase: document.getElementById("sync-pass").value, options: readOpts() });
++};
+ document.getElementById("btn-export").onclick = () => {
+-  const pass = document.getElementById("sync-pass").value;
+-  if (pass.length < 6) { setStatus("Mật khẩu đồng bộ cần tối thiểu 6 ký tự.", "err"); return; }
+   setBusy(true);
+-  setStatus("Đang đóng gói và mã hóa dữ liệu...", "");
+-  send("export", { path: document.getElementById("sync-path").value.trim(), passphrase: pass, options: readOpts() });
++  send("export", { path: document.getElementById("sync-path").value.trim(), passphrase: document.getElementById("sync-pass").value, options: readOpts() });
+ };
+ document.getElementById("btn-import").onclick = () => {
+-  const pass = document.getElementById("sync-pass").value;
+-  if (pass.length < 6) { setStatus("Mật khẩu đồng bộ cần tối thiểu 6 ký tự.", "err"); return; }
+   setBusy(true);
+-  setStatus("Đang mở khóa gói đồng bộ...", "");
+-  send("import", { path: document.getElementById("sync-path").value.trim(), passphrase: pass, options: readOpts() });
++  send("import", { path: document.getElementById("sync-path").value.trim(), passphrase: document.getElementById("sync-pass").value, options: readOpts() });
+ };
+ document.getElementById("btn-cloud-save").onclick = () => {
+-  const tokEl = document.getElementById("cloud-token");
+-  const payload = {
++  const t = document.getElementById("cloud-token");
++  send("cloud_save", {
+     remote_url: document.getElementById("cloud-url").value.trim(),
+-    token: tokEl.value,
+-    update_token: tokEl.value.length > 0,
++    token: t.value,
++    update_token: t.value.length > 0,
+     passphrase: document.getElementById("sync-pass").value,
+-    auto_sync_enabled: document.getElementById("opt-auto-sync").checked,
++    auto_sync_enabled: false,
+     include_proxy_passwords: document.getElementById("opt-proxy-pass").checked,
+-  };
+-  setBusy(true);
+-  send("cloud_save", payload);
+-  tokEl.value = "";
++  });
++  t.value = "";
+ };
+ document.getElementById("btn-cloud-push").onclick = () => {
+   setBusy(true);
+-  setCloudStatus("Đang mã hóa và đẩy lên máy chủ...", "");
+-  send("cloud_push", {
+-    passphrase: document.getElementById("sync-pass").value,
+-    force: document.getElementById("opt-force-push").checked,
+-    options: readOpts(),
+-  });
++  send("cloud_push", { passphrase: document.getElementById("sync-pass").value, force: false, options: readOpts() });
+ };
+ document.getElementById("btn-cloud-pull").onclick = () => {
+   setBusy(true);
+-  setCloudStatus("Đang tải gói đồng bộ từ máy chủ...", "");
+-  send("cloud_pull", {
+-    passphrase: document.getElementById("sync-pass").value,
+-    options: readOpts(),
+-  });
++  send("cloud_pull", { passphrase: document.getElementById("sync-pass").value, options: readOpts() });
+ };
+ send("get_state");
+ </script>
+ </body>
+ </html>
+-)CSS";
++)HTML";
+ 
+ void HandleSyncResource(const std::string& /*path*/,
+                         content::WebUIDataSource::GotDataCallback callback) {
+@@ -499,7 +569,6 @@ base::DictValue SummaryToDict(const std::string& op, const SyncSummary& s) {
+   out.Set("op", op);
+   out.Set("ok", s.ok);
+   out.Set("error", s.error);
+-  out.Set("file_path", s.file_path);
+   out.Set("extensions_total", s.extensions_total);
+   out.Set("extensions_already_present", s.extensions_already_present);
+   out.Set("extensions_installed", s.extensions_installed);
+@@ -507,14 +576,6 @@ base::DictValue SummaryToDict(const std::string& op, const SyncSummary& s) {
+   out.Set("bookmarks_imported", s.bookmarks_imported);
+   out.Set("sessions_count", s.sessions_count);
+   out.Set("rules_count", s.rules_count);
+-  out.Set("workflows_count", s.workflows_count);
+-  out.Set("settings_applied", s.settings_applied);
+-  base::ListValue failed;
+-  for (const auto& id : s.failed_ids) failed.Append(id);
+-  out.Set("failed_ids", std::move(failed));
+-  base::ListValue inst;
+-  for (const auto& id : s.installed_ids) inst.Append(id);
+-  out.Set("installed_ids", std::move(inst));
+   return out;
+ }
+ 
+@@ -576,15 +637,23 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+     }
+     out.Set("extensions", std::move(exts));
+ 
++    const GoogleDriveStatus g = GetGoogleDriveStatus(profile->GetPath());
++    base::DictValue gd;
++    gd.Set("connected", g.connected);
++    gd.Set("email", g.email);
++    gd.Set("display_name", g.display_name);
++    gd.Set("auto_sync_enabled", g.auto_sync_enabled);
++    gd.Set("include_proxy_passwords", g.include_proxy_passwords);
++    gd.Set("has_client_id", g.has_client_id);
++    gd.Set("client_id_override", g.client_id_override);
++    gd.Set("last_sync_status", g.last_sync_status);
++    gd.Set("last_sync_message", g.last_sync_message);
++    out.Set("gdrive", std::move(gd));
++
+     const RemoteSyncConfig rc = GetRemoteSyncConfig(profile->GetPath());
+     base::DictValue rem;
+     rem.Set("remote_url", rc.remote_url);
+     rem.Set("has_token", rc.has_token);
+-    rem.Set("has_saved_passphrase", rc.has_saved_passphrase);
+-    rem.Set("auto_sync_enabled", rc.auto_sync_enabled);
+-    rem.Set("include_proxy_passwords", rc.include_proxy_passwords);
+-    rem.Set("last_sync_status", rc.last_sync_status);
+-    rem.Set("last_sync_message", rc.last_sync_message);
+     out.Set("remote", std::move(rem));
+ 
+     CallJavascriptFunction("window.crbReceiveSyncState",
+@@ -602,6 +671,19 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+                            base::Value(SummaryToDict(op, summary)));
+   }
+ 
++  void OnSignInDone(GoogleDriveStatus /*st*/, std::string err) {
++    SyncSummary s;
++    s.ok = err.empty();
++    s.error = std::move(err);
++    OnDone("gd_signin", std::move(s));
++  }
++
++  void OnSignOutDone() {
++    SyncSummary s;
++    s.ok = true;
++    OnDone("gd_signout", std::move(s));
++  }
++
+   void OnAction(const base::ListValue& args) {
+     if (args.size() < 2 || !args[0].is_string() || !args[1].is_string()) return;
+     AllowJavascript();
+@@ -625,17 +707,70 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+       PushState();
+       return;
+     }
++    if (action == "gd_save") {
++      std::string err;
++      const bool ok = SaveGoogleDriveOAuthConfig(
++          profile->GetPath(),
++          p.FindString("client_id") ? *p.FindString("client_id") : "",
++          p.FindString("client_secret") ? *p.FindString("client_secret") : "",
++          p.FindBool("update_secret").value_or(false),
++          p.FindString("passphrase") ? *p.FindString("passphrase") : "",
++          p.FindBool("auto_sync_enabled").value_or(false),
++          p.FindBool("include_proxy_passwords").value_or(false),
++          &err);
++      SyncSummary s;
++      s.ok = ok;
++      s.error = err;
++      OnDone("gd_save", std::move(s));
++      return;
++    }
++    if (action == "gd_signin") {
++      StartGoogleDriveSignIn(
++          profile, GetLastActiveBrowserWindowInterfaceWithAnyProfile(),
++          base::BindRepeating(&SyncMessageHandler::OnProgress,
++                              weak_factory_.GetWeakPtr()),
++          base::BindOnce(&SyncMessageHandler::OnSignInDone,
++                         weak_factory_.GetWeakPtr()));
++      return;
++    }
++    if (action == "gd_signout") {
++      SignOutGoogleDrive(profile,
++                         base::BindOnce(&SyncMessageHandler::OnSignOutDone,
++                                        weak_factory_.GetWeakPtr()));
++      return;
++    }
++    if (action == "gd_push") {
++      PushToGoogleDrive(
++          profile,
++          p.FindString("passphrase") ? *p.FindString("passphrase") : "",
++          ParseOptions(p.FindDict("options")),
++          base::BindRepeating(&SyncMessageHandler::OnProgress,
++                              weak_factory_.GetWeakPtr()),
++          base::BindOnce(&SyncMessageHandler::OnDone,
++                         weak_factory_.GetWeakPtr(), "gd_push"));
++      return;
++    }
++    if (action == "gd_pull") {
++      PullFromGoogleDrive(
++          profile,
++          p.FindString("passphrase") ? *p.FindString("passphrase") : "",
++          ParseOptions(p.FindDict("options")),
++          base::BindRepeating(&SyncMessageHandler::OnProgress,
++                              weak_factory_.GetWeakPtr()),
++          base::BindOnce(&SyncMessageHandler::OnDone,
++                         weak_factory_.GetWeakPtr(), "gd_pull"));
++      return;
++    }
+     if (action == "export") {
+       const std::string* path_s = p.FindString("path");
+       const std::string* pass = p.FindString("passphrase");
+       base::FilePath target = (path_s && !path_s->empty())
+                                   ? base::FilePath::FromUTF8Unsafe(*path_s)
+                                   : GetDefaultSyncBundlePath(profile);
+-      ExportSyncBundle(
+-          profile, target, pass ? *pass : "",
+-          ParseOptions(p.FindDict("options")),
+-          base::BindOnce(&SyncMessageHandler::OnDone,
+-                         weak_factory_.GetWeakPtr(), "export"));
++      ExportSyncBundle(profile, target, pass ? *pass : "",
++                       ParseOptions(p.FindDict("options")),
++                       base::BindOnce(&SyncMessageHandler::OnDone,
++                                      weak_factory_.GetWeakPtr(), "export"));
+       return;
+     }
+     if (action == "import") {
+@@ -644,13 +779,12 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+       base::FilePath target = (path_s && !path_s->empty())
+                                   ? base::FilePath::FromUTF8Unsafe(*path_s)
+                                   : GetDefaultSyncBundlePath(profile);
+-      ImportSyncBundle(
+-          profile, target, pass ? *pass : "",
+-          ParseOptions(p.FindDict("options")),
+-          base::BindRepeating(&SyncMessageHandler::OnProgress,
+-                              weak_factory_.GetWeakPtr()),
+-          base::BindOnce(&SyncMessageHandler::OnDone,
+-                         weak_factory_.GetWeakPtr(), "import"));
++      ImportSyncBundle(profile, target, pass ? *pass : "",
++                       ParseOptions(p.FindDict("options")),
++                       base::BindRepeating(&SyncMessageHandler::OnProgress,
++                                           weak_factory_.GetWeakPtr()),
++                       base::BindOnce(&SyncMessageHandler::OnDone,
++                                      weak_factory_.GetWeakPtr(), "import"));
+       return;
+     }
+     if (action == "cloud_save") {
+diff --git a/chrome/browser/search/search.cc b/chrome/browser/search/search.cc
+index 92f67ab422..2bb8d222ae 100644
+--- a/chrome/browser/search/search.cc
++++ b/chrome/browser/search/search.cc
+@@ -467,6 +467,10 @@ bool HandleNewTabURLRewrite(GURL* url,
+   }
+ 
+   Profile* profile = Profile::FromBrowserContext(browser_context);
++  if (profile && !profile->IsOffTheRecord()) {
++    *url = GURL("chrome://crb-home/");
++    return true;
++  }
+   NewTabURLDetails details(NewTabURLDetails::ForProfile(profile));
+   UMA_HISTOGRAM_ENUMERATION("NewTabPage.URLState", details.state,
+                             NEW_TAB_URL_MAX);
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+index 7088627550..4ca17a6c2b 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -101,6 +101,7 @@
+ #if BUILDFLAG(IS_WIN)
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
++#include "chrome/browser/crb_containers/google_drive_sync.h"
+ #include "chrome/browser/crb_containers/mcp_bridge.h"
+ #include "chrome/browser/crb_containers/sync_manager.h"
+ #endif  // BUILDFLAG(IS_WIN)
+@@ -304,6 +305,7 @@ void StartupBrowserCreatorImpl::Launch(
+   crb_containers::MaybeStartMcpBridgeOnStartup(browser->GetProfile(),
+                                                *command_line_);
+   crb_containers::MaybeAutoSyncOnStartup(browser->GetProfile());
++  crb_containers::MaybeAutoGoogleDriveSyncOnStartup(browser->GetProfile());
+   if (command_line_->HasSwitch(switches::kCrbOpenContainers)) {
+     crb_containers::MaybeOpenContainersFromCommandLine(browser, *command_line_);
+   } else {
+diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
+index 8a1d52f8b1..2d4270f1bb 100644
+--- a/chrome/browser/ui/toolbar/app_menu_model.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model.cc
+@@ -25,6 +25,8 @@
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/crb_containers/sync_status.h"
++#include "chrome/browser/ui/singleton_tabs.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
+ #include "chrome/browser/defaults.h"
+ #include "chrome/browser/enterprise/isolated_mode/isolated_mode_settings_service_factory.h"
+@@ -1283,7 +1285,76 @@ bool AppMenuModel::DoesCommandIdDismissMenu(int command_id) const {
+   return command_id != IDC_ZOOM_MINUS && command_id != IDC_ZOOM_PLUS;
+ }
+ 
++constexpr int kCrbToolsMenuPlaceholder = 59900;
++constexpr int kCrbCmdHome = 59901;
++constexpr int kCrbCmdSync = 59902;
++constexpr int kCrbCmdSessions = 59903;
++constexpr int kCrbCmdProxy = 59904;
++constexpr int kCrbCmdCookies = 59905;
++constexpr int kCrbCmdShield = 59906;
++constexpr int kCrbCmdMemory = 59907;
++constexpr int kCrbCmdMcp = 59908;
++
++const char* UrlForCrbCommand(int command_id) {
++  switch (command_id) {
++    case kCrbCmdHome:
++      return "chrome://crb-home/";
++    case kCrbCmdSync:
++      return "chrome://crb-sync/";
++    case kCrbCmdSessions:
++      return "chrome://crb-sessions/";
++    case kCrbCmdProxy:
++      return "chrome://crb-proxy/";
++    case kCrbCmdCookies:
++      return "chrome://crb-cookies/";
++    case kCrbCmdShield:
++      return "chrome://crb-shield/";
++    case kCrbCmdMemory:
++      return "chrome://crb-memory/";
++    case kCrbCmdMcp:
++      return "chrome://crb-mcp/";
++    default:
++      return nullptr;
++  }
++}
++
++class CrbToolsSubMenuModel : public ui::SimpleMenuModel,
++                             public ui::SimpleMenuModel::Delegate {
++ public:
++  explicit CrbToolsSubMenuModel(BrowserWindowInterface* browser)
++      : ui::SimpleMenuModel(this), browser_(browser) {
++    AddItem(kCrbCmdHome, u"Trang chủ");
++    AddItem(kCrbCmdSync, u"Đồng bộ && Sao lưu");
++    AddSeparator(ui::NORMAL_SEPARATOR);
++    AddItem(kCrbCmdSessions, u"Quản lý phiên");
++    AddItem(kCrbCmdProxy, u"Quản lý Proxy");
++    AddItem(kCrbCmdCookies, u"Quản lý Cookie");
++    AddSeparator(ui::NORMAL_SEPARATOR);
++    AddItem(kCrbCmdShield, u"Chặn quảng cáo");
++    AddItem(kCrbCmdMemory, u"Quản lý bộ nhớ");
++    AddItem(kCrbCmdMcp, u"Điều khiển && MCP");
++  }
++  CrbToolsSubMenuModel(const CrbToolsSubMenuModel&) = delete;
++  CrbToolsSubMenuModel& operator=(const CrbToolsSubMenuModel&) = delete;
++  ~CrbToolsSubMenuModel() override = default;
++
++  bool IsCommandIdChecked(int /*command_id*/) const override { return false; }
++  bool IsCommandIdEnabled(int /*command_id*/) const override { return true; }
++  void ExecuteCommand(int command_id, int /*event_flags*/) override {
++    if (const char* url = UrlForCrbCommand(command_id); url && browser_) {
++      ShowSingletonTab(browser_, GURL(url));
++    }
++  }
++
++ private:
++  raw_ptr<BrowserWindowInterface> browser_;
++};
++
+ void AppMenuModel::ExecuteCommand(int command_id, int event_flags) {
++  if (const char* crb_url = UrlForCrbCommand(command_id)) {
++    ShowSingletonTab(browser_, GURL(crb_url));
++    return;
++  }
+   GlobalError* error =
+       GlobalErrorServiceFactory::GetForProfile(browser_->GetProfile())
+           ->GetGlobalErrorByMenuItemCommandID(command_id);
+@@ -2063,6 +2134,9 @@ bool AppMenuModel::IsCommandIdChecked(int command_id) const {
+ }
+ 
+ bool AppMenuModel::IsCommandIdEnabled(int command_id) const {
++  if (UrlForCrbCommand(command_id) || command_id == kCrbToolsMenuPlaceholder) {
++    return true;
++  }
+   GlobalError* error =
+       GlobalErrorServiceFactory::GetForProfile(browser_->GetProfile())
+           ->GetGlobalErrorByMenuItemCommandID(command_id);
+@@ -2207,14 +2281,37 @@ void AppMenuModel::Build() {
+       BrowserWindow::FromBrowser(browser())->GetColorProvider()));
+   auto* const profile_submenu_model =
+       static_cast<ProfileSubMenuModel*>(sub_menus_.back().get());
+-  AddSubMenu(kProfileMenuPlaceholder, profile_submenu_model->profile_name(),
+-             profile_submenu_model);
++  const auto gd_status =
++      crb_containers::GetGoogleDriveStatus(browser()->GetProfile()->GetPath());
++  std::u16string profile_label = profile_submenu_model->profile_name();
++  if (gd_status.connected) {
++    if (!gd_status.display_name.empty()) {
++      profile_label = base::UTF8ToUTF16(gd_status.display_name);
++    }
++    profile_label += u"  ·  Đã đăng nhập";
++  }
++  AddSubMenu(kProfileMenuPlaceholder, profile_label, profile_submenu_model);
+   SetIconForCommandId(kProfileMenuPlaceholder,
+                       profile_submenu_model->avatar_image_model());
+   SetElementIdentifierAt(GetIndexOfCommandId(kProfileMenuPlaceholder).value(),
+                          kProfileMenuItem);
+   SetAccessibleNameAt(GetIndexOfCommandId(kProfileMenuPlaceholder).value(),
+                       profile_submenu_model->accessible_name());
++  AddItem(kCrbCmdSync, gd_status.connected ? u"Đồng bộ Google Drive đang bật"
++                                           : u"Đăng nhập Google && Đồng bộ");
++  SetIconForCommandId(
++      kCrbCmdSync, ui::ImageModel::FromVectorIcon(
++                       features::IsRoundedIconsEnabled()
++                           ? vector_icons::kCloudUploadIcon
++                           : vector_icons::kSaveCloudOldIcon,
++                       ui::kColorMenuIcon, kDefaultIconSize));
++  sub_menus_.push_back(std::make_unique<CrbToolsSubMenuModel>(browser_));
++  AddSubMenu(kCrbToolsMenuPlaceholder, u"Công cụ && Tùy chỉnh",
++             sub_menus_.back().get());
++  SetIconForCommandId(
++      kCrbToolsMenuPlaceholder,
++      ui::ImageModel::FromVectorIcon(vector_icons::kSettingsIcon,
++                                     ui::kColorMenuIcon, kDefaultIconSize));
+   AddSeparator(ui::SPACING_SEPARATOR);
+ #endif
+ 
+diff --git a/chrome/browser/ui/views/app_menu/BUILD.gn b/chrome/browser/ui/views/app_menu/BUILD.gn
+index 8fd54e71a9..5ed966fe28 100644
+--- a/chrome/browser/ui/views/app_menu/BUILD.gn
++++ b/chrome/browser/ui/views/app_menu/BUILD.gn
+@@ -96,6 +96,7 @@ source_set("impl") {
+     "//chrome/browser:command_updater_impl",
+     "//chrome/browser:defaults",
+     "//chrome/browser:global_features",
++    "//chrome/browser/crb_containers",
+     "//chrome/browser/enterprise/isolated_mode",
+     "//chrome/browser/favicon",
+     "//chrome/browser/feedback",
+diff --git a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+index b6678604c1..61fec9b77c 100644
+--- a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
++++ b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+@@ -19,6 +19,8 @@
+ #include "build/build_config.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/crb_containers/sync_status.h"
++#include "chrome/browser/ui/singleton_tabs.h"
+ #include "chrome/browser/defaults.h"
+ #include "chrome/browser/enterprise/isolated_mode/isolated_mode_settings_service_factory.h"
+ #include "chrome/browser/glic/public/glic_enabling.h"
+@@ -716,9 +718,16 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+ #if !BUILDFLAG(IS_CHROMEOS)
+         std::u16string profile_name = GetProfileName(profile);
+         std::optional<std::u16string> chip_text;
+-        if (!profile->IsOffTheRecord() && !profile->IsGuestSession() &&
+-            !profile->IsEnterpriseIsolatedModeProfile() &&
+-            profile->GetPrefs()->GetBoolean(prefs::kSigninAllowed)) {
++        const auto crb_gd =
++            crb_containers::GetGoogleDriveStatus(profile->GetPath());
++        if (crb_gd.connected) {
++          if (!crb_gd.display_name.empty()) {
++            profile_name = base::UTF8ToUTF16(crb_gd.display_name);
++          }
++          chip_text = u"Đã đăng nhập";
++        } else if (!profile->IsOffTheRecord() && !profile->IsGuestSession() &&
++                   !profile->IsEnterpriseIsolatedModeProfile() &&
++                   profile->GetPrefs()->GetBoolean(prefs::kSigninAllowed)) {
+           chip_text = GetSigninStatusChipString(profile);
+         }
+         section.AddSubmenu(
+@@ -755,6 +764,99 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+         section.AddDivider(ui::MenuSeparatorType::MENU_ITEM_SEPARATOR);
+ #endif
+ 
++        // Embedded CRBrowser quick access inside the GlowUp ⋮ card menu.
++        if (!profile->IsGuestSession()) {
++          auto make_crb_item = [&](const std::u16string& label,
++                                   const char* target_url,
++                                   const gfx::VectorIcon& icon) {
++            auto item =
++                actions::ActionItem::Builder(base::BindRepeating(
++                    [](BrowserWindowInterface* b, const std::string& url,
++                       actions::ActionItem*, actions::ActionInvocationContext) {
++                      ShowSingletonTab(b, GURL(url));
++                    },
++                    browser_window_interface_, std::string(target_url)))
++                    .SetText(label)
++                    .SetImage(ui::ImageModel::FromVectorIcon(
++                        icon, ui::kColorMenuIcon, 20))
++                    .SetEnabled(true)
++                    .SetVisible(true)
++                    .Build();
++            item->SetProperty(AppMenuActionItem::kDisplayTypeKey,
++                              DisplayType::kRow);
++            item->SetProperty(AppMenuActionItem::kContainerColorKey,
++                              kColorAppMenuYourChromeBackground);
++            item->SetProperty(AppMenuActionItem::kForegroundColorKey,
++                              kColorAppMenuYourChromeForeground);
++            return item;
++          };
++
++          const auto gd_row =
++              crb_containers::GetGoogleDriveStatus(profile->GetPath());
++          section.AddActionItem(make_crb_item(
++              gd_row.connected ? u"Đồng bộ Google Drive đang bật"
++                               : u"Đăng nhập Google && Đồng bộ",
++              "chrome://crb-sync/",
++              features::IsRoundedIconsEnabled()
++                  ? vector_icons::kCloudUploadIcon
++                  : vector_icons::kSaveCloudOldIcon));
++          section.AddActionItem(make_crb_item(
++              u"Trang chủ", "chrome://crb-home/", vector_icons::kHomeIcon));
++
++          auto tools_item =
++              actions::ActionItem::Builder()
++                  .SetText(u"Công cụ && Tùy chỉnh")
++                  .SetImage(ui::ImageModel::FromVectorIcon(
++                      vector_icons::kSettingsIcon, ui::kColorMenuIcon, 20))
++                  .SetEnabled(true)
++                  .SetVisible(true)
++                  .Build();
++          tools_item->SetProperty(AppMenuActionItem::kDisplayTypeKey,
++                                  DisplayType::kRow);
++          tools_item->SetProperty(AppMenuActionItem::kContainerColorKey,
++                                  kColorAppMenuYourChromeBackground);
++          tools_item->SetProperty(AppMenuActionItem::kForegroundColorKey,
++                                  kColorAppMenuYourChromeForeground);
++          auto add_tool = [&](const std::u16string& label, const char* url,
++                              const gfx::VectorIcon& icon) {
++            auto sub =
++                actions::ActionItem::Builder(base::BindRepeating(
++                    [](BrowserWindowInterface* b, const std::string& u,
++                       actions::ActionItem*, actions::ActionInvocationContext) {
++                      ShowSingletonTab(b, GURL(u));
++                    },
++                    browser_window_interface_, std::string(url)))
++                    .SetText(label)
++                    .SetImage(ui::ImageModel::FromVectorIcon(
++                        icon, ui::kColorMenuIcon, 18))
++                    .SetEnabled(true)
++                    .SetVisible(true)
++                    .Build();
++            sub->SetProperty(AppMenuActionItem::kDisplayTypeKey,
++                             DisplayType::kRow);
++            tools_item->AddChild(std::move(sub));
++          };
++          add_tool(u"Trang chủ", "chrome://crb-home/", vector_icons::kHomeIcon);
++          add_tool(u"Đồng bộ && Sao lưu", "chrome://crb-sync/",
++                   features::IsRoundedIconsEnabled()
++                       ? vector_icons::kCloudUploadIcon
++                       : vector_icons::kSaveCloudOldIcon);
++          add_tool(u"Quản lý phiên", "chrome://crb-sessions/",
++                   vector_icons::kAccountCircleIcon);
++          add_tool(u"Quản lý Proxy", "chrome://crb-proxy/",
++                   kGlobeIcon);
++          add_tool(u"Quản lý Cookie", "chrome://crb-cookies/",
++                   vector_icons::kCookieIcon);
++          add_tool(u"Chặn quảng cáo", "chrome://crb-shield/",
++                   kPrivacyTipIcon);
++          add_tool(u"Quản lý bộ nhớ", "chrome://crb-memory/",
++                   kSpeedIcon);
++          add_tool(u"Điều khiển && MCP", "chrome://crb-mcp/",
++                   vector_icons::kCodeIcon);
++          section.AddActionItem(std::move(tools_item));
++          section.AddDivider(ui::MenuSeparatorType::MENU_ITEM_SEPARATOR);
++        }
++
+         if (!profile->IsGuestSession()) {
+           section.AddSubmenu(
+               kActionPasswordsAndAutofillSubmenu,
+diff --git a/chrome/browser/ui/views/profiles/profile_menu_view.cc b/chrome/browser/ui/views/profiles/profile_menu_view.cc
+index cea9a0572a..044b477281 100644
+--- a/chrome/browser/ui/views/profiles/profile_menu_view.cc
++++ b/chrome/browser/ui/views/profiles/profile_menu_view.cc
+@@ -22,6 +22,8 @@
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/crb_containers/sync_status.h"
++#include "chrome/browser/ui/singleton_tabs.h"
+ #include "chrome/browser/enterprise/browser_management/browser_management_service.h"
+ #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
+ #include "chrome/browser/enterprise/util/managed_browser_utils.h"
+@@ -913,6 +915,19 @@ ProfileMenuView::GetIdentitySectionParams(const ProfileAttributesEntry& entry) {
+         account_info_for_signin_action, button_type, access_point);
+   }
+ 
++  const auto gd = crb_containers::GetGoogleDriveStatus(profile().GetPath());
++  if (gd.connected) {
++    if (!gd.display_name.empty()) {
++      params.title = base::UTF8ToUTF16(gd.display_name);
++    }
++    if (!gd.email.empty()) {
++      params.email_subtitle = base::UTF8ToUTF16(gd.email);
++    }
++    params.subtitle = u"Đồng bộ Google Drive đang bật";
++    params.button_text.clear();
++    params.button_action.Reset();
++  }
++
+   return params;
+ }
+ 
+@@ -1182,6 +1197,27 @@ void ProfileMenuView::MaybeBuildSignoutButton() {
+ 
+ void ProfileMenuView::BuildFeatureButtons() {
+   CHECK(!profile().IsGuestSession());
++  {
++    const auto gd = crb_containers::GetGoogleDriveStatus(profile().GetPath());
++    AddFeatureButton(
++        gd.connected ? u"Đồng bộ Google Drive đang bật"
++                     : u"Đăng nhập Google & Đồng bộ",
++        base::BindRepeating(
++            [](BrowserWindowInterface* b) {
++              ShowSingletonTab(b, GURL("chrome://crb-sync/"));
++            },
++            &browser()),
++        features::IsRoundedIconsEnabled() ? vector_icons::kCloudUploadIcon
++                                          : vector_icons::kSaveCloudOldIcon);
++    AddFeatureButton(
++        u"Mở Trang chủ",
++        base::BindRepeating(
++            [](BrowserWindowInterface* b) {
++              ShowSingletonTab(b, GURL("chrome://crb-home/"));
++            },
++            &browser()),
++        vector_icons::kHomeIcon);
++  }
+ #if BUILDFLAG(ENABLE_DICE_SUPPORT)
+   MaybeBuildCrossDeviceSigninButton();
+ #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+-- 
+2.55.0.windows.3
+

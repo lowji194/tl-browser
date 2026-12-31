@@ -1,0 +1,58 @@
+{
+  "started_at": "2026-12-31T11:06:19.091Z",
+  "tests": {
+    "defaultNewTabIsHome": {
+      "ok": true,
+      "ntpHasSyncPill": 1,
+      "ntpHasSearch": 1,
+      "ntpShot": "SAVED"
+    },
+    "nativeMenusEmbedded": {
+      "appMenuItemsOut": "BTN_NOT_FOUND",
+      "avatarItemsOut": "INVOKE_FAIL",
+      "ok": false
+    },
+    "oauthPkceAndDrivePush": {
+      "ok": true,
+      "gState": {
+        "authSeen": true,
+        "pkceS256": true,
+        "driveScope": true,
+        "pkceVerified": true,
+        "tokenExchanged": true,
+        "uploads": 1
+      },
+      "tokenLeakedA": false,
+      "driveNoPlaintext": true,
+      "badgeSignedIn": "Đã đăng nhập · Đồng bộ đang bật",
+      "nameSignedIn": "Loi Nguyen",
+      "pushRes": {
+        "text": "Đã sao lưu lên Google Drive.",
+        "cls": "status ok",
+        "busy": false
+      }
+    },
+    "appMenuSignedInStatus": {
+      "ok": false,
+      "appMenuItemsIn": "T�i kho?n & �?ng b? | Trang ch? | Loi Nguyen | tester.crb@example.com | �? ��ng nh?p � �?ng b? �ang b?t | M?t kh?u b?o v? d? li?u �?ng b? | T? �?ng b? khi m? | K�o v? & �?ng b? ngay | Sao l�u l�n Google Drive | �? sao l�u l�n Google Drive. | D? li?u ��?c �?ng b? | Giao di?n & Trang ch? | Ti?n �ch s? �?ng b? t? c?a h�ng | �?ng b? xong: ti?n �ch �? c�i 1, c� s?n 0, l?i 0 � d?u trang m?i 1. | M�y ch? �?ng b? ri�ng (t�y ch?n) | ��ng nh?p th�nh c�ng - Chromium | ��ng nh?p th�nh c�ng | T�i kho?n Google �? li�n k?t �? �?ng b?. B?n c� th? ��ng tab n�y.",
+      "avatarItemsIn": "INVOKE_FAIL"
+    },
+    "profileB_drivePullAndSignOut": {
+      "ok": true,
+      "extCountB": 1,
+      "extDirExists": true,
+      "bmCountB": 1,
+      "ruleCountB": 1,
+      "themeB": "dark",
+      "downloads": 1,
+      "revoked": true,
+      "pullRes": {
+        "text": "Đã đồng bộ từ Google Drive.",
+        "cls": "status ok",
+        "busy": false
+      }
+    }
+  },
+  "errors": [],
+  "finished_at": "2026-12-31T11:06:50.162Z"
+}

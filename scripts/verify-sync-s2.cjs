@@ -224,6 +224,7 @@ async function waitStatus(page, id, timeoutMs = 60000) {
       const pageA = a.browser.contexts()[0].pages()[0] || await a.browser.contexts()[0].newPage();
       await pageA.goto("chrome://crb-sync/", { waitUntil: "domcontentloaded" });
       await sleep(700);
+      await pageA.evaluate(() => { document.querySelector("details.adv").open = true; });
       await pageA.check("#opt-proxy-pass");
       await pageA.fill("#sync-path", seedFile);
       await pageA.fill("#sync-pass", PASS);
@@ -302,6 +303,7 @@ async function waitStatus(page, id, timeoutMs = 60000) {
       const pageB = b.browser.contexts()[0].pages()[0] || await b.browser.contexts()[0].newPage();
       await pageB.goto("chrome://crb-sync/", { waitUntil: "domcontentloaded" });
       await sleep(700);
+      await pageB.evaluate(() => { document.querySelector("details.adv").open = true; });
 
       // 2a. Wrong token -> 401
       await pageB.fill("#cloud-url", "http://127.0.0.1:19488");
