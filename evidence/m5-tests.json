@@ -1,0 +1,26 @@
+{
+  "started_at": "2026-12-31T08:57:10.597Z",
+  "tests": {
+    "homeLightDarkAndShortcuts": {
+      "ok": true,
+      "lightAttr": "light",
+      "darkAttr": "dark",
+      "tileCount": 8,
+      "capLight": "SAVED",
+      "capDark": "SAVED"
+    },
+    "shieldWhitelistAndAdblock": {
+      "ok": true,
+      "blockedCount": 1,
+      "fetchResult": "BLOCKED:Failed to fetch"
+    },
+    "cookieManagerPerSessionIsolation": {
+      "ok": true,
+      "foundInShop1": true,
+      "leakedToShop2": false
+    }
+  },
+  "errors": [],
+  "finished_at": "2026-12-31T08:57:18.852Z",
+  "all_ok": true
+}
