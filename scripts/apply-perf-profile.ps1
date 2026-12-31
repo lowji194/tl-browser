@@ -76,6 +76,12 @@ merge(pf, {
   search: { suggest_enabled: false },
   alternate_error_pages: { enabled: false },
   url_keyed_anonymized_data_collection: { enabled: false },
+  credentials_enable_service: false,
+  credentials_enable_autosignin: false,
+  https_only_mode_enabled: true,
+  safebrowsing: { enabled: true },
+  intl: { accept_languages: "vi,en-US,en" },
+  spellcheck: { use_spelling_service: false },
 });
 fs.writeFileSync(prefPath, JSON.stringify(pf), "utf8");
 console.log("APPLIED_PERF_OK=" + lsPath);

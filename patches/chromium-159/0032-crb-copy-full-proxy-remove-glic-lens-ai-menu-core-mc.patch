@@ -1,0 +1,850 @@
+From 538f47587023fc39b592d8278f8870940c727626 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 23:11:37 +0700
+Subject: [PATCH] crb: copy full proxy, remove glic/lens/ai-menu core, mcp
+ proxy tools, /nghiemthu polish
+
+---
+ chrome/browser/crb_containers/m5_home_ui.cc   |  2 +-
+ chrome/browser/crb_containers/mcp_bridge.cc   | 70 ++++++++++++++++++-
+ .../browser/crb_containers/mcp_webui_assets.h | 36 ++++++++--
+ chrome/browser/crb_containers/proxy_ui.cc     | 22 ++++++
+ .../crb_containers/proxy_webui_assets.h       | 43 +++++++++---
+ .../crb_containers/sessions_webui_assets.h    | 56 ++++++++++-----
+ chrome/browser/crb_containers/sync_ui.cc      |  2 -
+ chrome/browser/glic/public/glic_enabling.cc   | 66 +++--------------
+ .../lens_overlay_entry_point_controller.cc    | 59 +---------------
+ .../views/app_menu/action_app_menu_manager.cc | 37 ----------
+ .../browser/ui/webui/settings/settings_ui.cc  | 38 +++++-----
+ 11 files changed, 223 insertions(+), 208 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index 73e1008f0f..f042eb30fd 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -72,7 +72,7 @@ inline constexpr char kHomeHtml[] = R"HTML(<!doctype html>
+       <a href="chrome://crb-proxy/">Proxy</a>
+       <a href="chrome://crb-cookies/">Cookie</a>
+       <a href="chrome://downloads/">Tải xuống</a>
+-      <a href="chrome://crb-shield/">Chặn QC</a>
++      <a href="chrome://crb-shield/">Quyền riêng tư</a>
+       <a href="chrome://crb-memory/">Bộ nhớ</a>
+       <a href="chrome://crb-sync/">Đồng bộ</a>
+       <a href="chrome://crb-mcp/">MCP</a>
+diff --git a/chrome/browser/crb_containers/mcp_bridge.cc b/chrome/browser/crb_containers/mcp_bridge.cc
+index ca349797f6..4c885f7224 100644
+--- a/chrome/browser/crb_containers/mcp_bridge.cc
++++ b/chrome/browser/crb_containers/mcp_bridge.cc
+@@ -718,7 +718,8 @@ void ExecuteToolOnUiThread(const std::string& tool,
+ 
+   if (tool == "create_profile" || tool == "update_profile" ||
+       tool == "delete_profile" || tool == "set_proxy_policy" ||
+-      tool == "get_proxy_policy" || tool == "rules" || tool == "workflows") {
++      tool == "get_proxy_policy" || tool == "manage_proxies" ||
++      tool == "rules" || tool == "workflows") {
+     if (!cfg.full_control && tool != "get_proxy_policy") {
+       st.blocked++;
+       RecordAudit(tool, "-", false, "PERMISSION_DENIED");
+@@ -783,8 +784,26 @@ void ExecuteToolOnUiThread(const std::string& tool,
+       const auto p = GetProxyPolicy(pp);
+       base::DictValue r;
+       r.Set("mode", p.mode);
++      r.Set("active_proxy_id", p.active_proxy_id);
+       r.Set("proxy_configured", !p.proxy_server.empty());
+       r.Set("proxy_badge", p.proxy_badge);
++      base::ListValue saved;
++      for (const auto& it : p.proxy_list) {
++        base::DictValue sd;
++        sd.Set("id", it.id);
++        sd.Set("label", it.label);
++        sd.Set("scheme", it.scheme);
++        sd.Set("host", it.host);
++        sd.Set("port", it.port);
++        sd.Set("has_auth", !it.proxy_username.empty());
++        sd.Set("status", it.status);
++        sd.Set("exit_ip", it.exit_ip);
++        sd.Set("country", it.country);
++        sd.Set("latency_ms", it.latency_ms);
++        sd.Set("active", it.id == p.active_proxy_id && p.mode != "direct");
++        saved.Append(std::move(sd));
++      }
++      r.Set("proxy_list", std::move(saved));
+       base::ListValue dlist, plist;
+       for (const auto& d : p.direct_exceptions) dlist.Append(d);
+       for (const auto& x : p.proxy_exceptions) plist.Append(x);
+@@ -793,6 +812,55 @@ void ExecuteToolOnUiThread(const std::string& tool,
+       reply->Complete(MakeOk(base::Value(std::move(r))));
+       return;
+     }
++    if (tool == "manage_proxies") {
++      const std::string op =
++          args.FindString("op") ? *args.FindString("op") : "list";
++      if (op == "add") {
++        const std::string raw =
++            args.FindString("proxy") ? *args.FindString("proxy") : "";
++        const std::string label =
++            args.FindString("label") ? *args.FindString("label") : "";
++        const bool activate = args.FindBool("activate").value_or(false);
++        SavedProxyItem item = AddOrUpdateSavedProxy(pp, raw, label, activate);
++        if (item.id.empty()) {
++          reply->Complete(MakeError("INVALID_PROXY", "Định dạng proxy không hợp lệ."));
++          return;
++        }
++        if (activate && browser && browser->GetProfile()) {
++          ApplyMainProfileProxyPolicy(browser->GetProfile());
++        }
++        base::DictValue r;
++        r.Set("id", item.id);
++        r.Set("badge", item.proxy_badge);
++        RecordAudit(tool, "add", true, item.id);
++        reply->Complete(MakeOk(base::Value(std::move(r))));
++        return;
++      }
++      if (op == "activate") {
++        const std::string id =
++            args.FindString("id") ? *args.FindString("id") : "";
++        const bool ok = ActivateSavedProxy(pp, id);
++        if (ok && browser && browser->GetProfile()) {
++          ApplyMainProfileProxyPolicy(browser->GetProfile());
++        }
++        RecordAudit(tool, "activate", ok, id);
++        reply->Complete(MakeOk(base::Value(ok)));
++        return;
++      }
++      if (op == "delete") {
++        const std::string id =
++            args.FindString("id") ? *args.FindString("id") : "";
++        const bool ok = DeleteSavedProxy(pp, id);
++        if (ok && browser && browser->GetProfile()) {
++          ApplyMainProfileProxyPolicy(browser->GetProfile());
++        }
++        RecordAudit(tool, "delete", ok, id);
++        reply->Complete(MakeOk(base::Value(ok)));
++        return;
++      }
++      reply->Complete(MakeError("INVALID_ARG", "op phải là add|activate|delete."));
++      return;
++    }
+     if (tool == "set_proxy_policy") {
+       const std::string mode =
+           args.FindString("mode") ? *args.FindString("mode") : "direct";
+diff --git a/chrome/browser/crb_containers/mcp_webui_assets.h b/chrome/browser/crb_containers/mcp_webui_assets.h
+index 64fd8b7e58..7d8a64ef2c 100644
+--- a/chrome/browser/crb_containers/mcp_webui_assets.h
++++ b/chrome/browser/crb_containers/mcp_webui_assets.h
+@@ -81,28 +81,52 @@ inline constexpr char kMcpCss[] = R"CSS(
+   --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+   --bg: #f5f6f8;
+   --surface: #ffffff;
++  --subtle: rgba(15, 23, 42, 0.055);
++  --subtle-soft: rgba(15, 23, 42, 0.035);
+   --border: #e2e5ea;
+   --text: #111827;
+   --muted: #6b7280;
+   --accent: #2563eb;
+   --green: #059669;
+   --red: #dc2626;
++  --switch-off: #cbd5e1;
++  --pill-on-bg: #dcfce7;
++  --pill-on-fg: #15803d;
++  --pill-on-border: #86efac;
++  --pill-off-bg: #f1f5f9;
++  --pill-off-fg: #475569;
+ }
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme="light"]) {
+     --bg: #111318;
+     --surface: #181b22;
++    --subtle: rgba(255, 255, 255, 0.06);
++    --subtle-soft: rgba(255, 255, 255, 0.04);
+     --border: #282d38;
+     --text: #f3f4f6;
+     --muted: #9ca3af;
++    --switch-off: #334155;
++    --pill-on-bg: rgba(16, 185, 129, 0.16);
++    --pill-on-fg: #6ee7b7;
++    --pill-on-border: rgba(16, 185, 129, 0.38);
++    --pill-off-bg: #232833;
++    --pill-off-fg: #cbd5e1;
+   }
+ }
+ :root[data-theme="dark"] {
+   --bg: #111318;
+   --surface: #181b22;
++  --subtle: rgba(255, 255, 255, 0.06);
++  --subtle-soft: rgba(255, 255, 255, 0.04);
+   --border: #282d38;
+   --text: #f3f4f6;
+   --muted: #9ca3af;
++  --switch-off: #334155;
++  --pill-on-bg: rgba(16, 185, 129, 0.16);
++  --pill-on-fg: #6ee7b7;
++  --pill-on-border: rgba(16, 185, 129, 0.38);
++  --pill-off-bg: #232833;
++  --pill-off-fg: #cbd5e1;
+ }
+ * { box-sizing: border-box; }
+ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); display: flex; justify-content: center; padding: 18px 14px 28px; min-height: 100vh; }
+@@ -113,15 +137,15 @@ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--tex
+ .brand-icon.on { background: linear-gradient(135deg, #10b981, #059669); }
+ .brand-name { font-size: 16px; font-weight: 600; }
+ .status-pill { font-size: 11.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); }
+-.status-pill.on { background: #dcfce7; color: #15803d; border-color: #86efac; }
+-.status-pill.off { background: #f1f5f9; color: #64748b; }
++.status-pill.on { background: var(--pill-on-bg); color: var(--pill-on-fg); border-color: var(--pill-on-border); }
++.status-pill.off { background: var(--pill-off-bg); color: var(--pill-off-fg); }
+ .card { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05); }
+ .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+ .row strong { display: block; font-size: 13px; }
+ .row small { display: block; font-size: 11.5px; color: var(--muted); }
+ .switch { position: relative; width: 38px; height: 22px; flex-shrink: 0; }
+ .switch input { opacity: 0; width: 0; height: 0; }
+-.slider { position: absolute; inset: 0; border-radius: 999px; background: #cbd5e1; transition: 160ms; }
++.slider { position: absolute; inset: 0; border-radius: 999px; background: var(--switch-off); transition: 160ms; }
+ .slider::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; border-radius: 50%; background: #fff; transition: 160ms; box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
+ .switch input:checked + .slider { background: var(--accent); }
+ .switch input:checked + .slider::before { transform: translateX(16px); }
+@@ -139,11 +163,11 @@ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--tex
+ .perm-list { display: flex; flex-direction: column; gap: 7px; }
+ .perm-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-radius: 9px; border: 1px solid var(--border); }
+ .perm-name { display: flex; align-items: center; gap: 7px; font-weight: 500; }
+-.code-box { margin: 0; padding: 10px; border-radius: 10px; background: rgba(15, 23, 42, 0.06); font-family: var(--font-mono); font-size: 11.5px; overflow-x: auto; white-space: pre; }
+-.ghost-btn { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 500; cursor: pointer; }
++.code-box { margin: 0; padding: 10px; border-radius: 10px; background: var(--subtle); font-family: var(--font-mono); font-size: 11.5px; overflow-x: auto; white-space: pre; }
++.ghost-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 7px; padding: 6px 10px; font-size: 12px; font-weight: 500; line-height: 1; cursor: pointer; transition: border-color 140ms ease, color 140ms ease; }
+ .ghost-btn:hover { border-color: var(--accent); color: var(--accent); }
+ .audit-list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; font-family: var(--font-mono); font-size: 11px; }
+-.audit-item { padding: 4px 8px; border-radius: 7px; background: rgba(15, 23, 42, 0.04); display: flex; justify-content: space-between; gap: 8px; }
++.audit-item { padding: 4px 8px; border-radius: 7px; background: var(--subtle-soft); display: flex; justify-content: space-between; gap: 8px; }
+ .audit-item.ok { color: var(--green); }
+ .audit-item.err { color: var(--red); }
+ .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 7px 14px; border-radius: 999px; font-size: 12px; }
+diff --git a/chrome/browser/crb_containers/proxy_ui.cc b/chrome/browser/crb_containers/proxy_ui.cc
+index 9ce38a1206..70d0bfc881 100644
+--- a/chrome/browser/crb_containers/proxy_ui.cc
++++ b/chrome/browser/crb_containers/proxy_ui.cc
+@@ -243,6 +243,28 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+       }
+       return;
+     }
++    if (action == "copy_full_proxy") {
++      if (const auto* id = payload.FindString("id")) {
++        if (auto item = FindSavedProxy(pp, *id)) {
++          const std::string pass = DecryptSecretDpapi(item->proxy_password_dpapi);
++          std::string full;
++          if (item->scheme == "socks5" || item->scheme == "socks4") {
++            full = item->scheme + "://" + item->host + ":" +
++                   std::to_string(item->port);
++          } else {
++            full = item->host + ":" + std::to_string(item->port);
++          }
++          if (!item->proxy_username.empty()) {
++            full += ":" + item->proxy_username + ":" + pass;
++          }
++          if (IsJavascriptAllowed()) {
++            CallJavascriptFunction("window.crbReceiveCopyFullProxy",
++                                   base::Value(full));
++          }
++        }
++      }
++      return;
++    }
+     if (action == "check_all_proxies") {
+       const ProxyPolicy cur = GetProxyPolicy(pp);
+       if (cur.proxy_list.empty()) {
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index c60d1f7581..8275005206 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -45,7 +45,6 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+     </nav>
+ 
+     <main class="content">
+-      <!-- TAB 1: PROXY CHÍNH -->
+       <section id="panel-main" class="panel active">
+         <div class="surface-box ip-card">
+           <div class="ip-top">
+@@ -82,7 +81,6 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+           </button>
+         </div>
+ 
+-        <!-- COLLAPSIBLE ADD PROXY CARD -->
+         <div id="add-card" class="surface-box add-card hidden">
+           <div class="add-card-head">
+             <strong class="sec-title">Thêm máy chủ Proxy</strong>
+@@ -112,7 +110,6 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+           </div>
+         </div>
+ 
+-        <!-- FILTER + CHECK ALL + LIST -->
+         <div class="surface-box list-card">
+           <div class="filter-row">
+             <div class="search-wrap">
+@@ -128,7 +125,6 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+         </div>
+       </section>
+ 
+-      <!-- TAB 2: NGOẠI LỆ -->
+       <section id="panel-exceptions" class="panel">
+         <div class="surface-box form-compact">
+           <strong class="sec-title">Luôn dùng mạng gốc</strong>
+@@ -153,7 +149,6 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+         <button type="button" id="px-ex-save" class="primary-btn full">Lưu danh sách ngoại lệ</button>
+       </section>
+ 
+-      <!-- TAB 3: PROXY CÁC PHIÊN -->
+       <section id="panel-sessions" class="panel">
+         <div class="surface-box">
+           <p class="muted">Mỗi phiên đăng nhập dùng tối đa 1 proxy riêng.</p>
+@@ -163,7 +158,6 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+     </main>
+   </div>
+ 
+-  <!-- MODAL CHI TIẾT PROXY -->
+   <div id="detail-overlay" class="modal-overlay hidden">
+     <div class="modal-card" role="dialog" aria-modal="true">
+       <div class="detail-hero" id="detail-hero">
+@@ -433,7 +427,25 @@ input[type="text"], input[type="password"], select {
+ input[type="text"]:focus, input[type="password"]:focus, select:focus {
+   border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-ring);
+ }
+-select { cursor: pointer; font-weight: 600; }
++select {
++  cursor: pointer;
++  font-weight: 600;
++  appearance: none;
++  -webkit-appearance: none;
++  padding-right: 28px;
++  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
++  background-repeat: no-repeat;
++  background-position: right 8px center;
++  background-size: 13px;
++}
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) select {
++    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
++  }
++}
++:root[data-theme="dark"] select {
++  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
++}
+ 
+ /* Filter + List */
+ .list-card { display: flex; flex-direction: column; gap: 8px; padding: 9px; }
+@@ -590,6 +602,14 @@ select { cursor: pointer; font-weight: 600; }
+ }
+ .detail-foot-right { display: flex; align-items: center; gap: 6px; }
+ .detail-empty-hint { color: var(--muted); font-weight: 500; }
++.copy-full-btn {
++  width: 100%; height: 32px; border: 1px dashed var(--border-input);
++  border-radius: 9px; background: var(--surface); color: var(--blue);
++  font-family: var(--font-ui); font-size: 12px; font-weight: 600;
++  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
++  cursor: pointer; transition: background 120ms ease, border-color 120ms ease;
++}
++.copy-full-btn:hover { background: var(--blue-soft); border-color: var(--blue); }
+ 
+ .spin { animation: crb-spin 0.9s linear infinite; }
+ @keyframes crb-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@@ -762,12 +782,15 @@ function renderDetailModal(item) {
+       `<div class="detail-kv"><span class="detail-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>Tài khoản</span><span class="detail-v ${item.has_auth ? "mono" : "detail-empty-hint"}">${esc(item.has_auth ? (item.username || "Đã cấu hình") : "Không xác thực")}</span></div>` +
+       `<div class="detail-kv"><span class="detail-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z"/><path d="M7 7h.01"/></svg>Nhãn</span><span class="detail-v ${item.label ? "" : "detail-empty-hint"}">${esc(item.label || "Chưa đặt nhãn")}</span></div>` +
+       `<div class="detail-kv"><span class="detail-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>Trạng thái dùng</span><span class="detail-v">${isActive ? '<span class="active-pill">Đang kích hoạt</span>' : '<span class="detail-empty-hint">Dự phòng</span>'}</span></div>` +
+-    `</div>`;
++    `</div>` +
++    `<button type="button" class="copy-full-btn" id="d-copy-full">${copySvg}<span>Sao chép đầy đủ chuỗi proxy</span></button>`;
+ 
+   const cIp = document.getElementById("d-copy-ip");
+   if (cIp) cIp.onclick = () => copyText(item.exit_ip, "IP");
+   const cHost = document.getElementById("d-copy-host");
+   if (cHost) cHost.onclick = () => copyText(hostPort, "máy chủ");
++  const cFull = document.getElementById("d-copy-full");
++  if (cFull) cFull.onclick = () => send("copy_full_proxy", { id: item.id });
+ 
+   const reIco = document.getElementById("detail-recheck-ico");
+   if (reIco) reIco.classList.toggle("spin", isChecking);
+@@ -930,6 +953,10 @@ function render() {
+ 
+ window.crbReceiveProxyState = (next) => { state = next || state; render(); };
+ window.crbToast = (msg) => showToast(msg);
++window.crbReceiveCopyFullProxy = (fullStr) => {
++  if (!fullStr) { showToast("Không lấy được chuỗi proxy"); return; }
++  copyText(fullStr, "chuỗi proxy đầy đủ");
++};
+ window.crbReceiveIpCheck = (res) => {
+   const val = document.getElementById("ip-value");
+   const btn = document.getElementById("px-btn-refresh-ip");
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index a9b07ef0b5..7d2734a52a 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -49,12 +49,11 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+     </nav>
+ 
+     <main class="content">
+-      <!-- TAB 1: PHIÊN -->
+       <section id="panel-sessions" class="panel active">
+         <div class="stats-row">
+-          <div class="stat-card"><strong id="st-total">0</strong><span>phiên</span></div>
+-          <div class="stat-card"><strong id="st-active">0</strong><span>hoạt động</span></div>
+-          <div class="stat-card"><strong id="st-tabs">0</strong><span>tab</span></div>
++          <div class="stat-card stat-sessions"><strong id="st-total">0</strong><span>phiên</span></div>
++          <div class="stat-card stat-active"><strong id="st-active">0</strong><span>hoạt động</span></div>
++          <div class="stat-card stat-tabs"><strong id="st-tabs">0</strong><span>tab</span></div>
+         </div>
+ 
+         <div class="surface-box main-box">
+@@ -87,7 +86,6 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+         </div>
+       </section>
+ 
+-      <!-- TAB 2: QUY TẮC -->
+       <section id="panel-rules" class="panel">
+         <div class="surface-box">
+           <p class="hint">Tự động chọn đúng phiên khi mở một tên miền hoặc hỏi trước khi mở.</p>
+@@ -106,7 +104,6 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+         <div id="rules-list" class="list"></div>
+       </section>
+ 
+-      <!-- TAB 3: KỊCH BẢN (AUTOMATION) -->
+       <section id="panel-workflows" class="panel">
+         <div class="surface-box">
+           <div class="toolbar-row">
+@@ -123,7 +120,6 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+         <div id="workflows-list" class="list"></div>
+       </section>
+ 
+-      <!-- TAB 4: CÀI ĐẶT -->
+       <section id="panel-settings" class="panel">
+         <div class="surface-box setting-list">
+           <label class="setting-row">
+@@ -162,7 +158,6 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+     </main>
+   </div>
+ 
+-  <!-- FULL-PAGE AUTOMATION STUDIO (?view=studio) -->
+   <div id="studio-shell" class="studio hidden">
+     <header class="studio-head">
+       <div class="brand">
+@@ -183,7 +178,6 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+     </header>
+ 
+     <div class="studio-grid">
+-      <!-- Left: Workflow list -->
+       <aside class="studio-col studio-sidebar">
+         <div class="studio-col-head">
+           <strong>Danh sách kịch bản</strong>
+@@ -192,7 +186,6 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+         <div id="st-wf-list" class="studio-wf-list"></div>
+       </aside>
+ 
+-      <!-- Center: Visual Step Pipeline -->
+       <section class="studio-col studio-canvas">
+         <div class="studio-meta-bar">
+           <input id="st-wf-name" type="text" placeholder="Tên kịch bản tự động..." maxlength="48">
+@@ -207,7 +200,6 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+         </div>
+       </section>
+ 
+-      <!-- Right: Step Inspector & Live Log -->
+       <aside class="studio-col studio-inspector">
+         <div class="studio-col-head"><strong>Chi tiết bước</strong></div>
+         <div id="st-inspector-body" class="inspector-body"></div>
+@@ -220,7 +212,6 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+     </div>
+   </div>
+ 
+-  <!-- MODAL TẠO / SỬA PHIÊN -->
+   <div id="modal-overlay" class="modal-overlay hidden">
+     <form id="form-session" class="modal">
+       <div class="modal-head">
+@@ -283,7 +274,6 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+     </form>
+   </div>
+ 
+-  <!-- MODAL THÔNG TIN & XÓA DỮ LIỆU PHIÊN -->
+   <div id="info-overlay" class="modal-overlay hidden">
+     <div class="modal info-modal">
+       <div class="modal-head">
+@@ -300,7 +290,6 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+     </div>
+   </div>
+ 
+-  <!-- MODAL TẠO NHANH KỊCH BẢN (từ popup) -->
+   <div id="wf-modal-overlay" class="modal-overlay hidden">
+     <form id="form-wf-quick" class="modal">
+       <div class="modal-head">
+@@ -490,11 +479,42 @@ body.studio-mode { display: block; overflow: hidden; height: 100vh; }
+ .stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+ .stat-card {
+   background: var(--surface);
+-  border: 1px solid var(--border); border-radius: 12px; padding: 9px 11px;
+-  display: flex; align-items: baseline; gap: 5px; box-shadow: var(--shadow-xs);
++  border: 1px solid var(--border); border-top: 3px solid var(--border);
++  border-radius: 12px; padding: 9px 11px;
++  display: flex; align-items: baseline; justify-content: center; gap: 5px;
++  box-shadow: var(--shadow-xs);
+ }
+-.stat-card strong { font-family: var(--font-display); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+-.stat-card span { font-size: 11.5px; font-weight: 500; color: var(--muted); }
++.stat-card strong { font-family: var(--font-display); font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
++.stat-card span { font-size: 11.5px; font-weight: 600; color: var(--muted); }
++.stat-card.stat-sessions { background: #eff6ff; border-color: #bfdbfe; border-top-color: #2563eb; }
++.stat-card.stat-sessions strong { color: #1d4ed8; }
++.stat-card.stat-sessions span { color: #2563eb; }
++.stat-card.stat-active { background: #ecfdf5; border-color: #a7f3d0; border-top-color: #10b981; }
++.stat-card.stat-active strong { color: #047857; }
++.stat-card.stat-active span { color: #059669; }
++.stat-card.stat-tabs { background: #f5f3ff; border-color: #ddd6fe; border-top-color: #7c3aed; }
++.stat-card.stat-tabs strong { color: #6d28d9; }
++.stat-card.stat-tabs span { color: #7c3aed; }
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .stat-card.stat-sessions { background: rgba(37, 99, 235, 0.14); border-color: rgba(59, 130, 246, 0.34); border-top-color: #3b82f6; }
++  :root:not([data-theme="light"]) .stat-card.stat-sessions strong,
++  :root:not([data-theme="light"]) .stat-card.stat-sessions span { color: #93c5fd; }
++  :root:not([data-theme="light"]) .stat-card.stat-active { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.34); border-top-color: #10b981; }
++  :root:not([data-theme="light"]) .stat-card.stat-active strong,
++  :root:not([data-theme="light"]) .stat-card.stat-active span { color: #6ee7b7; }
++  :root:not([data-theme="light"]) .stat-card.stat-tabs { background: rgba(124, 58, 237, 0.15); border-color: rgba(139, 92, 246, 0.35); border-top-color: #8b5cf6; }
++  :root:not([data-theme="light"]) .stat-card.stat-tabs strong,
++  :root:not([data-theme="light"]) .stat-card.stat-tabs span { color: #c4b5fd; }
++}
++:root[data-theme="dark"] .stat-card.stat-sessions { background: rgba(37, 99, 235, 0.14); border-color: rgba(59, 130, 246, 0.34); border-top-color: #3b82f6; }
++:root[data-theme="dark"] .stat-card.stat-sessions strong,
++:root[data-theme="dark"] .stat-card.stat-sessions span { color: #93c5fd; }
++:root[data-theme="dark"] .stat-card.stat-active { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.34); border-top-color: #10b981; }
++:root[data-theme="dark"] .stat-card.stat-active strong,
++:root[data-theme="dark"] .stat-card.stat-active span { color: #6ee7b7; }
++:root[data-theme="dark"] .stat-card.stat-tabs { background: rgba(124, 58, 237, 0.15); border-color: rgba(139, 92, 246, 0.35); border-top-color: #8b5cf6; }
++:root[data-theme="dark"] .stat-card.stat-tabs strong,
++:root[data-theme="dark"] .stat-card.stat-tabs span { color: #c4b5fd; }
+ 
+ .surface-box {
+   background: var(--surface);
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index 09de18bc6f..4c9cefba02 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -264,7 +264,6 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+     </div>
+   </header>
+ 
+-  <!-- SIGNED OUT: Enter passphrase FIRST, then choose Google OR GitHub -->
+   <section id="view-signed-out" class="card accent-blue">
+     <h2 class="choose-title">Đăng nhập &amp; Đồng bộ</h2>
+     <p class="choose-sub">Nhập mật khẩu bảo vệ dữ liệu, sau đó chọn 1 phương thức đồng bộ.</p>
+@@ -323,7 +322,6 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+     <div id="login-status" class="status hidden"></div>
+   </section>
+ 
+-  <!-- SIGNED IN: Active single provider (Google OR GitHub) -->
+   <section id="view-signed-in" class="card accent-green hidden">
+     <div class="account-hero">
+       <div class="account-id">
+diff --git a/chrome/browser/glic/public/glic_enabling.cc b/chrome/browser/glic/public/glic_enabling.cc
+index 528dc3c745..efa6b7626e 100644
+--- a/chrome/browser/glic/public/glic_enabling.cc
++++ b/chrome/browser/glic/public/glic_enabling.cc
+@@ -797,50 +797,22 @@ void GlicEnabling::RecordProfileEnablementMetrics(
+ }
+ 
+ bool GlicEnabling::ProfileEnablement::IsProfileEligible() const {
+-  return feature_enabled && is_regular_profile;
++  return false;
+ }
+ 
+ bool GlicEnabling::ProfileEnablement::IsEnabled() const {
+-  bool base_checks = IsProfileEligible() && is_rolled_out &&
+-                     primary_account_is_capable && !DisallowedByAdmin() &&
+-                     allowed_by_remote_other;
+-
+-  if (!base_checks) {
+-    return false;
+-  }
+-
+-  return allowed_by_country_filter && allowed_by_locale_filter;
++  return false;
+ }
+ 
+ bool GlicEnabling::ProfileEnablement::IsEnabledAndConsented() const {
+-  return IsEnabled() && fre_is_consented;
++  return false;
+ }
+ 
+ bool GlicEnabling::ProfileEnablement::ShouldShowSettingsPage() const {
+-  const bool show_ai_settings_for_testing = base::FeatureList::IsEnabled(
+-      optimization_guide::features::kAiSettingsPageForceAvailable);
+-
+-  // If the feature is disabled by enterprise policy, the settings page
+-  // should be shown (it will be shown in a policy-disabled state) only if
+-  // all other non-enterprise conditions are met: the account has all
+-  // appropriate permissions and has previously completed the FRE before the
+-  // policy went into effect. The settings page should also be shown if the
+-  // settings testing flag is enabled.
+-  return show_ai_settings_for_testing ||
+-         (IsProfileEligible() && is_rolled_out && primary_account_is_capable &&
+-          allowed_by_remote_other && fre_is_consented);
++  return false;
+ }
+ 
+ bool GlicEnabling::ProfileEnablement::ShouldShowGlicButton() const {
+-  if (!feature_flag_enabled) {
+-    return false;
+-  }
+-  if (IsEnabled()) {
+-    return true;
+-  }
+-  if (anchor_entrypoint_override_active) {
+-    return !DisallowedByAdmin() && is_rolled_out;
+-  }
+   return false;
+ }
+ 
+@@ -1039,31 +1011,8 @@ bool GlicEnabling::IsLikelyDogfoodClient() {
+ 
+ // static
+ bool GlicEnabling::IsProfileEligible(Profile* profile) {
+-  if (g_bypass_enablement_checks_for_testing) {
+-    return true;
+-  }
+-
+-  // Glic is supported only in regular profiles (i.e. disabled in incognito,
+-  // guest, system profile, etc.).
+-  if (!profile || !profile->IsRegularProfile()) {
+-    return false;
+-  }
+-
+-#if BUILDFLAG(IS_CHROMEOS)
+-  if (!IsChromeOSProfileEligible(profile)) {
+-    return false;
+-  }
+-#endif  // BUILDFLAG(IS_CHROMEOS)
+-
+-  bool global_criteria = IsEnabledByGlobalCriteria();
+-  bool consented = HasConsentedForProfile(profile);
+-
+-  // A profile is eligible if global criteria are met OR if the user previously
+-  // onboarded and the anchor override is active (to keep the entry point
+-  // visible for error states).
+-  return global_criteria ||
+-         IsAnchoredButIneligible(global_criteria,
+-                                 IsAnchorable(profile, consented));
++  (void)profile;
++  return false;
+ }
+ 
+ // static
+@@ -1116,7 +1065,8 @@ void GlicEnabling::RecordProfileIneligibilityMetricsAtStartup(
+ 
+ // static
+ bool GlicEnabling::IsEnabledForProfile(Profile* profile) {
+-  return EnablementForProfile(profile).IsEnabled();
++  (void)profile;
++  return false;
+ }
+ 
+ // static
+diff --git a/chrome/browser/ui/lens/lens_overlay_entry_point_controller.cc b/chrome/browser/ui/lens/lens_overlay_entry_point_controller.cc
+index 952d76c426..86932c273e 100644
+--- a/chrome/browser/ui/lens/lens_overlay_entry_point_controller.cc
++++ b/chrome/browser/ui/lens/lens_overlay_entry_point_controller.cc
+@@ -82,39 +82,8 @@ LensOverlayEntryPointController* LensOverlayEntryPointController::From(
+ 
+ // static
+ bool LensOverlayEntryPointController::IsEnabledOnInit(Profile* profile) {
+-  // Feature is disabled via finch.
+-  if (!lens::features::IsLensOverlayEnabled()) {
+-    return false;
+-  }
+-
+-  // If Lens in contextual is enabled, the enterprise policy check is done
+-  // in the contextual search service for the `SearchContentSharing` policy.
+-  const PrefService* pref_service = profile->GetPrefs();
+-  if (contextual_tasks::GetEnableLensInContextualTasks()) {
+-    if (!contextual_search::ContextualSearchService::IsContextSharingEnabled(
+-            pref_service)) {
+-      return false;
+-    }
+-  } else {
+-    // Lens Overlay is disabled via the enterprise policy.
+-    lens::prefs::LensOverlaySettingsPolicyValue policy_value =
+-        static_cast<lens::prefs::LensOverlaySettingsPolicyValue>(
+-            pref_service->GetInteger(lens::prefs::kLensOverlaySettings));
+-    if (policy_value ==
+-        lens::prefs::LensOverlaySettingsPolicyValue::kDisabled) {
+-      return false;
+-    }
+-  }
+-
+-  // Lens Overlay is only enabled if the user's default search engine is Google.
+-  if (lens::features::IsLensOverlayGoogleDseRequired() &&
+-      !search::DefaultSearchProviderIsGoogle(profile)) {
+-    return false;
+-  }
+-
+-  // Finally, only enable the overlay if user meets our minimum RAM requirement.
+-  static int phys_mem_mb = base::SysInfo::AmountOfTotalPhysicalMemory().InMiB();
+-  return phys_mem_mb > lens::features::GetLensOverlayMinRamMb();
++  (void)profile;
++  return false;
+ }
+ 
+ LensOverlayEntryPointController::LensOverlayEntryPointController(
+@@ -174,29 +143,7 @@ void LensOverlayEntryPointController::Initialize(
+ LensOverlayEntryPointController::~LensOverlayEntryPointController() = default;
+ 
+ bool LensOverlayEntryPointController::IsEnabled() const {
+-  // This class is initialized if and only if it is subscribed.
+-  if (!fullscreen_subscription_) {
+-    return false;
+-  }
+-
+-  if (!IsEnabledOnInit(browser_window_interface_->GetProfile())) {
+-    return false;
+-  }
+-
+-  // Disable in fullscreen without top-chrome.
+-  if (!lens::features::GetLensOverlayEnableInFullscreen()) {
+-    auto* const exclusive_access_manager =
+-        ExclusiveAccessManager::From(browser_window_interface_);
+-    if (exclusive_access_manager &&
+-        exclusive_access_manager->context()->IsFullscreen() &&
+-        (!browser_window_interface_->IsTabStripVisible() ||
+-         exclusive_access_manager->fullscreen_controller()
+-             ->IsWindowFullscreenForTabOrPending())) {
+-      return false;
+-    }
+-  }
+-
+-  return true;
++  return false;
+ }
+ 
+ bool LensOverlayEntryPointController::AreVisible() const {
+diff --git a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+index 4ba206114e..4ef8adde26 100644
+--- a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
++++ b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+@@ -849,7 +849,6 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+                              DisplayType::kRow);
+             tools_item->AddChild(std::move(sub));
+           };
+-          add_tool(u"Trang chủ", "chrome://crb-home/", vector_icons::kHomeIcon);
+           add_tool(u"Đồng bộ && Sao lưu", "chrome://crb-sync/",
+                    features::IsRoundedIconsEnabled()
+                        ? vector_icons::kCloudUploadIcon
+@@ -1066,47 +1065,11 @@ void ActionAppMenuManager::AddToolsAndActionsActions(
+ 
+         Profile* profile = browser_window_interface_->GetProfile();
+ 
+-        if (glic::GlicEnabling::IsEnabledForProfile(profile)) {
+-          section.AddAction(
+-              kActionOpenGlic,
+-              {.new_badge_feature = &features::kGlicAppMenuNewBadge});
+-        }
+-
+         if (ttc::TtcKeyedService* service = ttc::TtcKeyedService::Get(profile);
+             service && service->IsEnabled()) {
+           section.AddAction(kActionShowTtcMenu);
+         }
+ 
+-        if (auto* controller = lens::LensOverlayEntryPointController::From(
+-                browser_window_interface_);
+-            controller && controller->IsEnabled()) {
+-          const bool show_ask_google =
+-              contextual_tasks::ShouldShowAskGoogleContextMenu(profile);
+-          const bool use_submenu =
+-              contextual_tasks::ShouldUseContextualTasksContextMenuSubmenu(
+-                  profile);
+-          auto add_items = [show_ask_google](AppMenuBuilder& target) {
+-            if (show_ask_google) {
+-              target.AddAction(
+-                  kActionAskGoogleAboutThisPageFromAppMenu,
+-                  {.new_badge_feature =
+-                       &contextual_tasks::kContextualTasksUpdatedEntryPoints,
+-                   .element_id = AppMenuModel::kAskGoogleAboutThisPageItem});
+-            }
+-            target.AddAction(
+-                kActionShowLensOverlayFromAppMenu,
+-                {.new_badge_feature = &lens::features::kLensOverlay,
+-                 .element_id = AppMenuModel::kShowLensOverlay});
+-          };
+-          if (use_submenu) {
+-            section.AddSubmenu(
+-                kActionContextualTasksSubmenu, add_items,
+-                {.element_id = AppMenuModel::kContextualTasksSubmenuItem});
+-          } else {
+-            add_items(section);
+-          }
+-        }
+-
+         section.AddAction(kActionShowTranslate);
+ 
+         section.AddSubmenu(kActionFindAndEditSubmenu, [](AppMenuBuilder& sub) {
+diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui/webui/settings/settings_ui.cc
+index 8b71e2d226..059cd1b89c 100644
+--- a/chrome/browser/ui/webui/settings/settings_ui.cc
++++ b/chrome/browser/ui/webui/settings/settings_ui.cc
+@@ -601,17 +601,16 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
+   bool glic_disallowed_by_admin = glic_enablement.DisallowedByAdmin();
+ 
+   if (glic_enablement.IsProfileEligible()) {
+-    AddSettingsPageUIHandler(std::make_unique<GlicHandler>());
+-
+-    auto* glic_service = glic::GlicKeyedService::Get(profile);
+-    CHECK(glic_service);
+-
+-    // `this` unretained because the subscription is owned by this and will
+-    // unregister the callback on destruction.
+-    glic_settings_state_subscription_ =
+-        glic_service->enabling().RegisterOnShowSettingsPageChanged(
+-            base::BindRepeating(&SettingsUI::UpdateAiSettingsSection,
+-                                base::Unretained(this)));
++    if (auto* glic_service = glic::GlicKeyedService::Get(profile)) {
++      AddSettingsPageUIHandler(std::make_unique<GlicHandler>());
++
++      // `this` unretained because the subscription is owned by this and will
++      // unregister the callback on destruction.
++      glic_settings_state_subscription_ =
++          glic_service->enabling().RegisterOnShowSettingsPageChanged(
++              base::BindRepeating(&SettingsUI::UpdateAiSettingsSection,
++                                  base::Unretained(this)));
++    }
+   }
+ 
+   html_source->AddString("aiSettingsSection", ai_settings_section);
+@@ -689,11 +688,9 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
+   // Within the AI subpage are separate sections for Glic, for GEIC, and for all
+   // other AI features. The visibility of these is separately controlled, but
+   // we want to show the subpage if any of them are enabled.
+-  html_source->AddBoolean("showAiPage", !ai_settings_section.empty() ||
+-                                            show_ai_features_section ||
+-                                            enable_ai_mode_search);
+-  html_source->AddBoolean("showAiPageAiFeatureSection",
+-                          show_ai_features_section);
++  (void)show_ai_features_section;
++  html_source->AddBoolean("showAiPage", false);
++  html_source->AddBoolean("showAiPageAiFeatureSection", false);
+ 
+   html_source->AddBoolean("replaceSyncPromosWithSignInPromos",
+                           syncer::IsReplaceSyncPromosWithSignInPromosEnabled());
+@@ -982,12 +979,11 @@ void SettingsUI::UpdateAiSettingsSection() {
+   std::string_view ai_settings_section =
+       GetAiSettingsSection(profile, enablement);
+ 
++  (void)ai_settings_section;
+   base::DictValue update;
+-  update.Set("aiSettingsSection", ai_settings_section);
+-  update.Set("glicDisallowedByAdmin", enablement.DisallowedByAdmin());
+-  if (!ai_settings_section.empty()) {
+-    update.Set("showAiPage", true);
+-  }
++  update.Set("aiSettingsSection", "");
++  update.Set("glicDisallowedByAdmin", true);
++  update.Set("showAiPage", false);
+ 
+   content::WebUIDataSource::Update(
+       web_ui()->GetWebContents()->GetBrowserContext(),
+-- 
+2.55.0.windows.3
+
