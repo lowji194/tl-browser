@@ -1,0 +1,543 @@
+From 8d7f2be30b63d3f445cf0a73527cc4d5e75e6659 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 22:40:53 +0700
+Subject: [PATCH] =?UTF-8?q?crb:=20add=20C=E1=BB=91c=20C=E1=BB=91c-style=20?=
+ =?UTF-8?q?Privacy=20&=20Video=20URL=20bar=20icons,=20remove=20ext=20manag?=
+ =?UTF-8?q?er=20profiles=20tab?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../browser/crb_containers/ext_manager_ui.cc  | 176 +-----------------
+ .../views/app_menu/action_app_menu_manager.cc |   2 +-
+ .../extensions/extensions_toolbar_desktop.cc  |   3 +
+ .../views/location_bar/location_bar_view.cc   | 167 ++++++++++++++++-
+ .../ui/views/location_bar/location_bar_view.h |   4 +
+ 5 files changed, 169 insertions(+), 183 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/ext_manager_ui.cc b/chrome/browser/crb_containers/ext_manager_ui.cc
+index 74f66f5d00..dddd436ccc 100644
+--- a/chrome/browser/crb_containers/ext_manager_ui.cc
++++ b/chrome/browser/crb_containers/ext_manager_ui.cc
+@@ -79,19 +79,12 @@ inline constexpr char kExtMgrHtml[] = R"HTML(<!doctype html>
+       </div>
+     </header>
+ 
+-    <nav class="seg">
+-      <button type="button" class="seg-btn active" data-tab="exts">Tiện ích <span id="tab-count">0/0</span></button>
+-      <button type="button" class="seg-btn" data-tab="profiles">Hồ sơ</button>
+-    </nav>
+-
+     <section class="pane active" id="pane-exts">
+       <div class="search-wrap">
+         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+         <input type="text" id="search" placeholder="Tìm tiện ích..." autocomplete="off">
+       </div>
+ 
+-      <div class="chips" id="profile-chips"></div>
+-
+       <div class="summary">
+         <span id="sum-text">Đang bật 0/0</span>
+         <label class="master-lbl">
+@@ -103,17 +96,6 @@ inline constexpr char kExtMgrHtml[] = R"HTML(<!doctype html>
+       <div class="list" id="ext-list"></div>
+     </section>
+ 
+-    <section class="pane" id="pane-profiles">
+-      <div class="prof-form">
+-        <input type="text" id="pf-name" placeholder="Tên hồ sơ (vd: Làm việc, Xem phim)" autocomplete="off">
+-        <input type="text" id="pf-domains" placeholder="Tự áp dụng cho tên miền (vd: facebook.com, github.com)" autocomplete="off">
+-        <div class="pf-sub">Chọn tiện ích bật trong hồ sơ này:</div>
+-        <div class="pf-checks" id="pf-checks"></div>
+-        <button type="button" class="btn-primary" id="pf-save">Lưu hồ sơ</button>
+-      </div>
+-      <div class="pf-list" id="pf-list"></div>
+-    </section>
+-
+     <footer class="foot">
+       <button type="button" class="foot-link" id="foot-manage">Mở quản lý tiện ích đầy đủ</button>
+     </footer>
+@@ -135,23 +117,11 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+ .brand small { display: block; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 1px; }
+ .ib { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+ .ib:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft, rgba(37,99,235,0.1)); }
+-.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px 12px 6px; background: var(--surface); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+-.seg-btn { height: 32px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--muted); font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+-.seg-btn span { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--surface-subtle); font-variant-numeric: tabular-nums; }
+-.seg-btn.active { background: var(--surface-subtle); border-color: var(--border); color: var(--accent); }
+-.seg-btn.active span { background: rgba(37,99,235,0.14); color: var(--accent); }
+-.pane { display: none; flex-direction: column; flex: 1; min-height: 0; padding: 10px 12px 6px; gap: 8px; overflow: hidden; }
+-.pane.active { display: flex; }
++.pane { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 11px 12px 6px; gap: 9px; overflow: hidden; }
+ .search-wrap { position: relative; flex-shrink: 0; }
+ .search-wrap svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+ .search-wrap input { width: 100%; height: 34px; border: 1px solid var(--border-input); border-radius: 9px; padding: 0 11px 0 32px; background: var(--surface-solid); color: var(--text); font-family: inherit; font-size: 12.5px; outline: none; }
+ .search-wrap input:focus { border-color: var(--accent); }
+-.chips { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; flex-shrink: 0; scrollbar-width: none; }
+-.chips::-webkit-scrollbar { display: none; }
+-.chip { height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-family: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+-.chip.active { background: var(--text); border-color: var(--text); color: var(--surface); }
+-.chip.add { border-style: dashed; color: var(--muted); }
+-.chip.add:hover { color: var(--accent); border-color: var(--accent); }
+ .summary { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--muted); padding: 2px 2px 4px; flex-shrink: 0; }
+ .master-lbl { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: var(--text); font-weight: 600; }
+ .list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; scrollbar-width: thin; }
+@@ -176,21 +146,6 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+ .switch input:checked + .slider { background: var(--accent); }
+ .switch input:checked + .slider::before { transform: translateX(15px); }
+ .switch input:disabled + .slider { opacity: 0.45; cursor: not-allowed; }
+-.prof-form { display: flex; flex-direction: column; gap: 7px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; flex-shrink: 0; }
+-.prof-form input[type="text"] { height: 32px; border: 1px solid var(--border-input); border-radius: 7px; padding: 0 9px; background: var(--surface-solid); color: var(--text); font-family: inherit; font-size: 12px; outline: none; }
+-.pf-sub { font-size: 11px; font-weight: 600; color: var(--muted); }
+-.pf-checks { max-height: 110px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+-.pf-chk { display: flex; align-items: center; gap: 7px; font-size: 12px; cursor: pointer; }
+-.btn-primary { height: 32px; border: none; border-radius: 8px; background: var(--accent); color: #fff; font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+-.btn-primary:hover { background: var(--accent-hover); }
+-.pf-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; }
+-.pf-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+-.pf-card strong { font-size: 12.5px; display: block; }
+-.pf-card small { font-size: 11px; color: var(--muted); display: block; margin-top: 2px; }
+-.pf-acts { display: flex; gap: 5px; }
+-.pf-acts button { height: 26px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--text); font-family: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+-.pf-acts button.apply { background: var(--accent); border-color: var(--accent); color: #fff; }
+-.pf-acts button.del { color: #dc2626; border-color: rgba(220,38,38,0.3); }
+ .foot { padding: 8px 12px; background: var(--surface); border-top: 1px solid var(--border); flex-shrink: 0; text-align: center; }
+ .foot-link { border: none; background: transparent; color: var(--accent); font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; padding: 3px 8px; border-radius: 6px; }
+ .foot-link:hover { background: rgba(37,99,235,0.1); }
+@@ -206,8 +161,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+ inline constexpr char kExtMgrJs[] = R"JS(
+ const ICON_PIN = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
+ const ICON_MORE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
+-let state = { extensions: [], profiles: [] };
+-let activeProfileId = '';
++let state = { extensions: [] };
+ let searchQ = '';
+ const menu = document.getElementById('ctx-menu');
+ 
+@@ -219,14 +173,6 @@ function applyTheme(t) {
+ function closeMenu() { menu.classList.remove('open'); }
+ document.addEventListener('click', closeMenu);
+ 
+-function switchTab(name) {
+-  for (const b of document.querySelectorAll('.seg-btn')) b.classList.toggle('active', b.dataset.tab === name);
+-  document.getElementById('pane-exts').classList.toggle('active', name === 'exts');
+-  document.getElementById('pane-profiles').classList.toggle('active', name === 'profiles');
+-  if (name === 'profiles') renderProfiles();
+-}
+-for (const b of document.querySelectorAll('.seg-btn')) b.onclick = () => switchTab(b.dataset.tab);
+-
+ function openRowMenu(btn, ext) {
+   const r = btn.getBoundingClientRect();
+   menu.innerHTML = '';
+@@ -263,29 +209,12 @@ function renderExtensions() {
+   const enabledCount = exts.filter(e => e.enabled).length;
+   const userExts = exts.filter(e => !e.builtin);
+   const allUserOn = userExts.length > 0 && userExts.every(e => e.enabled);
+-  document.getElementById('tab-count').textContent = `${enabledCount}/${exts.length}`;
+   document.getElementById('hdr-sub').textContent = `${enabledCount} đang bật trên ${exts.length} tiện ích`;
+   document.getElementById('sum-text').textContent = `Đang bật ${enabledCount}/${exts.length}`;
+   const chkAll = document.getElementById('chk-all');
+   chkAll.checked = allUserOn;
+   chkAll.disabled = userExts.length === 0;
+ 
+-  const chips = document.getElementById('profile-chips');
+-  chips.innerHTML = '';
+-  const mkChip = (label, active, cls, fn) => {
+-    const c = document.createElement('button');
+-    c.type = 'button'; c.className = 'chip' + (active ? ' active' : '') + (cls ? ' ' + cls : '');
+-    c.textContent = label; c.onclick = fn; chips.appendChild(c);
+-  };
+-  mkChip('Tất cả', activeProfileId === '', '', () => { activeProfileId = ''; renderExtensions(); });
+-  for (const p of (state.profiles || [])) {
+-    mkChip(p.name, activeProfileId === p.id, '', () => {
+-      activeProfileId = p.id;
+-      send('apply_profile', { id: p.id });
+-    });
+-  }
+-  mkChip('+ Hồ sơ mới', false, 'add', () => switchTab('profiles'));
+-
+   const q = searchQ.toLowerCase();
+   const filtered = exts.filter(e => !q || e.name.toLowerCase().includes(q));
+   const list = document.getElementById('ext-list');
+@@ -337,61 +266,17 @@ function renderExtensions() {
+   }
+ }
+ 
+-function renderProfiles() {
+-  const checks = document.getElementById('pf-checks');
+-  checks.innerHTML = '';
+-  for (const ext of (state.extensions || []).filter(e => !e.builtin)) {
+-    const l = document.createElement('label'); l.className = 'pf-chk';
+-    const c = document.createElement('input'); c.type = 'checkbox'; c.value = ext.id; c.checked = ext.enabled;
+-    l.appendChild(c); l.appendChild(document.createTextNode(ext.name));
+-    checks.appendChild(l);
+-  }
+-  const pfList = document.getElementById('pf-list');
+-  pfList.innerHTML = '';
+-  const profs = state.profiles || [];
+-  if (!profs.length) {
+-    pfList.innerHTML = '<div class="empty">Chưa có hồ sơ nào. Tạo hồ sơ để bật nhanh nhóm tiện ích theo công việc hoặc tên miền.</div>';
+-    return;
+-  }
+-  for (const p of profs) {
+-    const card = document.createElement('div'); card.className = 'pf-card';
+-    const left = document.createElement('div');
+-    const st = document.createElement('strong'); st.textContent = p.name;
+-    const sm = document.createElement('small');
+-    sm.textContent = `${(p.extension_ids || []).length} tiện ích` + ((p.domains || []).length ? ` • ${p.domains.join(', ')}` : '');
+-    left.appendChild(st); left.appendChild(sm);
+-    const acts = document.createElement('div'); acts.className = 'pf-acts';
+-    const bAp = document.createElement('button'); bAp.type = 'button'; bAp.className = 'apply'; bAp.textContent = 'Áp dụng';
+-    bAp.onclick = () => { activeProfileId = p.id; send('apply_profile', { id: p.id }); switchTab('exts'); };
+-    const bDl = document.createElement('button'); bDl.type = 'button'; bDl.className = 'del'; bDl.textContent = 'Xóa';
+-    bDl.onclick = () => send('delete_profile', { id: p.id });
+-    acts.appendChild(bAp); acts.appendChild(bDl);
+-    card.appendChild(left); card.appendChild(acts);
+-    pfList.appendChild(card);
+-  }
+-}
+-
+ window.crbReceiveExtState = (s) => {
+   if (!s) return;
+   state = s;
+   applyTheme(s.theme || 'auto');
+   renderExtensions();
+-  if (document.getElementById('pane-profiles').classList.contains('active')) renderProfiles();
+ };
+ 
+ document.getElementById('search').oninput = (e) => { searchQ = (e.target.value || '').trim(); renderExtensions(); };
+ document.getElementById('chk-all').onchange = (e) => send('toggle_all', { enabled: e.target.checked });
+ document.getElementById('btn-open-all').onclick = () => send('open_url', { url: 'chrome://extensions/' });
+ document.getElementById('foot-manage').onclick = () => send('open_url', { url: 'chrome://extensions/' });
+-document.getElementById('pf-save').onclick = () => {
+-  const name = (document.getElementById('pf-name').value || '').trim();
+-  if (!name) return;
+-  const doms = (document.getElementById('pf-domains').value || '').split(',').map(x => x.trim()).filter(Boolean);
+-  const ids = [...document.querySelectorAll('#pf-checks input:checked')].map(i => i.value);
+-  send('save_profile', { name, domains: doms, extension_ids: ids });
+-  document.getElementById('pf-name').value = '';
+-  document.getElementById('pf-domains').value = '';
+-};
+ send('get_state');
+ )JS";
+ 
+@@ -489,24 +374,9 @@ class ExtManagerMessageHandler : public content::WebUIMessageHandler {
+       }
+     }
+ 
+-    base::ListValue prof_list;
+-    for (const auto& p : GetExtProfiles(profile->GetPath())) {
+-      base::DictValue pd;
+-      pd.Set("id", p.id);
+-      pd.Set("name", p.name);
+-      base::ListValue ids;
+-      for (const auto& id : p.extension_ids) ids.Append(id);
+-      pd.Set("extension_ids", std::move(ids));
+-      base::ListValue doms;
+-      for (const auto& dm : p.domains) doms.Append(dm);
+-      pd.Set("domains", std::move(doms));
+-      prof_list.Append(std::move(pd));
+-    }
+-
+     base::DictValue out;
+     out.Set("theme", cfg.theme);
+     out.Set("extensions", std::move(ext_list));
+-    out.Set("profiles", std::move(prof_list));
+     CallJavascriptFunction("window.crbReceiveExtState",
+                            base::Value(std::move(out)));
+   }
+@@ -561,48 +431,6 @@ class ExtManagerMessageHandler : public content::WebUIMessageHandler {
+         registrar->UninstallExtension(
+             *id, extensions::UNINSTALL_REASON_USER_INITIATED, nullptr);
+       }
+-    } else if (action == "save_profile") {
+-      ExtProfile ep;
+-      if (const auto* nm = p.FindString("name")) ep.name = *nm;
+-      if (const auto* ids = p.FindList("extension_ids")) {
+-        for (const auto& v : *ids) {
+-          if (v.is_string()) ep.extension_ids.push_back(v.GetString());
+-        }
+-      }
+-      if (const auto* doms = p.FindList("domains")) {
+-        for (const auto& v : *doms) {
+-          if (v.is_string()) ep.domains.push_back(v.GetString());
+-        }
+-      }
+-      if (!ep.name.empty()) SaveExtProfile(profile->GetPath(), ep);
+-    } else if (action == "delete_profile") {
+-      if (const auto* id = p.FindString("id")) {
+-        DeleteExtProfile(profile->GetPath(), *id);
+-      }
+-    } else if (action == "apply_profile" && registrar && registry) {
+-      const auto* id = p.FindString("id");
+-      if (id) {
+-        for (const auto& prof : GetExtProfiles(profile->GetPath())) {
+-          if (prof.id != *id) continue;
+-          std::set<std::string> keep(prof.extension_ids.begin(),
+-                                     prof.extension_ids.end());
+-          const extensions::ExtensionSet all =
+-              registry->GenerateInstalledExtensionsSet();
+-          for (const auto& ext : all) {
+-            if (!ext ||
+-                extensions::Manifest::IsComponentLocation(ext->location())) {
+-              continue;
+-            }
+-            if (keep.contains(ext->id())) {
+-              registrar->EnableExtension(ext->id());
+-            } else {
+-              registrar->DisableExtension(
+-                  ext->id(), {extensions::disable_reason::DISABLE_USER_ACTION});
+-            }
+-          }
+-          break;
+-        }
+-      }
+     } else if (action == "open_url") {
+       if (const auto* u = p.FindString("url")) {
+         const GURL target(*u);
+diff --git a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+index 852ec59977..88c77a4d7b 100644
+--- a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
++++ b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+@@ -861,7 +861,7 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+           add_tool(u"Quản lý Cookie", "chrome://crb-cookies/",
+                    vector_icons::kCookieIcon, 820, 560);
+           add_tool(u"Quyền riêng tư && Tiện ích", "chrome://crb-shield/",
+-                   kPrivacyTipIcon, 780, 500);
++                   kPrivacyTipIcon, 796, 528);
+           add_tool(u"Quản lý bộ nhớ", "chrome://crb-memory/", kSpeedIcon, 780,
+                    540);
+           add_tool(u"Điều khiển && MCP", "chrome://crb-mcp/",
+diff --git a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
+index 462ab5bd50..ae97ac6079 100644
+--- a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
++++ b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
+@@ -629,6 +629,9 @@ bool ExtensionsToolbarDesktop::IsVisible() const {
+ 
+ bool ExtensionsToolbarDesktop::IsActionVisibleOnToolbar(
+     const std::string& action_id) const {
++  if (action_id == "kfcgagcfelbicgdbdgjbgfdoahajccbb") {
++    return ShouldForceVisibility(action_id);
++  }
+   return model_->IsActionPinned(action_id) || ShouldForceVisibility(action_id);
+ }
+ 
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index ad0b6caf72..a414b9daa4 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -3,7 +3,15 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
++#include "chrome/browser/crb_containers/ext_manager_ui.h"
+ #include "chrome/browser/crb_containers/session_chip_view.h"
++#include "chrome/browser/ui/views/extensions/extension_popup.h"
++#include "chrome/browser/extensions/extension_view_host.h"
++#include "chrome/browser/extensions/extension_view_host_factory.h"
++#include "extensions/browser/extension_registry.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/paint_vector_icon.h"
++#include "ui/views/controls/button/button.h"
+ 
+ #include <algorithm>
+ #include <memory>
+@@ -205,6 +213,127 @@ bool CanHostWebUIOmnibox(BrowserWindowInterface* browser, bool is_popup_mode) {
+   return !web_app::AppBrowserController::IsWebApp(browser) &&
+          browser->GetType() != BrowserWindowInterface::Type::TYPE_DEVTOOLS;
+ }
++
++inline constexpr char kCrbStreamflowExtId[] =
++    "kfcgagcfelbicgdbdgjbgfdoahajccbb";
++
++class CrbOmniboxIconButton : public views::Button {
++  METADATA_HEADER(CrbOmniboxIconButton, views::Button)
++
++ public:
++  enum class Kind { kPrivacyShield, kVideoDownload };
++
++  CrbOmniboxIconButton(BrowserWindowInterface* browser,
++                       Profile* profile,
++                       Kind kind)
++      : views::Button(base::BindRepeating(&CrbOmniboxIconButton::OnPressed,
++                                          base::Unretained(this))),
++        browser_(browser),
++        profile_(profile),
++        kind_(kind) {
++    SetPreferredSize(gfx::Size(28, 24));
++    SetTooltipText(kind_ == Kind::kPrivacyShield
++                       ? u"Quyền riêng tư & Tiện ích"
++                       : u"Tải Video Nhanh");
++    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
++    views::InstallCircleHighlightPathGenerator(this);
++  }
++
++  ~CrbOmniboxIconButton() override = default;
++
++ protected:
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    const gfx::RectF bounds(GetLocalBounds());
++    const gfx::PointF center = bounds.CenterPoint();
++
++    // Subtle hover/pressed pill backdrop.
++    if (GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) {
++      cc::PaintFlags bg;
++      bg.setAntiAlias(true);
++      bg.setColor(GetState() == STATE_PRESSED
++                      ? SkColorSetA(SK_ColorGRAY, 64)
++                      : SkColorSetA(SK_ColorGRAY, 38));
++      canvas->DrawCircle(center, 12.0f, bg);
++    }
++
++    if (kind_ == Kind::kPrivacyShield) {
++      SkColor fg = SkColorSetRGB(71, 85, 105);
++      if (const auto* cp = GetColorProvider()) {
++        fg = cp->GetColor(kColorOmniboxActionIcon);
++      }
++      const gfx::ImageSkia img =
++          gfx::CreateVectorIcon(kPrivacyTipIcon, 17, fg);
++      canvas->DrawImageInt(img,
++                           static_cast<int>(center.x() - img.width() / 2.0f),
++                           static_cast<int>(center.y() - img.height() / 2.0f));
++      return;
++    }
++
++    // Crisp teal circular download arrow (Cốc Cốc style).
++    cc::PaintFlags circle;
++    circle.setAntiAlias(true);
++    circle.setColor(GetState() == STATE_HOVERED ? SkColorSetRGB(13, 148, 136)
++                                                : SkColorSetRGB(15, 118, 110));
++    canvas->DrawCircle(center, 9.5f, circle);
++
++    cc::PaintFlags arrow;
++    arrow.setAntiAlias(true);
++    arrow.setStyle(cc::PaintFlags::kStroke_Style);
++    arrow.setStrokeWidth(1.9f);
++    arrow.setStrokeCap(cc::PaintFlags::kRound_Cap);
++    arrow.setStrokeJoin(cc::PaintFlags::kRound_Join);
++    arrow.setColor(SK_ColorWHITE);
++
++    const float cx = center.x();
++    const float cy = center.y();
++    canvas->DrawLine(gfx::PointF(cx, cy - 4.2f), gfx::PointF(cx, cy + 3.2f),
++                     arrow);
++    canvas->DrawLine(gfx::PointF(cx - 3.6f, cy + 0.1f),
++                     gfx::PointF(cx, cy + 3.6f), arrow);
++    canvas->DrawLine(gfx::PointF(cx + 3.6f, cy + 0.1f),
++                     gfx::PointF(cx, cy + 3.6f), arrow);
++  }
++
++  void StateChanged(ButtonState old_state) override {
++    views::Button::StateChanged(old_state);
++    SchedulePaint();
++  }
++
++ private:
++  void OnPressed() {
++    if (!browser_ || !profile_) {
++      return;
++    }
++    if (kind_ == Kind::kPrivacyShield) {
++      crb_containers::ShowCrbToolBubble(
++          this, browser_, GURL("chrome://crb-shield/"), 796, 528);
++      return;
++    }
++    auto* registry = extensions::ExtensionRegistry::Get(profile_);
++    const extensions::Extension* ext =
++        registry ? registry->enabled_extensions().GetByID(kCrbStreamflowExtId)
++                 : nullptr;
++    if (!ext) {
++      return;
++    }
++    auto host = extensions::ExtensionViewHostFactory::CreatePopupHost(
++        *ext, ext->GetResourceURL("popup.html"), browser_);
++    if (!host) {
++      return;
++    }
++    ExtensionPopup::ShowPopup(browser_, std::move(host),
++                              views::BubbleAnchor(this),
++                              views::BubbleBorder::TOP_RIGHT,
++                              PopupShowAction::kShow, ShowPopupCallback());
++  }
++
++  raw_ptr<BrowserWindowInterface> browser_;
++  raw_ptr<Profile> profile_;
++  Kind kind_;
++};
++
++BEGIN_METADATA(CrbOmniboxIconButton)
++END_METADATA
+ }  // namespace
+ 
+ using content::WebContents;
+@@ -354,6 +483,12 @@ void LocationBarView::Init() {
+   if (browser_) {
+     crb_session_chip_ =
+         AddChildView(std::make_unique<crb_containers::SessionChipView>(browser_));
++    if (!is_popup_mode_) {
++      crb_privacy_btn_ = AddChildView(std::make_unique<CrbOmniboxIconButton>(
++          browser_, profile_, CrbOmniboxIconButton::Kind::kPrivacyShield));
++      crb_video_btn_ = AddChildView(std::make_unique<CrbOmniboxIconButton>(
++          browser_, profile_, CrbOmniboxIconButton::Kind::kVideoDownload));
++    }
+   }
+ 
+   // Initialize the Omnibox view. browser_ can be nullptr on ChromeOS in the
+@@ -959,14 +1094,30 @@ void LocationBarView::Layout(PassKey) {
+     // When the AIM page action is shown as the right-most page action in the
+     // location bar, it should be positioned flush against the right edge of the
+     // location bar.
+-    add_trailing_decoration(
+-        page_action_container_,
+-        /*intra_item_padding=*/0,
+-        /*edge_padding=*/
+-        GetPageActionInfo().is_aim_last_visible_page_action
+-            ? GetLayoutConstant(
+-                  LayoutConstant::kLocationBarTrailingDecorationAimEdgePadding)
+-            : trailing_decorations_edge_padding);
++  add_trailing_decoration(
++      page_action_container_,
++      /*intra_item_padding=*/0,
++      /*edge_padding=*/
++      GetPageActionInfo().is_aim_last_visible_page_action
++          ? GetLayoutConstant(
++                LayoutConstant::kLocationBarTrailingDecorationAimEdgePadding)
++          : trailing_decorations_edge_padding);
++  }
++  const bool show_crb_trailing =
++      !is_popup_mode_ && browser_ && !ShouldShowKeywordBubble();
++  if (crb_video_btn_) {
++    crb_video_btn_->SetVisible(show_crb_trailing);
++    if (show_crb_trailing) {
++      add_trailing_decoration(crb_video_btn_, /*intra_item_padding=*/2,
++                              /*edge_padding=*/2);
++    }
++  }
++  if (crb_privacy_btn_) {
++    crb_privacy_btn_->SetVisible(show_crb_trailing);
++    if (show_crb_trailing) {
++      add_trailing_decoration(crb_privacy_btn_, /*intra_item_padding=*/4,
++                              /*edge_padding=*/2);
++    }
+   }
+   add_trailing_decoration(ai_mode_hint_label_, /*intra_item_padding=*/0,
+                           /*edge_padding=*/trailing_decorations_edge_padding);
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/browser/ui/views/location_bar/location_bar_view.h
+index 1c6f4b8edf..282ce6292d 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.h
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
+@@ -611,6 +611,10 @@ class LocationBarView
+   // CRBrowser GPM-style identity chip (e.g. "● S1 | Shop 1").
+   raw_ptr<crb_containers::SessionChipView> crb_session_chip_ = nullptr;
+ 
++  // CRBrowser Cốc Cốc-style trailing URL bar icons (before Bookmark star).
++  raw_ptr<views::View> crb_privacy_btn_ = nullptr;
++  raw_ptr<views::View> crb_video_btn_ = nullptr;
++
+   // Views to show inline autocompletion when an IME is active.  In this case,
+   // we shouldn't change the text or selection inside the OmniboxView itself,
+   // since this will conflict with the IME's control over the text.  So instead
+-- 
+2.55.0.windows.3
+
