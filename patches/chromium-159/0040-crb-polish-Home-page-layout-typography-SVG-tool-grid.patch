@@ -1,0 +1,637 @@
+From 478f0323b94ff353eadf6e29635d1371e70ac6af Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 00:15:41 +0700
+Subject: [PATCH] crb: polish Home page layout, typography, SVG tool grid and
+ AA contrast
+
+---
+ chrome/browser/crb_containers/m5_home_ui.cc | 550 +++++++++++++++++---
+ 1 file changed, 485 insertions(+), 65 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index e15fa8a9cc..cdbaadb20e 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -53,34 +53,92 @@ inline constexpr char kHomeHtml[] = R"HTML(<!doctype html>
+   <link rel="stylesheet" href="styles.css">
+ </head>
+ <body>
+-  <main class="center">
+-    <div class="clock" id="clock">00:00</div>
+-    <form id="search-form" class="search-box">
+-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+-      <input id="q" type="text" placeholder="Tìm kiếm trên Google hoặc nhập địa chỉ web..." autofocus autocomplete="off">
+-      <button type="submit" class="go-btn">Tìm</button>
++  <main class="page">
++    <section class="hero" aria-label="Thời gian">
++      <div class="greeting" id="greeting">Xin chào</div>
++      <div class="clock" id="clock">00:00</div>
++      <div class="date-line" id="date-line">—</div>
++    </section>
++
++    <form id="search-form" class="search-box" role="search">
++      <svg class="search-ico" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
++      <input id="q" type="text" placeholder="Tìm kiếm hoặc nhập địa chỉ web..." autofocus autocomplete="off">
++      <kbd class="kbd-hint" aria-hidden="true">/</kbd>
++      <button type="submit" class="go-btn">
++        <span>Tìm</span>
++        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
++      </button>
+     </form>
+-    <section id="shortcuts" class="grid"></section>
+-    <nav class="quick-pills">
+-      <a href="chrome://crb-sessions/">Phiên</a>
+-      <a href="chrome://crb-proxy/">Proxy</a>
+-      <a href="chrome://crb-cookies/">Cookie</a>
+-      <a href="chrome://downloads/">Tải xuống</a>
+-      <a href="chrome://crb-shield/">Quyền riêng tư</a>
+-      <a href="chrome://crb-memory/">Bộ nhớ</a>
+-      <a href="chrome://crb-sync/">Đồng bộ</a>
+-      <a href="chrome://crb-mcp/">MCP</a>
+-    </nav>
++
++    <section class="shortcuts-wrap" aria-label="Lối tắt">
++      <div id="shortcuts" class="grid"></div>
++    </section>
++
++    <section class="tools-wrap" aria-label="Truy cập nhanh">
++      <div class="tools-head">Truy cập nhanh</div>
++      <nav class="tools-grid">
++        <a class="tool-card t-blue" href="chrome://crb-sessions/">
++          <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="3"/><path d="M8 20h8"/><path d="M7 9h4"/><path d="M7 13h10"/></svg></span>
++          <span class="t-label">Phiên</span>
++        </a>
++        <a class="tool-card t-sky" href="chrome://crb-proxy/">
++          <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg></span>
++          <span class="t-label">Proxy</span>
++        </a>
++        <a class="tool-card t-amber" href="chrome://crb-cookies/">
++          <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><circle cx="8.5" cy="10.5" r="1"/><circle cx="13.5" cy="14.5" r="1"/></svg></span>
++          <span class="t-label">Cookie</span>
++        </a>
++        <a class="tool-card t-cyan" href="chrome://downloads/">
++          <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>
++          <span class="t-label">Tải xuống</span>
++        </a>
++        <a class="tool-card t-emerald" href="chrome://crb-shield/">
++          <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg></span>
++          <span class="t-label">Quyền riêng tư</span>
++        </a>
++        <a class="tool-card t-indigo" href="chrome://crb-memory/">
++          <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></span>
++          <span class="t-label">Bộ nhớ</span>
++        </a>
++        <a class="tool-card t-teal" href="chrome://crb-sync/">
++          <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg></span>
++          <span class="t-label">Đồng bộ</span>
++        </a>
++        <a class="tool-card t-violet" href="chrome://crb-sidebar/">
++          <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M15 3v18"/></svg></span>
++          <span class="t-label">Thanh bên</span>
++        </a>
++        <a class="tool-card t-slate" href="chrome://crb-mcp/">
++          <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
++          <span class="t-label">MCP</span>
++        </a>
++      </nav>
++    </section>
+   </main>
+ 
+-  <div id="modal" class="modal hidden">
++  <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+     <form id="sc-form" class="modal-card">
+-      <strong>Thêm lối tắt</strong>
+-      <input id="sc-url" type="text" placeholder="Địa chỉ web (vd: https://vnexpress.net)" required>
+-      <input id="sc-title" type="text" placeholder="Tên hiển thị (bỏ trống sẽ tự lấy)" maxlength="32">
++      <div class="modal-head">
++        <strong id="modal-title">Thêm lối tắt</strong>
++        <button type="button" id="sc-close" class="icon-close" aria-label="Đóng">
++          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
++        </button>
++      </div>
++      <label class="field">
++        <span>Địa chỉ trang web</span>
++        <input id="sc-url" type="text" placeholder="https://vnexpress.net" required autocomplete="off">
++      </label>
++      <label class="field">
++        <span>Tên hiển thị</span>
++        <input id="sc-title" type="text" placeholder="Bỏ trống để tự động lấy" maxlength="32" autocomplete="off">
++      </label>
+       <div class="m-actions">
+         <button type="button" id="sc-cancel" class="ghost">Hủy</button>
+-        <button type="submit" class="save-btn">Lưu</button>
++        <button type="submit" class="save-btn">
++          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
++          <span>Lưu lối tắt</span>
++        </button>
+       </div>
+     </form>
+   </div>
+@@ -91,55 +149,405 @@ inline constexpr char kHomeHtml[] = R"HTML(<!doctype html>
+ 
+ inline constexpr char kHomeCss[] = R"CSS(
+ * { box-sizing: border-box; }
+-body { margin: 0; min-height: 100vh; font-family: var(--font-ui); color: var(--text); background: var(--bg); display: flex; flex-direction: column; align-items: center; }
+-.center { width: 720px; max-width: 92vw; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 28px 0 44px; }
+-.clock { font-family: var(--font-display); font-size: 56px; font-weight: 600; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+-.search-box { width: 100%; display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--border-input); border-radius: 999px; padding: 6px 6px 6px 18px; box-shadow: var(--shadow); }
+-.search-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+-.search-box svg { color: var(--muted); flex-shrink: 0; }
+-.search-box input { flex: 1; border: none; background: transparent; color: var(--text); font-family: var(--font-ui); font-size: 14.5px; outline: none; }
+-.go-btn { display: inline-flex; align-items: center; gap: 6px; border: none; background: var(--accent); color: #fff; padding: 8px 16px; border-radius: 999px; font-family: var(--font-ui); font-weight: 600; font-size: 13px; cursor: pointer; }
+-.go-btn:hover { background: var(--accent-hover); }
+-.save-btn { display: inline-flex; align-items: center; gap: 6px; border: none; background: var(--green); color: #fff; padding: 8px 16px; border-radius: 999px; font-family: var(--font-ui); font-weight: 600; font-size: 13px; cursor: pointer; }
+-.save-btn:hover { background: var(--green-hover); }
+-.grid { width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 10px; }
+-.tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 8px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); color: var(--text); text-decoration: none; font-size: 12px; font-weight: 500; box-shadow: var(--shadow); transition: transform 120ms ease; cursor: pointer; }
+-.tile:hover { transform: translateY(-2px); }
+-.tile-icon { width: 38px; height: 38px; border-radius: 12px; background: var(--surface-subtle); display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 700; color: var(--text-2); overflow: hidden; }
++:root {
++  --home-bg: #f4f6fa;
++  --home-radial: rgba(37, 99, 235, 0.055);
++  --home-card: #ffffff;
++  --home-subtle: #f1f5f9;
++  --home-border: #e2e8f0;
++  --home-border-strong: #cbd5e1;
++  --home-text: #0f172a;
++  --home-text-2: #334155;
++  --home-muted: #64748b;
++  --home-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.04);
++  --home-shadow-hover: 0 6px 18px rgba(15, 23, 42, 0.08);
++  --home-accent: #2563eb;
++  --home-accent-hover: #1d4ed8;
++  --home-accent-text: #1d4ed8;
++  --home-ring: rgba(37, 99, 235, 0.16);
++}
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) {
++    --home-bg: #0f1218;
++    --home-radial: rgba(59, 130, 246, 0.085);
++    --home-card: #161a23;
++    --home-subtle: #1e2430;
++    --home-border: #252c3b;
++    --home-border-strong: #333c50;
++    --home-text: #f1f5f9;
++    --home-text-2: #cbd5e1;
++    --home-muted: #94a3b8;
++    --home-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 26px rgba(0, 0, 0, 0.28);
++    --home-shadow-hover: 0 8px 22px rgba(0, 0, 0, 0.45);
++    --home-accent-text: #60a5fa;
++    --home-ring: rgba(59, 130, 246, 0.28);
++  }
++}
++:root[data-theme="dark"] {
++  --home-bg: #0f1218;
++  --home-radial: rgba(59, 130, 246, 0.085);
++  --home-card: #161a23;
++  --home-subtle: #1e2430;
++  --home-border: #252c3b;
++  --home-border-strong: #333c50;
++  --home-text: #f1f5f9;
++  --home-text-2: #cbd5e1;
++  --home-muted: #94a3b8;
++  --home-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 26px rgba(0, 0, 0, 0.28);
++  --home-shadow-hover: 0 8px 22px rgba(0, 0, 0, 0.45);
++  --home-accent-text: #60a5fa;
++  --home-ring: rgba(59, 130, 246, 0.28);
++}
++body {
++  margin: 0;
++  min-height: 100vh;
++  font-family: var(--font-ui, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif);
++  color: var(--home-text);
++  background:
++    radial-gradient(900px 420px at 50% 0%, var(--home-radial), transparent 72%),
++    var(--home-bg);
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  padding: 28px 16px 36px;
++}
++.page {
++  width: 738px;
++  max-width: 100%;
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  gap: 24px;
++}
++.hero { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
++.greeting {
++  font-size: 12.5px;
++  font-weight: 700;
++  letter-spacing: 0.06em;
++  text-transform: uppercase;
++  color: var(--home-accent-text);
++}
++.clock {
++  font-family: var(--font-display, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif);
++  font-size: clamp(46px, 8vw, 66px);
++  font-weight: 600;
++  line-height: 1.04;
++  letter-spacing: -0.045em;
++  font-variant-numeric: tabular-nums;
++  color: var(--home-text);
++}
++.date-line {
++  font-size: 13.5px;
++  font-weight: 500;
++  color: var(--home-muted);
++  margin-top: 2px;
++}
++.search-box {
++  width: 100%;
++  max-width: 738px;
++  height: 52px;
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  background: var(--home-card);
++  border: 1px solid var(--home-border-strong);
++  border-radius: 16px;
++  padding: 0 7px 0 17px;
++  box-shadow: var(--home-shadow);
++  transition: border-color 140ms ease, box-shadow 140ms ease;
++}
++.search-box:focus-within {
++  border-color: var(--home-accent);
++  box-shadow: 0 0 0 3px var(--home-ring), var(--home-shadow);
++}
++.search-ico { color: var(--home-muted); flex-shrink: 0; }
++.search-box input {
++  flex: 1;
++  min-width: 0;
++  border: none;
++  background: transparent;
++  color: var(--home-text);
++  font-family: inherit;
++  font-size: 14.5px;
++  outline: none;
++}
++.search-box input::placeholder { color: var(--home-muted); }
++.kbd-hint {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-width: 24px;
++  height: 24px;
++  padding: 0 6px;
++  border-radius: 7px;
++  border: 1px solid var(--home-border);
++  background: var(--home-subtle);
++  color: var(--home-muted);
++  font-family: ui-monospace, Consolas, monospace;
++  font-size: 11px;
++  font-weight: 600;
++}
++.go-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  gap: 6px;
++  height: 38px;
++  padding: 0 16px;
++  border: none;
++  border-radius: 11px;
++  background: var(--home-accent);
++  color: #fff;
++  font-family: inherit;
++  font-weight: 600;
++  font-size: 13px;
++  line-height: 1;
++  cursor: pointer;
++  flex-shrink: 0;
++  transition: background 130ms ease, transform 90ms ease;
++}
++.go-btn:hover { background: var(--home-accent-hover); }
++.go-btn:active { transform: scale(0.97); }
++.shortcuts-wrap { width: 100%; }
++.grid {
++  display: flex;
++  flex-wrap: wrap;
++  justify-content: center;
++  gap: 11px;
++}
++.tile {
++  position: relative;
++  width: 96px;
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  gap: 8px;
++  padding: 13px 8px 11px;
++  border-radius: 14px;
++  background: var(--home-card);
++  border: 1px solid var(--home-border);
++  color: var(--home-text);
++  text-decoration: none;
++  font-family: inherit;
++  font-size: 12px;
++  font-weight: 500;
++  box-shadow: var(--home-shadow);
++  transition: transform 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
++  cursor: pointer;
++}
++.tile:hover {
++  transform: translateY(-2px);
++  border-color: var(--home-border-strong);
++  box-shadow: var(--home-shadow-hover);
++}
++.tile.tile-add {
++  background: transparent;
++  border-style: dashed;
++  border-color: var(--home-border-strong);
++  box-shadow: none;
++  color: var(--home-text-2);
++}
++.tile.tile-add:hover {
++  background: var(--home-card);
++  border-color: var(--home-accent);
++  color: var(--home-accent-text);
++}
++.tile-icon {
++  width: 40px;
++  height: 40px;
++  border-radius: 11px;
++  background: var(--home-subtle);
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  font-size: 16px;
++  font-weight: 700;
++  color: var(--home-text-2);
++  overflow: hidden;
++}
+ .tile-icon img { width: 24px; height: 24px; object-fit: contain; display: block; border-radius: 5px; }
+-.tile-icon svg { width: 24px; height: 24px; display: block; }
+-.tile-title { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.tile-icon svg { width: 22px; height: 22px; display: block; }
+ .tile-icon.gh-ico { color: #181717; }
+ @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tile-icon.gh-ico { color: #f8fafc; } }
+ :root[data-theme="dark"] .tile-icon.gh-ico { color: #f8fafc; }
+-.tile-del { position: absolute; top: 4px; right: 4px; border: none; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; opacity: 0; }
+-.tile:hover .tile-del { opacity: 0.85; }
+-.quick-pills { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+-.quick-pills a { display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--text-2); text-decoration: none; font-size: 12px; font-weight: 500; box-shadow: var(--shadow); transition: border-color 120ms, color 120ms; }
+-.quick-pills a::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--accent); }
+-.quick-pills a[href*="crb-sessions"]::before { background: #2563eb; }
+-.quick-pills a[href*="crb-proxy"]::before { background: #0ea5e9; }
+-.quick-pills a[href*="crb-cookies"]::before { background: #d97706; }
+-.quick-pills a[href*="downloads"]::before { background: #0284c7; }
+-.quick-pills a[href*="crb-shield"]::before { background: #059669; }
+-.quick-pills a[href*="crb-memory"]::before { background: #6366f1; }
+-.quick-pills a[href*="crb-sync"]::before { background: #10b981; }
+-.quick-pills a[href*="crb-mcp"]::before { background: #64748b; }
+-.quick-pills a:hover { border-color: var(--accent); color: var(--accent); }
+-.modal { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.35); display: flex; align-items: center; justify-content: center; }
+-.modal-card { width: 320px; background: var(--surface-solid); border: 1px solid var(--border); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 9px; box-shadow: var(--shadow); }
+-.modal-card input { height: 36px; border: 1px solid var(--border-input); border-radius: 10px; padding: 0 11px; background: var(--surface); color: var(--text); font-family: var(--font-ui); outline: none; }
+-.m-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+-.ghost { border: 1px solid var(--border-input); background: transparent; color: var(--text-2); border-radius: 999px; padding: 7px 14px; cursor: pointer; font-family: var(--font-ui); }
++.tile-title { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.tile-del {
++  position: absolute;
++  top: 5px;
++  right: 5px;
++  width: 20px;
++  height: 20px;
++  padding: 0;
++  border: 1px solid var(--home-border);
++  border-radius: 6px;
++  background: var(--home-card);
++  color: var(--home-muted);
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  cursor: pointer;
++  opacity: 0;
++  transition: opacity 120ms ease, color 120ms ease, border-color 120ms ease;
++}
++.tile:hover .tile-del, .tile-del:focus-visible { opacity: 1; }
++.tile-del:hover { color: #dc2626; border-color: rgba(220, 38, 38, 0.45); }
++.tools-wrap {
++  width: 100%;
++  max-width: 738px;
++  background: var(--home-card);
++  border: 1px solid var(--home-border);
++  border-radius: 16px;
++  padding: 13px 14px 14px;
++  box-shadow: var(--home-shadow);
++}
++.tools-head {
++  font-size: 11px;
++  font-weight: 700;
++  letter-spacing: 0.05em;
++  text-transform: uppercase;
++  color: var(--home-muted);
++  margin: 0 0 10px 2px;
++}
++.tools-grid {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 8px;
++}
++.tool-card {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  padding: 9px 11px;
++  border-radius: 11px;
++  background: var(--home-subtle);
++  border: 1px solid transparent;
++  color: var(--home-text);
++  text-decoration: none;
++  font-size: 12.5px;
++  font-weight: 600;
++  transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
++}
++.tool-card:hover {
++  background: var(--home-card);
++  border-color: var(--home-border-strong);
++  transform: translateY(-1px);
++}
++.t-ico {
++  width: 30px;
++  height: 30px;
++  border-radius: 8px;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  flex-shrink: 0;
++}
++.t-ico svg { width: 16px; height: 16px; display: block; }
++.t-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.t-blue .t-ico { background: rgba(37, 99, 235, 0.12); color: #2563eb; }
++.t-sky .t-ico { background: rgba(14, 165, 233, 0.12); color: #0284c7; }
++.t-amber .t-ico { background: rgba(217, 119, 6, 0.12); color: #b45309; }
++.t-cyan .t-ico { background: rgba(6, 182, 212, 0.12); color: #0e7490; }
++.t-emerald .t-ico { background: rgba(5, 150, 105, 0.12); color: #047857; }
++.t-indigo .t-ico { background: rgba(99, 102, 241, 0.12); color: #4f46e5; }
++.t-teal .t-ico { background: rgba(20, 184, 166, 0.12); color: #0f766e; }
++.t-violet .t-ico { background: rgba(124, 58, 237, 0.12); color: #6d28d9; }
++.t-slate .t-ico { background: rgba(100, 116, 139, 0.14); color: #475569; }
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .t-blue .t-ico { background: rgba(59, 130, 246, 0.18); color: #60a5fa; }
++  :root:not([data-theme="light"]) .t-sky .t-ico { background: rgba(56, 189, 248, 0.18); color: #38bdf8; }
++  :root:not([data-theme="light"]) .t-amber .t-ico { background: rgba(251, 191, 36, 0.16); color: #fbbf24; }
++  :root:not([data-theme="light"]) .t-cyan .t-ico { background: rgba(34, 211, 238, 0.16); color: #22d3ee; }
++  :root:not([data-theme="light"]) .t-emerald .t-ico { background: rgba(16, 185, 129, 0.18); color: #34d399; }
++  :root:not([data-theme="light"]) .t-indigo .t-ico { background: rgba(129, 140, 248, 0.18); color: #818cf8; }
++  :root:not([data-theme="light"]) .t-teal .t-ico { background: rgba(45, 212, 191, 0.16); color: #2dd4bf; }
++  :root:not([data-theme="light"]) .t-violet .t-ico { background: rgba(167, 139, 250, 0.18); color: #a78bfa; }
++  :root:not([data-theme="light"]) .t-slate .t-ico { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
++}
++:root[data-theme="dark"] .t-blue .t-ico { background: rgba(59, 130, 246, 0.18); color: #60a5fa; }
++:root[data-theme="dark"] .t-sky .t-ico { background: rgba(56, 189, 248, 0.18); color: #38bdf8; }
++:root[data-theme="dark"] .t-amber .t-ico { background: rgba(251, 191, 36, 0.16); color: #fbbf24; }
++:root[data-theme="dark"] .t-cyan .t-ico { background: rgba(34, 211, 238, 0.16); color: #22d3ee; }
++:root[data-theme="dark"] .t-emerald .t-ico { background: rgba(16, 185, 129, 0.18); color: #34d399; }
++:root[data-theme="dark"] .t-indigo .t-ico { background: rgba(129, 140, 248, 0.18); color: #818cf8; }
++:root[data-theme="dark"] .t-teal .t-ico { background: rgba(45, 212, 191, 0.16); color: #2dd4bf; }
++:root[data-theme="dark"] .t-violet .t-ico { background: rgba(167, 139, 250, 0.18); color: #a78bfa; }
++:root[data-theme="dark"] .t-slate .t-ico { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
++.modal {
++  position: fixed;
++  inset: 0;
++  background: rgba(15, 23, 42, 0.42);
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  padding: 16px;
++}
++.modal-card {
++  width: 350px;
++  max-width: 100%;
++  background: var(--home-card);
++  border: 1px solid var(--home-border-strong);
++  border-radius: 16px;
++  padding: 16px 18px 18px;
++  display: flex;
++  flex-direction: column;
++  gap: 12px;
++  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.22);
++}
++.modal-head { display: flex; align-items: center; justify-content: space-between; }
++.modal-head strong { font-size: 15px; font-weight: 700; }
++.icon-close {
++  width: 28px; height: 28px; border-radius: 8px; border: 1px solid transparent;
++  background: transparent; color: var(--home-muted);
++  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
++}
++.icon-close:hover { background: var(--home-subtle); color: var(--home-text); }
++.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--home-text-2); }
++.field input {
++  height: 38px; border: 1px solid var(--home-border-strong); border-radius: 10px;
++  padding: 0 12px; background: var(--home-subtle); color: var(--home-text);
++  font-family: inherit; font-size: 13px; font-weight: 400; outline: none;
++}
++.field input:focus { border-color: var(--home-accent); background: var(--home-card); box-shadow: 0 0 0 3px var(--home-ring); }
++.m-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
++.ghost {
++  height: 35px; border: 1px solid var(--home-border-strong); background: transparent;
++  color: var(--home-text-2); border-radius: 9px; padding: 0 14px;
++  cursor: pointer; font-family: inherit; font-size: 12.5px; font-weight: 600;
++}
++.ghost:hover { background: var(--home-subtle); }
++.save-btn {
++  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
++  height: 35px; border: none; background: #047857; color: #fff;
++  border-radius: 9px; padding: 0 15px; font-family: inherit; font-weight: 600;
++  font-size: 12.5px; line-height: 1; cursor: pointer;
++}
++.save-btn:hover { background: #065f46; }
+ .hidden { display: none !important; }
++@media (max-width: 600px) {
++  body { padding: 20px 12px 28px; }
++  .page { gap: 18px; }
++  .kbd-hint { display: none; }
++  .tile { width: 78px; padding: 11px 6px 9px; }
++  .tools-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
++  .tools-grid .tool-card:last-child:nth-child(odd) { grid-column: span 2; justify-content: center; }
++}
+ )CSS";
+ 
+ inline constexpr char kHomeJs[] = R"JS(
+ function send(a, p = {}) { chrome.send("crbHomeAction", [a, JSON.stringify(p)]); }
++
++const VI_DAYS = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"];
+ function updateClock() {
+   const d = new Date();
++  const h = d.getHours();
+   document.getElementById("clock").textContent =
+-    String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
++    String(h).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
++  document.getElementById("greeting").textContent =
++    h < 11 ? "Chào buổi sáng" : (h < 14 ? "Chào buổi trưa" : (h < 18 ? "Chào buổi chiều" : "Chào buổi tối"));
++  document.getElementById("date-line").textContent =
++    VI_DAYS[d.getDay()] + ", " +
++    String(d.getDate()).padStart(2, "0") + "/" +
++    String(d.getMonth() + 1).padStart(2, "0") + "/" + d.getFullYear();
+ }
+ updateClock(); setInterval(updateClock, 15000);
+ 
+@@ -168,7 +576,7 @@ window.crbReceiveHomeState = (s) => {
+   g.innerHTML = "";
+   for (const sc of s.shortcuts || []) {
+     const a = document.createElement("a");
+-    a.className = "tile"; a.href = sc.url;
++    a.className = "tile"; a.href = sc.url; a.title = sc.title;
+     const host = hostFromUrl(sc.url);
+     const ic = document.createElement("span");
+     ic.className = "tile-icon" + (host === "github.com" ? " gh-ico" : "");
+@@ -183,13 +591,15 @@ window.crbReceiveHomeState = (s) => {
+       ic.textContent = (sc.title || host || "?").trim().charAt(0).toUpperCase();
+     }
+     const lb = document.createElement("span"); lb.className = "tile-title"; lb.textContent = sc.title;
+-    const rm = document.createElement("button"); rm.type = "button"; rm.className = "tile-del"; rm.textContent = "✕";
++    const rm = document.createElement("button"); rm.type = "button"; rm.className = "tile-del";
++    rm.setAttribute("aria-label", "Xóa lối tắt " + sc.title);
++    rm.innerHTML = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+     rm.onclick = (e) => { e.preventDefault(); e.stopPropagation(); send("delete_shortcut", { id: sc.id }); };
+     a.appendChild(ic); a.appendChild(lb); a.appendChild(rm);
+     g.appendChild(a);
+   }
+-  const add = document.createElement("button"); add.type = "button"; add.className = "tile";
+-  add.innerHTML = '<span class="tile-icon">+</span><span class="tile-title">Thêm</span>';
++  const add = document.createElement("button"); add.type = "button"; add.className = "tile tile-add";
++  add.innerHTML = '<span class="tile-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="tile-title">Thêm</span>';
+   add.onclick = () => {
+     document.getElementById("modal").classList.remove("hidden");
+     setTimeout(() => document.getElementById("sc-url").focus(), 30);
+@@ -197,6 +607,17 @@ window.crbReceiveHomeState = (s) => {
+   g.appendChild(add);
+ };
+ 
++function closeModal() { document.getElementById("modal").classList.add("hidden"); }
++document.getElementById("sc-cancel").onclick = closeModal;
++document.getElementById("sc-close").onclick = closeModal;
++document.getElementById("modal").onclick = (e) => { if (e.target.id === "modal") closeModal(); };
++document.addEventListener("keydown", (e) => {
++  if (e.key === "Escape") closeModal();
++  else if (e.key === "/" && document.activeElement.tagName !== "INPUT" && document.getElementById("modal").classList.contains("hidden")) {
++    e.preventDefault();
++    document.getElementById("q").focus();
++  }
++});
+ document.getElementById("search-form").onsubmit = (e) => {
+   e.preventDefault();
+   const v = (document.getElementById("q").value || "").trim();
+@@ -205,14 +626,13 @@ document.getElementById("search-form").onsubmit = (e) => {
+   else if (!v.includes(" ") && v.includes(".")) location.href = "https://" + v;
+   else location.href = "https://www.google.com/search?q=" + encodeURIComponent(v);
+ };
+-document.getElementById("sc-cancel").onclick = () => document.getElementById("modal").classList.add("hidden");
+ document.getElementById("sc-form").onsubmit = (e) => {
+   e.preventDefault();
+   send("add_shortcut", {
+     title: document.getElementById("sc-title").value.trim(),
+     url: document.getElementById("sc-url").value.trim(),
+   });
+-  document.getElementById("modal").classList.add("hidden");
++  closeModal();
+   e.target.reset();
+ };
+ send("get_state");
+-- 
+2.55.0.windows.3
+
