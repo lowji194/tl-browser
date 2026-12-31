@@ -1,0 +1,223 @@
+From 97e485a67d15fe635eb0f008ab8ae6663b0ba977 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 00:10:25 +0700
+Subject: [PATCH] crb: newer-wins sync watermark policy across Drive, GitHub,
+ and local bundles
+
+---
+ .../crb_containers/github_gist_sync.cc        |  8 ++-
+ .../crb_containers/google_drive_sync.cc       |  8 ++-
+ chrome/browser/crb_containers/sync_manager.cc | 53 +++++++++++++++++++
+ chrome/browser/crb_containers/sync_manager.h  |  7 +++
+ chrome/browser/crb_containers/sync_ui.cc      | 23 +++++---
+ 5 files changed, 87 insertions(+), 12 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/github_gist_sync.cc b/chrome/browser/crb_containers/github_gist_sync.cc
+index 420dd6776e..66295b3a15 100644
+--- a/chrome/browser/crb_containers/github_gist_sync.cc
++++ b/chrome/browser/crb_containers/github_gist_sync.cc
+@@ -823,6 +823,7 @@ class GitHubGistJob : public base::RefCounted<GitHubGistJob> {
+     }
+     summary_.ok = true;
+     if (profile_) {
++      RecordSyncWatermarkMs(profile_->GetPath(), summary_.exported_at_ms);
+       RecordGhStatus(profile_->GetPath(), "ok", "Đã sao lưu lên GitHub.",
+                      gist_id_, username_);
+     }
+@@ -886,8 +887,11 @@ class GitHubGistJob : public base::RefCounted<GitHubGistJob> {
+                  std::string gid,
+                  std::string un,
+                  SyncSummary s) {
+-    RecordGhStatus(profile_path, s.ok ? "ok" : "error",
+-                   s.ok ? "Đã đồng bộ từ GitHub." : s.error, gid, un);
++    const std::string msg =
++        s.skipped_older
++            ? "Đã giữ bản trên máy (bản GitHub cũ hơn)."
++            : (s.ok ? "Đã đồng bộ từ GitHub." : s.error);
++    RecordGhStatus(profile_path, s.ok ? "ok" : "error", msg, gid, un);
+     std::move(done_).Run(std::move(s));
+   }
+ 
+diff --git a/chrome/browser/crb_containers/google_drive_sync.cc b/chrome/browser/crb_containers/google_drive_sync.cc
+index ad7c36880f..fd7dcd50ac 100644
+--- a/chrome/browser/crb_containers/google_drive_sync.cc
++++ b/chrome/browser/crb_containers/google_drive_sync.cc
+@@ -1039,6 +1039,7 @@ class DriveSyncJob : public base::RefCounted<DriveSyncJob> {
+     }
+     summary_.ok = true;
+     if (profile_) {
++      RecordSyncWatermarkMs(profile_->GetPath(), summary_.exported_at_ms);
+       RecordGDriveStatus(profile_->GetPath(), "ok",
+                          "Đã sao lưu lên Google Drive.", file_id_);
+     }
+@@ -1089,8 +1090,11 @@ class DriveSyncJob : public base::RefCounted<DriveSyncJob> {
+   void OnApplied(base::FilePath profile_path,
+                  std::string fid,
+                  SyncSummary s) {
+-    RecordGDriveStatus(profile_path, s.ok ? "ok" : "error",
+-                       s.ok ? "Đã đồng bộ từ Google Drive." : s.error, fid);
++    const std::string msg =
++        s.skipped_older
++            ? "Đã giữ bản trên máy (bản Google Drive cũ hơn)."
++            : (s.ok ? "Đã đồng bộ từ Google Drive." : s.error);
++    RecordGDriveStatus(profile_path, s.ok ? "ok" : "error", msg, fid);
+     std::move(done_).Run(std::move(s));
+   }
+ 
+diff --git a/chrome/browser/crb_containers/sync_manager.cc b/chrome/browser/crb_containers/sync_manager.cc
+index 0f6bf82ee6..bf81605df2 100644
+--- a/chrome/browser/crb_containers/sync_manager.cc
++++ b/chrome/browser/crb_containers/sync_manager.cc
+@@ -140,6 +140,19 @@ void RecordRemoteSyncResult(const base::FilePath& profile_path,
+   SaveRawSyncConfig(profile_path, cfg);
+ }
+ 
++int64_t ReadRemoteTimestampMs(const base::DictValue& root) {
++  if (auto ms = root.FindDouble("exported_at_ms"); ms && *ms > 0) {
++    return static_cast<int64_t>(*ms);
++  }
++  if (const auto* iso = root.FindString("exported_at"); iso && !iso->empty()) {
++    base::Time t;
++    if (base::Time::FromUTCString(iso->c_str(), &t)) {
++      return (t - base::Time::UnixEpoch()).InMilliseconds();
++    }
++  }
++  return 0;
++}
++
+ bool IsAllowedRemoteUrl(const std::string& url_str, GURL* out_url) {
+   GURL g(url_str);
+   if (!g.is_valid()) return false;
+@@ -546,9 +559,13 @@ int ApplyBundledExtensionStates(Profile* profile,
+ std::string SerializeProfilePayloadInternal(Profile* profile,
+                                             const SyncOptions& options,
+                                             SyncSummary* summary) {
++  const int64_t ts_ms =
++      std::max(NowMsSync(), GetSyncWatermarkMs(profile->GetPath()));
++  summary->exported_at_ms = ts_ms;
+   base::DictValue root;
+   root.Set("schema_version", kSyncSchemaVersion);
+   root.Set("exported_at", IsoNow());
++  root.Set("exported_at_ms", static_cast<double>(ts_ms));
+   if (options.settings && profile->GetPrefs()) {
+     base::DictValue prefs_out;
+     PrefService* prefs = profile->GetPrefs();
+@@ -966,6 +983,21 @@ void ApplyImportPayloadOnUiThread(
+   }
+   const base::DictValue& root = parsed->GetDict();
+ 
++  // Newer-wins policy: never let an older cloud/backup bundle overwrite a newer
++  // local synced state on this device.
++  const int64_t remote_ts_ms = ReadRemoteTimestampMs(root);
++  const int64_t local_ts_ms = GetSyncWatermarkMs(profile->GetPath());
++  if (local_ts_ms > 0 && remote_ts_ms > 0 && remote_ts_ms < local_ts_ms) {
++    summary.ok = true;
++    summary.skipped_older = true;
++    summary.exported_at_ms = local_ts_ms;
++    std::move(done).Run(std::move(summary));
++    return;
++  }
++  summary.exported_at_ms =
++      remote_ts_ms > 0 ? remote_ts_ms : std::max(NowMsSync(), local_ts_ms);
++  RecordSyncWatermarkMs(profile->GetPath(), summary.exported_at_ms);
++
+   if (options.settings) {
+     if (const auto* prefs_dict = root.FindDict("preferences_allowlist");
+         prefs_dict && profile->GetPrefs()) {
+@@ -1719,6 +1751,27 @@ void SealCurrentProfileForSync(
+                      std::move(done)));
+ }
+ 
++void RecordSyncWatermarkMs(const base::FilePath& profile_path, int64_t ts_ms) {
++  if (profile_path.empty() || ts_ms <= 0) {
++    return;
++  }
++  base::DictValue cfg = LoadRawSyncConfig(profile_path);
++  const int64_t prev =
++      static_cast<int64_t>(cfg.FindDouble("last_bundle_ts_ms").value_or(0));
++  if (ts_ms > prev) {
++    cfg.Set("last_bundle_ts_ms", static_cast<double>(ts_ms));
++    SaveRawSyncConfig(profile_path, cfg);
++  }
++}
++
++int64_t GetSyncWatermarkMs(const base::FilePath& profile_path) {
++  if (profile_path.empty()) {
++    return 0;
++  }
++  const base::DictValue cfg = LoadRawSyncConfig(profile_path);
++  return static_cast<int64_t>(cfg.FindDouble("last_bundle_ts_ms").value_or(0));
++}
++
+ void ApplySealedBundleString(
+     Profile* profile,
+     std::string raw_crbsync,
+diff --git a/chrome/browser/crb_containers/sync_manager.h b/chrome/browser/crb_containers/sync_manager.h
+index 438d582f61..3213c995bf 100644
+--- a/chrome/browser/crb_containers/sync_manager.h
++++ b/chrome/browser/crb_containers/sync_manager.h
+@@ -41,6 +41,8 @@ struct SyncOptions {
+ struct SyncSummary {
+   bool ok = false;
+   bool conflict = false;
++  bool skipped_older = false;
++  int64_t exported_at_ms = 0;
+   std::string error;
+   std::string file_path;
+   std::string etag;
+@@ -143,6 +145,11 @@ void SealCurrentProfileForSync(
+                             SyncSummary summary,
+                             std::string error)> done);
+ 
++// Records the latest synced/exported bundle timestamp (ms since Unix epoch)
++// used by the "newer always wins" sync policy.
++int64_t GetSyncWatermarkMs(const base::FilePath& profile_path);
++void RecordSyncWatermarkMs(const base::FilePath& profile_path, int64_t ts_ms);
++
+ void ApplySealedBundleString(
+     Profile* profile,
+     std::string raw_crbsync,
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index 5c437646a9..d608ed4f3b 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -541,14 +541,19 @@ window.crbSyncDone = (r) => {
+             r.bookmarks_imported + " dấu trang, " + r.sessions_count + " phiên, " +
+             r.rules_count + " quy tắc, " + (r.sidebar_sites_count || 0) + " web thanh bên.", "ok");
+   } else if (op === "pull") {
+-    showBox("sync-status",
+-            "Đồng bộ xong: tiện ích đã cài " + r.extensions_installed +
+-            ", có sẵn " + r.extensions_already_present +
+-            ", lỗi " + r.extensions_failed +
+-            " · dấu trang mới " + r.bookmarks_imported +
+-            " · phiên " + r.sessions_count + " · quy tắc " + r.rules_count +
+-            " · thanh bên " + (r.sidebar_sites_count || 0) + ".",
+-            r.extensions_failed > 0 ? "" : "ok");
++    if (r.skipped_older) {
++      showBox("sync-status",
++              "Đã giữ bản trên máy này vì mới hơn bản trên tài khoản đồng bộ.", "ok");
++    } else {
++      showBox("sync-status",
++              "Đồng bộ xong: tiện ích đã cài " + r.extensions_installed +
++              ", có sẵn " + r.extensions_already_present +
++              ", lỗi " + r.extensions_failed +
++              " · dấu trang mới " + r.bookmarks_imported +
++              " · phiên " + r.sessions_count + " · quy tắc " + r.rules_count +
++              " · thanh bên " + (r.sidebar_sites_count || 0) + ".",
++              r.extensions_failed > 0 ? "" : "ok");
++    }
+   }
+   send("get_state");
+ };
+@@ -678,6 +683,8 @@ base::DictValue SummaryToDict(const std::string& op, const SyncSummary& s) {
+   out.Set("rules_count", s.rules_count);
+   out.Set("sidebar_sites_count", s.sidebar_sites_count);
+   out.Set("bundled_extensions_synced", s.bundled_extensions_synced);
++  out.Set("skipped_older", s.skipped_older);
++  out.Set("exported_at_ms", static_cast<double>(s.exported_at_ms));
+   return out;
+ }
+ 
+-- 
+2.55.0.windows.3
+
