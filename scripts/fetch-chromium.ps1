@@ -2,6 +2,7 @@
   [string]$ChromiumRoot = "D:\cr\src",
   [string]$DepotTools = "D:\cr\depot_tools",
   [switch]$WithHistory,
+  [switch]$NoHooks,
   [switch]$Apply
 )
 
@@ -37,7 +38,13 @@ if (-not (Test-Path (Join-Path $DepotTools "gclient.bat"))) {
 
 $env:PATH = "$DepotTools;$env:PATH"
 $env:DEPOT_TOOLS_WIN_TOOLCHAIN = "0"
+$env:DEPOT_TOOLS_UPDATE = "0"
 $env:vs2026_install = "C:\Program Files\Microsoft Visual Studio\18\Community"
+$env:GIT_CONFIG_COUNT = "4"
+$env:GIT_CONFIG_KEY_0 = "core.longpaths"; $env:GIT_CONFIG_VALUE_0 = "true"
+$env:GIT_CONFIG_KEY_1 = "core.autocrlf"; $env:GIT_CONFIG_VALUE_1 = "false"
+$env:GIT_CONFIG_KEY_2 = "core.fscache"; $env:GIT_CONFIG_VALUE_2 = "true"
+$env:GIT_CONFIG_KEY_3 = "core.preloadindex"; $env:GIT_CONFIG_VALUE_3 = "true"
 
 if (-not (Test-Path $rootDir)) { New-Item -ItemType Directory -Path $rootDir -Force | Out-Null }
 Push-Location $rootDir
@@ -60,8 +67,9 @@ solutions = [
     Set-Content -Path $gclientFile -Value $spec -Encoding ASCII
   }
 
-  $syncArgs = @("sync", "--revision", "src@$commit", "--with_branch_heads", "--with_tags")
+  $syncArgs = @("sync", "--revision", "src@$commit")
   if (-not $WithHistory) { $syncArgs += "--no-history" }
+  else { $syncArgs += @("--with_branch_heads", "--with_tags") }
   $syncArgs += "--nohooks"
 
   Write-Host "Running: gclient $($syncArgs -join ' ')"
@@ -69,9 +77,13 @@ solutions = [
   if ($LASTEXITCODE -ne 0) { throw "gclient sync thất bại (exit $LASTEXITCODE)." }
 
   git -C $ChromiumRoot config core.longpaths true
-  Write-Host "Running: gclient runhooks"
-  & (Join-Path $DepotTools "gclient.bat") runhooks
-  if ($LASTEXITCODE -ne 0) { throw "gclient runhooks thất bại (exit $LASTEXITCODE)." }
+  if (-not $NoHooks) {
+    Write-Host "Running: gclient runhooks"
+    & (Join-Path $DepotTools "gclient.bat") runhooks
+    if ($LASTEXITCODE -ne 0) { throw "gclient runhooks thất bại (exit $LASTEXITCODE)." }
+  } else {
+    Write-Host "Đã bỏ qua runhooks theo cờ -NoHooks (chạy sau khi cài xong VS C++ & Windows 11 SDK)."
+  }
 
   $actual = (git -C $ChromiumRoot rev-parse HEAD).Trim()
   Write-Host "Checked out chromium/src HEAD: $actual"

@@ -1,12 +1,22 @@
 # Điểm tiếp tục phiên (`CONTINUE.md`)
 
-- **Thời điểm checkpoint:** 2026-12-31T09:34:00+07:00
-- **Mục tiêu:** Triển khai trình duyệt Windows x64 riêng trên nền Chromium đầy đủ (`//chrome`) + tính năng chọn lọc từ Banana Browser; đang ở **M1**.
+- **Thời điểm checkpoint:** 2026-12-31T13:01:00+07:00
+- **Mục tiêu:** Triển khai trình duyệt Windows x64 riêng trên **nền mã nguồn Chromium gốc (`//chrome`)**. Repo `Banana-Browser` chỉ dùng để nghiên cứu nghiệp vụ và tích hợp chọn lọc các tính năng phù hợp (không dùng Banana/WebView2 làm nền hay chạy song song engine).
+- **Trạng thái hiện tại:** **M1 (Release + baseline)** đã đạt đầy đủ bằng chứng; chỉ còn `out\Debug` (đã `gn gen`, chưa compile full).
 - **Đường dẫn thật:**
   - `PROJECT_ROOT`: `C:\Users\Admin\.gemini\antigravity\scratch\cr-browser`
+  - `CHROMIUM_ROOT`: `D:\cr\src` (HEAD `d5259508ce2741a8a95a777bc5322901f84ffbf2`, `D:` trống 247,80 GiB)
+  - `DEPOT_TOOLS`: `D:\cr\depot_tools` (commit `5155865cca5e79641f6f1c731279a428e2aa1b63`)
+  - Binary Release: `D:\cr\src\out\Release\chrome.exe` (`159.0.8154.113`, SHA-256 `45977543A622ADE9AB51EDCB15905EDE3CFDC1E745E7DFCB8E08253039232D73`, `out\Release` 8,77 GiB)
   - Đầu vào lịch sử (chỉ đọc): `C:\Users\Admin\Documents\Codex\2026-12-31\ki-m-tra-nh-gi-ti`
   - `Banana-Browser` commit: `e6f4e61b8e84039f6c901b23eac85c417eadd514`
-  - `BananaBrowser-Trial` đang chạy PID `11800` (không đóng/sửa).
+- **Process/build đang chạy:** Không có. Cổng `19401/19402/19451/19452` đã đóng sạch; 0 tiến trình thử sót lại.
+- **Lưu ý môi trường:** `BananaBrowser-Trial` PID `11800` đã không còn chạy tại thời điểm kiểm tra cuối (không do script của dự án đóng).
+- **Bằng chứng M1:** `evidence/m1-env-survey.json`, `evidence/m1-build-release-full-*.json`, `evidence/m1-build-release-incremental-*.json`, `evidence/m1-fixtures-check.json`, `evidence/m1-baseline-report.md`, `evidence/m1-cr159-local-summary.json`, `evidence/m1-cr159-live-summary.json`.
+- **Hành động tiếp theo (M2):**
+  1. Thiết kế chi tiết module `//chrome/browser/ui/views/crb_host/` (Multi-profile Host Window giữ `Browser`/`Profile*` gốc độc lập cho `personal`, `work`, `ai`).
+  2. Xây prototype 3 profile trong 1 cửa sổ, kiểm chứng bằng fixture `19401/19402`, extension MV3 `tests/fixtures/extension-fixture/`, popup/opener, download và proxy.
+  3. Build `out\Debug` (component build) hoặc build tăng dần trên `out\Release` để kiểm thử & nghiệm thu M2.
 - **Revision ghim:**
   - `chromium/src`: tag `159.0.8154.113` (`d5259508ce2741a8a95a777bc5322901f84ffbf2`)
   - `depot_tools`: `5155865cca5e79641f6f1c731279a428e2aa1b63`

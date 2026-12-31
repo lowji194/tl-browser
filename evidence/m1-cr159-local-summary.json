@@ -1,0 +1,438 @@
+{
+  "label": "m1-cr159-local",
+  "exe": "D:\\cr\\src\\out\\Release\\chrome.exe",
+  "mode": "local",
+  "viewport": {
+    "width": 1280,
+    "height": 738
+  },
+  "completedAt": "2026-12-31T05:57:36.450Z",
+  "startupMs": {
+    "median": 424,
+    "min": 397,
+    "max": 429,
+    "values": [
+      429,
+      424,
+      397
+    ]
+  },
+  "idlePrivateWSMB": {
+    "median": 257.892,
+    "min": 227.865,
+    "max": 260.594,
+    "values": [
+      227.865,
+      257.892,
+      260.594
+    ]
+  },
+  "idleCommitMB": {
+    "median": 441.206,
+    "min": 399.745,
+    "max": 450.881,
+    "values": [
+      399.745,
+      441.206,
+      450.881
+    ]
+  },
+  "idleCpuPercent": {
+    "median": 0.281,
+    "min": 0.094,
+    "max": 0.349,
+    "values": [
+      0.281,
+      0.094,
+      0.349
+    ]
+  },
+  "idleProcessCount": {
+    "median": 15,
+    "min": 13,
+    "max": 16.05,
+    "values": [
+      13,
+      15,
+      16.05
+    ]
+  },
+  "switchingCpuPercent": {
+    "median": 0.148,
+    "min": 0.09,
+    "max": 0.18,
+    "values": [
+      0.18,
+      0.09,
+      0.148
+    ]
+  },
+  "runs": [
+    {
+      "run": 1,
+      "pid": 34288,
+      "launcherPid": 14888,
+      "startupMs": 429,
+      "viewportBefore": [
+        {
+          "url": "http://127.0.0.1:19401/",
+          "title": "Trang kiểm thử cục bộ",
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "url": "http://127.0.0.1:19401/form-draft.html",
+          "title": "Kiểm tra bản nháp biểu mẫu",
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "url": "http://127.0.0.1:19401/storage-isolation.html",
+          "title": "Kiểm tra tách dữ liệu theo hồ sơ",
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "url": "http://127.0.0.1:19402/storage-isolation.html",
+          "title": "Kiểm tra tách dữ liệu theo hồ sơ",
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "url": "http://127.0.0.1:19401/popup-opener.html",
+          "title": "Kiểm tra cửa sổ bật lên",
+          "w": 1280,
+          "h": 738
+        }
+      ],
+      "viewportAfter": [
+        {
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "w": 1280,
+          "h": 738
+        }
+      ],
+      "pageChecks": [
+        {
+          "requested": "http://127.0.0.1:19401/",
+          "status": 200
+        },
+        {
+          "requested": "http://127.0.0.1:19401/form-draft.html",
+          "status": 200
+        },
+        {
+          "requested": "http://127.0.0.1:19401/storage-isolation.html",
+          "status": 200
+        },
+        {
+          "requested": "http://127.0.0.1:19402/storage-isolation.html",
+          "status": 200
+        },
+        {
+          "requested": "http://127.0.0.1:19401/popup-opener.html",
+          "status": 200
+        }
+      ],
+      "switchLatencyMs": {
+        "median": 9.233,
+        "min": 7.505,
+        "max": 12.047,
+        "values": [
+          12.047,
+          7.681,
+          7.505,
+          10.655,
+          9.233
+        ]
+      },
+      "idle": {
+        "file": "C:\\Users\\Admin\\.gemini\\antigravity\\scratch\\cr-browser\\evidence\\m1-cr159-local-r1-idle.json",
+        "seconds": 20.16,
+        "samples": 20,
+        "average": {
+          "cpuPercent": 0.2807424950787917,
+          "privateWSMB": 227.8650390625,
+          "commitMB": 399.7447265625,
+          "workingSetMB": 855.7513671875,
+          "processCount": 13,
+          "ioReadKBps": 137.98100000000002,
+          "ioWriteKBps": 151.09050000000002
+        }
+      },
+      "switching": {
+        "file": "C:\\Users\\Admin\\.gemini\\antigravity\\scratch\\cr-browser\\evidence\\m1-cr159-local-r1-switching.json",
+        "seconds": 10.11,
+        "samples": 10,
+        "average": {
+          "cpuPercent": 0.1802537681173862,
+          "privateWSMB": 222.22578125,
+          "commitMB": 412.2953125,
+          "workingSetMB": 851.83671875,
+          "processCount": 13,
+          "ioReadKBps": 62.465999999999994,
+          "ioWriteKBps": 147.992
+        }
+      }
+    },
+    {
+      "run": 2,
+      "pid": 30508,
+      "launcherPid": 5028,
+      "startupMs": 424,
+      "viewportBefore": [
+        {
+          "url": "http://127.0.0.1:19401/",
+          "title": "Trang kiểm thử cục bộ",
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "url": "http://127.0.0.1:19401/form-draft.html",
+          "title": "Kiểm tra bản nháp biểu mẫu",
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "url": "http://127.0.0.1:19401/storage-isolation.html",
+          "title": "Kiểm tra tách dữ liệu theo hồ sơ",
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "url": "http://127.0.0.1:19402/storage-isolation.html",
+          "title": "Kiểm tra tách dữ liệu theo hồ sơ",
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "url": "http://127.0.0.1:19401/popup-opener.html",
+          "title": "Kiểm tra cửa sổ bật lên",
+          "w": 1280,
+          "h": 738
+        }
+      ],
+      "viewportAfter": [
+        {
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "w": 1280,
+          "h": 738
+        }
+      ],
+      "pageChecks": [
+        {
+          "requested": "http://127.0.0.1:19401/",
+          "status": 200
+        },
+        {
+          "requested": "http://127.0.0.1:19401/form-draft.html",
+          "status": 200
+        },
+        {
+          "requested": "http://127.0.0.1:19401/storage-isolation.html",
+          "status": 200
+        },
+        {
+          "requested": "http://127.0.0.1:19402/storage-isolation.html",
+          "status": 200
+        },
+        {
+          "requested": "http://127.0.0.1:19401/popup-opener.html",
+          "status": 200
+        }
+      ],
+      "switchLatencyMs": {
+        "median": 9.246,
+        "min": 4.787,
+        "max": 19.115,
+        "values": [
+          19.115,
+          14.671,
+          9.246,
+          9.177,
+          4.787
+        ]
+      },
+      "idle": {
+        "file": "C:\\Users\\Admin\\.gemini\\antigravity\\scratch\\cr-browser\\evidence\\m1-cr159-local-r2-idle.json",
+        "seconds": 20.17,
+        "samples": 20,
+        "average": {
+          "cpuPercent": 0.09420379475304455,
+          "privateWSMB": 257.8916015625,
+          "commitMB": 441.20625,
+          "workingSetMB": 952.30390625,
+          "processCount": 15,
+          "ioReadKBps": 1539.832,
+          "ioWriteKBps": 7.7204999999999995
+        }
+      },
+      "switching": {
+        "file": "C:\\Users\\Admin\\.gemini\\antigravity\\scratch\\cr-browser\\evidence\\m1-cr159-local-r2-switching.json",
+        "seconds": 10.16,
+        "samples": 10,
+        "average": {
+          "cpuPercent": 0.09026728946061519,
+          "privateWSMB": 245.543359375,
+          "commitMB": 447.816796875,
+          "workingSetMB": 940.253125,
+          "processCount": 15,
+          "ioReadKBps": 19.205000000000002,
+          "ioWriteKBps": 115.13200000000002
+        }
+      }
+    },
+    {
+      "run": 3,
+      "pid": 28920,
+      "launcherPid": 24444,
+      "startupMs": 397,
+      "viewportBefore": [
+        {
+          "url": "http://127.0.0.1:19401/",
+          "title": "Trang kiểm thử cục bộ",
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "url": "http://127.0.0.1:19401/form-draft.html",
+          "title": "Kiểm tra bản nháp biểu mẫu",
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "url": "http://127.0.0.1:19401/storage-isolation.html",
+          "title": "Kiểm tra tách dữ liệu theo hồ sơ",
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "url": "http://127.0.0.1:19402/storage-isolation.html",
+          "title": "Kiểm tra tách dữ liệu theo hồ sơ",
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "url": "http://127.0.0.1:19401/popup-opener.html",
+          "title": "Kiểm tra cửa sổ bật lên",
+          "w": 1280,
+          "h": 738
+        }
+      ],
+      "viewportAfter": [
+        {
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "w": 1280,
+          "h": 738
+        },
+        {
+          "w": 1280,
+          "h": 738
+        }
+      ],
+      "pageChecks": [
+        {
+          "requested": "http://127.0.0.1:19401/",
+          "status": 200
+        },
+        {
+          "requested": "http://127.0.0.1:19401/form-draft.html",
+          "status": 200
+        },
+        {
+          "requested": "http://127.0.0.1:19401/storage-isolation.html",
+          "status": 200
+        },
+        {
+          "requested": "http://127.0.0.1:19402/storage-isolation.html",
+          "status": 200
+        },
+        {
+          "requested": "http://127.0.0.1:19401/popup-opener.html",
+          "status": 200
+        }
+      ],
+      "switchLatencyMs": {
+        "median": 9.645,
+        "min": 6.683,
+        "max": 17.014,
+        "values": [
+          17.014,
+          9.375,
+          9.645,
+          6.683,
+          14.326
+        ]
+      },
+      "idle": {
+        "file": "C:\\Users\\Admin\\.gemini\\antigravity\\scratch\\cr-browser\\evidence\\m1-cr159-local-r3-idle.json",
+        "seconds": 20.22,
+        "samples": 20,
+        "average": {
+          "cpuPercent": 0.3491612256573962,
+          "privateWSMB": 260.5939453125,
+          "commitMB": 450.88125,
+          "workingSetMB": 966.8830078125,
+          "processCount": 16.05,
+          "ioReadKBps": 7523.1255,
+          "ioWriteKBps": 14.083499999999997
+        }
+      },
+      "switching": {
+        "file": "C:\\Users\\Admin\\.gemini\\antigravity\\scratch\\cr-browser\\evidence\\m1-cr159-local-r3-switching.json",
+        "seconds": 10.11,
+        "samples": 10,
+        "average": {
+          "cpuPercent": 0.14754082463834067,
+          "privateWSMB": 249.65,
+          "commitMB": 455.02578125,
+          "workingSetMB": 956.066796875,
+          "processCount": 16,
+          "ioReadKBps": 16.750999999999998,
+          "ioWriteKBps": 60.008
+        }
+      }
+    }
+  ]
+}

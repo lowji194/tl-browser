@@ -8,7 +8,6 @@ symbol_level = 0
 blink_symbol_level = 0
 v8_symbol_level = 0
 target_cpu = "x64"
-enable_nacl = false
 proprietary_codecs = false
 ffmpeg_branding = "Chromium"
 chrome_pgo_phase = 0

@@ -1,6 +1,7 @@
 {
-  "checked_at": "2026-12-31T02:30:52.195Z",
-  "scope": "Isolated headless fixture self-check (NOT CRBrowser Chromium binary acceptance)",
+  "checked_at": "2026-12-31T05:54:46.510Z",
+  "executable": "D:\\cr\\src\\out\\Release\\chrome.exe",
+  "scope": "CRBrowser Chromium 159.0.8154.113 Release binary headless isolated check",
   "all_ok": true,
   "checks": [
     {

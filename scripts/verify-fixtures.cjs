@@ -25,6 +25,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }
 
   let browser;
+  let usedExecutable = "playwright-default";
   const checks = [];
   try {
     const res1 = await fetch("http://127.0.0.1:19401/health");
@@ -39,11 +40,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       disposition: dl.headers.get("content-disposition"),
     });
 
+    const exeArgIdx = process.argv.indexOf("--exe");
+    const customExe = exeArgIdx >= 0 ? process.argv[exeArgIdx + 1] : null;
     const sysChrome = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
     const launchOpts = { headless: true };
-    if (fs.existsSync(sysChrome)) {
+    if (customExe && fs.existsSync(customExe)) {
+      launchOpts.executablePath = customExe;
+    } else if (fs.existsSync(sysChrome)) {
       launchOpts.executablePath = sysChrome;
     }
+    usedExecutable = launchOpts.executablePath || "playwright-default";
     browser = await chromium.launch(launchOpts);
     const ctx1 = await browser.newContext();
     const ctx2 = await browser.newContext();
@@ -108,7 +114,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const allOk = checks.every((c) => c.ok);
   const report = {
     checked_at: new Date().toISOString(),
-    scope: "Isolated headless fixture self-check (NOT CRBrowser Chromium binary acceptance)",
+    executable: usedExecutable,
+    scope: usedExecutable.includes("D:\\cr\\src")
+      ? "CRBrowser Chromium 159.0.8154.113 Release binary headless isolated check"
+      : "Isolated headless fixture self-check (NOT CRBrowser Chromium binary acceptance)",
     all_ok: allOk,
     checks,
   };

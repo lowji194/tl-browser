@@ -14,15 +14,20 @@ Trong upstream `//chrome`, các lớp chính liên quan gồm:
 - `Browser`: upstream giả định một `Browser` gắn với duy nhất một `Profile*` (`Browser::profile()`), và `TabStripModel` chứa các `WebContents` cùng `Profile*` đó.
 - `BrowserView` / `TabStrip` / `ToolbarView` / `LocationBar`: truy vấn trực tiếp `browser()->profile()` cho favicon, autocomplete, download bubble, extension action icons, permission prompt và menu profile.
 
-### Điểm cần kiểm chứng bằng prototype thật ở M2
+### Điểm cần kiểm chứng bằng prototype thật ở M2 (đối chiếu Chromium `159.0.8154.113`)
+
+Trong Chromium `159.0.8154.113` (`chrome/browser/ui/browser.h`, `browser_view.h`, `tab_strip_model.h`):
+- `Browser` kế thừa `BrowserWindowInterface` và gắn chặt với **1 `Profile*`** qua `Browser::GetProfile()`.
+- `BrowserWindowFeatures`, `TabFeatures`, `tabs::TabInterface` và `VerticalTabStripRegionView` đã được tách rõ ràng.
 
 Để đạt **nhiều profile trong một cửa sổ** mà không làm lẫn context:
 
-1. **Hướng A — Multi-profile Host Window (cửa sổ vỏ quản lý nhiều `Browser` con / `WebContentsView` gắn vào các `Profile*` độc lập):**
-   - Mỗi `Profile*` vẫn giữ trọn vẹn `Browser` (hoặc `WebContents` + `BrowserContext` + `ExtensionSystem` + `NetworkContext` riêng), nhúng nội dung và ánh xạ tab strip hợp nhất trong 1 cửa sổ top-level.
-   - Đảm bảo mọi prompt quyền, popup đăng nhập, `window.opener`, download shelf và extension popup vẫn giải đúng `Profile*` gốc mà không giả mạo `Browser::profile()`.
+1. **Hướng A (ưu tiên kiểm chứng) — Multi-profile Host Window (đề xuất đặt tại `//chrome/browser/ui/views/crb_host/`):**
+   - Một cửa sổ top-level (`views::Widget`) gồm thanh chuyển profile/workspace và vùng chứa nhúng các cửa sổ/view con của từng `Browser` gắn với `Profile*` độc lập (`personal`, `work`, `ai`).
+   - Không giả mạo `Browser::GetProfile()`, nhờ đó permission prompt, popup đăng nhập (`window.opener`), download bubble, extension popup, service worker, omnibox history/bookmark và proxy `NetworkContext` tự động giải đúng `Profile*` gốc.
+   - Chi phí rebase upstream (M8) thấp nhất vì giảm tối đa chỉnh sửa trong `Browser` / `TabStripModel` / `BrowserView`.
 2. **Hướng B — Mở rộng `TabStripModel` / `BrowserView` hỗ trợ nhiều `Profile*` trên mỗi tab:**
-   - Rủi ro rebase cao hơn vì rất nhiều callsite upstream giả định `web_contents->GetBrowserContext() == browser->profile()`.
+   - Rủi ro rebase rất cao vì rất nhiều callsite upstream giả định `web_contents->GetBrowserContext() == browser->GetProfile()`.
 
 **Tiêu chí chặn M2:** Thử 3 profile độc lập cùng origin (`127.0.0.1:19401` & `19402`), chứng minh tách cookie/localStorage/IndexedDB/permission/proxy/download/extension/popup. Nếu hướng một cửa sổ vượt phạm vi hoặc mất an toàn context, phải báo bằng chứng và xin quyết định người dùng trước khi xét phương án tạm nhiều cửa sổ.
 

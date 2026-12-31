@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-12-31T09:30:37.9408501+07:00",
+  "captured_at": "2026-12-31T09:50:09.0068561+07:00",
   "pinned_chromium_tag": "159.0.8154.113",
   "pinned_chromium_commit": "d5259508ce2741a8a95a777bc5322901f84ffbf2",
   "os": {
@@ -13,14 +13,14 @@
     "logical": 24
   },
   "ram_total_gib": 63.75,
-  "ram_free_gib": 46.6,
+  "ram_free_gib": 33.07,
   "volumes": [
     {
       "drive": "C:",
       "label": "",
       "fs": "NTFS",
       "size_gb": 400.0,
-      "free_gb": 259.31,
+      "free_gb": 242.39,
       "media": "SSD",
       "bus": "NVMe"
     },
@@ -29,7 +29,7 @@
       "label": "GiaiTri",
       "fs": "NTFS",
       "size_gb": 406.94,
-      "free_gb": 287.71,
+      "free_gb": 256.86,
       "media": "SSD",
       "bus": "SATA"
     },
@@ -47,7 +47,7 @@
       "label": "Code Python",
       "fs": "NTFS",
       "size_gb": 50.0,
-      "free_gb": 10.84,
+      "free_gb": 10.83,
       "media": "SSD",
       "bus": "SATA"
     },
@@ -67,56 +67,55 @@
     "path": "C:\\Program Files\\Microsoft Visual Studio\\18\\Community",
     "instance_id": "26124129"
   },
-  "windows_sdk_versions": [],
-  "long_paths_enabled": 0,
+  "windows_sdk_versions": [
+    "10.0.26100.0",
+    "10.0.28000.0"
+  ],
+  "long_paths_enabled": 1,
   "tools": {
-    "gclient": null,
-    "npm": "C:\\Program Files\\nodejs\\npm.ps1",
-    "cl": null,
-    "depot_tools_dir": null,
-    "node": "C:\\Program Files\\nodejs\\node.exe",
-    "git": "C:\\Program Files\\Git\\cmd\\git.exe",
-    "pwsh": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
-    "python": "C:\\Users\\Admin\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
-    "rustc": "C:\\Users\\Admin\\.cargo\\bin\\rustc.exe",
-    "ninja": "C:\\Users\\Admin\\AppData\\Local\\Microsoft\\WinGet\\Links\\ninja.exe",
     "cargo": "C:\\Users\\Admin\\.cargo\\bin\\cargo.exe",
+    "depot_tools_dir": "D:\\cr\\depot_tools",
+    "python": "C:\\Users\\Admin\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
+    "gclient": null,
+    "pwsh": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+    "ninja": "C:\\Users\\Admin\\AppData\\Local\\Microsoft\\WinGet\\Links\\ninja.exe",
     "clang-cl": null,
-    "gn": null
+    "git": "C:\\Program Files\\Git\\cmd\\git.exe",
+    "npm": "C:\\Program Files\\nodejs\\npm.ps1",
+    "gn": null,
+    "cl": null,
+    "node": "C:\\Program Files\\nodejs\\node.exe",
+    "rustc": "C:\\Users\\Admin\\.cargo\\bin\\rustc.exe"
   },
   "running_browsers_untouched": [
     {
-      "name": "BananaBrowser-Portable-x64",
-      "count": 1
-    },
-    {
       "name": "browser",
-      "count": 32
+      "count": 31
     },
     {
       "name": "chrome",
-      "count": 14
+      "count": 15
     },
     {
       "name": "msedgewebview2",
-      "count": 12
+      "count": 6
     }
   ],
   "banana_head": "e6f4e61b8e84039f6c901b23eac85c417eadd514",
   "banana_exe_sha256": "A2972742745A5327BFE6C271DE75189C129DAB70DE68973FE5482C11394A65CE",
   "checks": {
     "vs2026_installed": true,
-    "vs_native_desktop": false,
-    "vs_atl_mfc": false,
-    "windows_sdk_10_0_28000": false,
-    "debugging_tools_x64": false,
-    "depot_tools_present": false,
-    "ntfs_long_paths_enabled": false,
+    "vs_native_desktop": true,
+    "vs_atl_mfc": true,
+    "windows_sdk_10_0_28000": true,
+    "debugging_tools_x64": true,
+    "depot_tools_present": true,
+    "ntfs_long_paths_enabled": true,
     "git_present": true,
     "python_present": true,
     "node_present": true,
     "banana_commit_matches": true,
     "banana_exe_sha256_matches": true
   },
-  "ready_for_chromium_build": false
+  "ready_for_chromium_build": true
 }

@@ -67,6 +67,23 @@ function measureTree(pid, label, seconds, outFile) {
   });
 }
 
+function findRealBrowserPid(port, profileDir, fallbackPid) {
+  try {
+    const out = cp.execFileSync(
+      "pwsh",
+      [
+        "-NoProfile",
+        "-Command",
+        `$p = Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*--remote-debugging-port=${port}*' -and $_.CommandLine -notlike '*--type=*' } | Select-Object -First 1; if ($p) { "$($p.ProcessId)" }`,
+      ],
+      { encoding: "utf8", windowsHide: true }
+    ).trim();
+    const pid = Number(out);
+    if (Number.isInteger(pid) && pid > 0) return pid;
+  } catch {}
+  return fallbackPid;
+}
+
 async function runOnce(opts, runIndex, urls) {
   const rootDir = path.resolve(__dirname, "..");
   const profileDir = path.join(rootDir, ".runtime", "bench-profiles", `${opts.label}-run${runIndex}`);
@@ -100,76 +117,83 @@ async function runOnce(opts, runIndex, urls) {
   }
   if (!browser) throw new Error(`Không kết nối được CDP tại cổng ${opts.port}`);
   const startupMs = Date.now() - startMs;
+  const realPid = findRealBrowserPid(opts.port, profileDir, child.pid);
 
   const ctx = browser.contexts()[0];
-  const existing = ctx.pages();
-  const first = existing[0] || (await ctx.newPage());
-  for (const p of existing) if (p !== first) await p.close().catch(() => {});
+  let pages = [];
+  try {
+    const existing = ctx.pages();
+    const first = existing[0] || (await ctx.newPage());
+    for (const p of existing) if (p !== first) await p.close().catch(() => {});
 
-  const pages = [];
-  const pageChecks = [];
-  for (let i = 0; i < urls.length; i++) {
-    const p = i === 0 ? first : await ctx.newPage();
-    pages.push(p);
-    await p.setViewportSize(viewport);
-    const resp = await p.goto(urls[i], { waitUntil: "domcontentloaded", timeout: 25000 }).catch(() => null);
-    pageChecks.push({ requested: urls[i], status: resp ? resp.status() : null });
-    await sleep(400);
+    const pageChecks = [];
+    for (let i = 0; i < urls.length; i++) {
+      const p = i === 0 ? first : await ctx.newPage();
+      pages.push(p);
+      await p.setViewportSize(viewport);
+      const resp = await p.goto(urls[i], { waitUntil: "domcontentloaded", timeout: 25000 }).catch(() => null);
+      pageChecks.push({ requested: urls[i], status: resp ? resp.status() : null });
+      await sleep(400);
+    }
+    await pages.at(-1).bringToFront();
+    await sleep(6000);
+
+    const beforeMeta = await Promise.all(
+      pages.map((p) =>
+        p.evaluate(() => ({ url: location.href, title: document.title, w: innerWidth, h: innerHeight }))
+      )
+    );
+    if (beforeMeta.some((m) => m.w !== viewport.width || m.h !== viewport.height)) {
+      throw new Error(`Viewport không khớp ${viewport.width}x${viewport.height}: ${JSON.stringify(beforeMeta)}`);
+    }
+
+    const evDir = path.join(rootDir, "evidence");
+    fs.mkdirSync(evDir, { recursive: true });
+    const idle = await measureTree(
+      realPid,
+      `${opts.label}-r${runIndex}-idle`,
+      opts.idleSec,
+      path.join(evDir, `${opts.label}-r${runIndex}-idle.json`)
+    );
+
+    const switchLatencies = [];
+    const switchingTask = measureTree(
+      realPid,
+      `${opts.label}-r${runIndex}-switching`,
+      opts.switchSec,
+      path.join(evDir, `${opts.label}-r${runIndex}-switching.json`)
+    );
+    for (const p of pages) {
+      const t0 = performance.now();
+      await p.bringToFront();
+      switchLatencies.push(performance.now() - t0);
+      await sleep(Math.max(500, Math.floor((opts.switchSec * 1000) / pages.length) - 200));
+    }
+    const switching = await switchingTask;
+    const afterViewports = await Promise.all(
+      pages.map((p) => p.evaluate(() => ({ w: innerWidth, h: innerHeight })))
+    );
+
+    return {
+      run: runIndex,
+      pid: realPid,
+      launcherPid: child.pid,
+      startupMs,
+      viewportBefore: beforeMeta,
+      viewportAfter: afterViewports,
+      pageChecks,
+      switchLatencyMs: stats(switchLatencies),
+      idle,
+      switching,
+    };
+  } finally {
+    const target = pages.at(-1) || ctx.pages()[0];
+    if (target) {
+      const cdp = await ctx.newCDPSession(target).catch(() => null);
+      if (cdp) await cdp.send("Browser.close").catch(() => {});
+    }
+    await sleep(1200);
   }
-  await pages.at(-1).bringToFront();
-  await sleep(6000);
-
-  const beforeMeta = await Promise.all(
-    pages.map((p) =>
-      p.evaluate(() => ({ url: location.href, title: document.title, w: innerWidth, h: innerHeight }))
-    )
-  );
-  if (beforeMeta.some((m) => m.w !== viewport.width || m.h !== viewport.height)) {
-    throw new Error(`Viewport không khớp ${viewport.width}x${viewport.height}: ${JSON.stringify(beforeMeta)}`);
-  }
-
-  const evDir = path.join(rootDir, "evidence");
-  fs.mkdirSync(evDir, { recursive: true });
-  const idle = await measureTree(
-    child.pid,
-    `${opts.label}-r${runIndex}-idle`,
-    opts.idleSec,
-    path.join(evDir, `${opts.label}-r${runIndex}-idle.json`)
-  );
-
-  const switchLatencies = [];
-  const switchingTask = measureTree(
-    child.pid,
-    `${opts.label}-r${runIndex}-switching`,
-    opts.switchSec,
-    path.join(evDir, `${opts.label}-r${runIndex}-switching.json`)
-  );
-  for (const p of pages) {
-    const t0 = performance.now();
-    await p.bringToFront();
-    switchLatencies.push(performance.now() - t0);
-    await sleep(Math.max(500, Math.floor((opts.switchSec * 1000) / pages.length) - 200));
-  }
-  const switching = await switchingTask;
-  const afterViewports = await Promise.all(
-    pages.map((p) => p.evaluate(() => ({ w: innerWidth, h: innerHeight })))
-  );
-
-  const cdp = await ctx.newCDPSession(pages.at(-1));
-  await cdp.send("Browser.close").catch(() => {});
-  await sleep(1200);
-
-  return {
-    run: runIndex,
-    pid: child.pid,
-    startupMs,
-    viewportBefore: beforeMeta,
-    viewportAfter: afterViewports,
-    pageChecks,
-    switchLatencyMs: stats(switchLatencies),
-    idle,
-    switching,
-  };
 }
 
 (async () => {

@@ -1,0 +1,13 @@
+{
+  "completed_at": "2026-12-31T12:53:10.5946019+07:00",
+  "config": "release",
+  "kind": "full",
+  "target": "chrome",
+  "chromium_root": "D:\\cr\\src",
+  "chromium_commit": "d5259508ce2741a8a95a777bc5322901f84ffbf2",
+  "elapsed_seconds": 10951.01,
+  "exe_path": "D:\\cr\\src\\out\\Release\\chrome.exe",
+  "exe_exists": true,
+  "exe_sha256": "45977543A622ADE9AB51EDCB15905EDE3CFDC1E745E7DFCB8E08253039232D73",
+  "log_file": "C:\\Users\\Admin\\.gemini\\antigravity\\scratch\\cr-browser\\scripts\\..\\evidence\\m1-build-release-full-20261231-095039.log"
+}

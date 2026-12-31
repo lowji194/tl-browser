@@ -24,6 +24,7 @@ $metaFile = Join-Path $evidenceDir "m1-build-$Config-$kind-$stamp.json"
 
 $env:PATH = "$DepotTools;$env:PATH"
 $env:DEPOT_TOOLS_WIN_TOOLCHAIN = "0"
+$env:DEPOT_TOOLS_UPDATE = "0"
 $env:vs2026_install = "C:\Program Files\Microsoft Visual Studio\18\Community"
 
 $commit = (git -C $ChromiumRoot rev-parse HEAD).Trim()

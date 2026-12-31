@@ -1,18 +1,20 @@
 # Tiến độ triển khai (`PROGRESS.md`)
 
-Cập nhật lần cuối: 2026-12-31T09:34:00+07:00
+Cập nhật lần cuối: 2026-12-31T13:01:00+07:00
 
 ## Trạng thái các mốc
 
 | Mốc | Hạng mục | Trạng thái | Ghi chú |
 |---|---|---|---|
-| M1 | Khảo sát máy, đầu vào, Banana commit & ghim Chromium `159.0.8154.113` | PASS | `evidence/m1-env-survey.json` (`banana_commit_matches=true`, `banana_exe_sha256_matches=true`) |
-| M1 | Khởi tạo workspace, tài liệu kiến trúc, bảng port 16 module Banana | PASS | `docs/ARCHITECTURE.md`, `docs/MIGRATION-MAP.md`, `configs/pins.json`, `configs/gn-args/*.gn` |
-| M1 | Kiểm thử script M1 (PS1/PY/JS syntax, dry-run, `measure-tree.py` smoke) | PASS | `evidence/m1-measure-smoke.json` (2 mẫu, 13.004 MiB privateWS, PID creation check) |
-| M1 | Kiểm thử fixture đa origin (form, storage isolation, popup/opener, download, MV3 manifest) | PASS | `evidence/m1-fixtures-check.json` (`all_ok=true`, chạy qua Chrome headless tạm cô lập — chưa phải binary `CRBrowser`) |
-| M1 | Cài `NativeDesktop` + `VC.ATLMFC` + Windows 11 SDK `10.0.28000.2270` + Debugging Tools + `depot_tools` + `LongPathsEnabled` | BLOCKED | Chờ người dùng duyệt thay đổi hệ thống/cài SDK và chốt ổ đĩa `D:\cr` |
-| M1 | Fetch Chromium `159.0.8154.113`, build Debug + Release và đo baseline | NOT_RUN | Phụ thuộc bước trên |
-| M2–M8 | Prototype 3 profile → Alpha → MCP → Thương hiệu → Tài nguyên → Beta → Upstream | NOT_RUN | Chưa bắt đầu |
+| M1 | Khảo sát máy, đầu vào, Banana commit & ghim Chromium `159.0.8154.113` | PASS | `evidence/m1-env-survey.json` |
+| M1 | Khởi tạo workspace, tài liệu kiến trúc, bảng port 16 module Banana | PASS | Commit `059848a` |
+| M1 | Cài `depot_tools`, VS 2026 `NativeDesktop` + `VC.ATLMFC`, Win11 SDK `10.0.28000`, `cdb.exe`, `LongPathsEnabled=1` | PASS | `READY_FOR_CHROMIUM_BUILD: True` (12/12 `True`) |
+| M1 | Fetch Chromium `159.0.8154.113` (`--no-history`) + `gclient runhooks` + `gn gen` (Release & Debug) | PASS | HEAD `d5259508...`; Release 37.229 targets, Debug 36.993 targets |
+| M1 | Build `out\Release\chrome.exe` (lần đầu) + incremental no-op check | PASS | Full `10951.01s` (8,77 GiB, `D:` trống 247,80 GiB); no-op `ninja: no work to do.` (`63,63s`) |
+| M1 | Kiểm thử fixture trên chính binary `out\Release\chrome.exe` | PASS | `evidence/m1-fixtures-check.json` (`all_ok=true`) |
+| M1 | Benchmark baseline Release (`local` × 3 + `live` × 3, viewport `1280×738`) | PASS | `evidence/m1-baseline-report.md` (`local` median 257,89 MiB / `live` median 1225,07 MiB) |
+| M1 | Build `out\Debug\chrome.exe` (component build phục vụ phát triển) | NOT_RUN | Đã `gn gen` xong; dự kiến chạy khi bắt đầu M2 |
+| M2–M8 | Prototype 3 profile → Alpha → MCP → Thương hiệu → Tài nguyên → Beta → Upstream | NOT_RUN | Đã khảo sát sẵn `browser.h`/`profile.h`/`tab_strip_model.h`/`browser_view.h` trong `docs/ARCHITECTURE.md` |
 
 ## Chặn hiện tại (M1)
 

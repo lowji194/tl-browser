@@ -1,0 +1,381 @@
+{
+  "stage": "m1-cr159-live-r3-switching",
+  "rootPID": 11412,
+  "rootCreated": 1798696775.1598282,
+  "logicalCPUs": 24,
+  "seconds": 15.12,
+  "samples": [
+    {
+      "elapsed": 1.015,
+      "cpuPercent": 0.7697044334979783,
+      "privateWSMB": 1241.48046875,
+      "workingSetMB": 2284.41796875,
+      "commitMB": 1654.6953125,
+      "processCount": 19,
+      "ioReadKBps": 97.09,
+      "ioWriteKBps": 124.84,
+      "systemCPUPercent": 10.9,
+      "availableRAMGB": 33.38648223876953
+    },
+    {
+      "elapsed": 2.015,
+      "cpuPercent": 1.1067708333333335,
+      "privateWSMB": 1240.140625,
+      "workingSetMB": 2282.8828125,
+      "commitMB": 1653.2265625,
+      "processCount": 19,
+      "ioReadKBps": 32.41,
+      "ioWriteKBps": 88.25,
+      "systemCPUPercent": 12.9,
+      "availableRAMGB": 33.39423370361328
+    },
+    {
+      "elapsed": 3.031,
+      "cpuPercent": 1.9223671259849677,
+      "privateWSMB": 1240.203125,
+      "workingSetMB": 2283.60546875,
+      "commitMB": 1652.65234375,
+      "processCount": 19,
+      "ioReadKBps": 404.31,
+      "ioWriteKBps": 4306.88,
+      "systemCPUPercent": 19.3,
+      "availableRAMGB": 33.27335739135742
+    },
+    {
+      "elapsed": 4.046,
+      "cpuPercent": 1.4111247947462937,
+      "privateWSMB": 1240.2265625,
+      "workingSetMB": 2283.99609375,
+      "commitMB": 1652.65234375,
+      "processCount": 19,
+      "ioReadKBps": 482.04,
+      "ioWriteKBps": 482.04,
+      "systemCPUPercent": 25.7,
+      "availableRAMGB": 33.01575469970703
+    },
+    {
+      "elapsed": 5.046,
+      "cpuPercent": 0.06510416666666666,
+      "privateWSMB": 1241.0625,
+      "workingSetMB": 2284.76171875,
+      "commitMB": 1653.1484375,
+      "processCount": 19,
+      "ioReadKBps": 1.09,
+      "ioWriteKBps": 1.09,
+      "systemCPUPercent": 18.7,
+      "availableRAMGB": 32.98236846923828
+    },
+    {
+      "elapsed": 6.062,
+      "cpuPercent": 1.345656988184659,
+      "privateWSMB": 1243.515625,
+      "workingSetMB": 2287.30078125,
+      "commitMB": 1660.0859375,
+      "processCount": 19,
+      "ioReadKBps": 537.76,
+      "ioWriteKBps": 1094.4,
+      "systemCPUPercent": 21.1,
+      "availableRAMGB": 32.96915817260742
+    },
+    {
+      "elapsed": 7.062,
+      "cpuPercent": 0.32552083333333337,
+      "privateWSMB": 1238.5546875,
+      "workingSetMB": 2282.33984375,
+      "commitMB": 1654.40234375,
+      "processCount": 19,
+      "ioReadKBps": 22.49,
+      "ioWriteKBps": 22.49,
+      "systemCPUPercent": 19.6,
+      "availableRAMGB": 33.001922607421875
+    },
+    {
+      "elapsed": 8.078,
+      "cpuPercent": 0.12815780839899787,
+      "privateWSMB": 1238.78515625,
+      "workingSetMB": 2282.5078125,
+      "commitMB": 1654.38671875,
+      "processCount": 19,
+      "ioReadKBps": 1.08,
+      "ioWriteKBps": 1.08,
+      "systemCPUPercent": 15.0,
+      "availableRAMGB": 33.016319274902344
+    },
+    {
+      "elapsed": 9.078,
+      "cpuPercent": 1.6276041666666667,
+      "privateWSMB": 1239.53515625,
+      "workingSetMB": 2283.39453125,
+      "commitMB": 1650.98046875,
+      "processCount": 19,
+      "ioReadKBps": 1106.79,
+      "ioWriteKBps": 1408.3,
+      "systemCPUPercent": 16.6,
+      "availableRAMGB": 32.99549865722656
+    },
+    {
+      "elapsed": 10.093,
+      "cpuPercent": 0.1924261083744946,
+      "privateWSMB": 1217.37890625,
+      "workingSetMB": 2261.28125,
+      "commitMB": 1629.49609375,
+      "processCount": 19,
+      "ioReadKBps": 29.57,
+      "ioWriteKBps": 29.57,
+      "systemCPUPercent": 11.2,
+      "availableRAMGB": 33.01045608520508
+    },
+    {
+      "elapsed": 11.093,
+      "cpuPercent": 0.13020833333333331,
+      "privateWSMB": 1217.4453125,
+      "workingSetMB": 2261.26171875,
+      "commitMB": 1629.609375,
+      "processCount": 19,
+      "ioReadKBps": 6.51,
+      "ioWriteKBps": 6.63,
+      "systemCPUPercent": 9.2,
+      "availableRAMGB": 33.02671432495117
+    },
+    {
+      "elapsed": 12.109,
+      "cpuPercent": 0.32039452099749466,
+      "privateWSMB": 1217.14453125,
+      "workingSetMB": 2261.08984375,
+      "commitMB": 1634.1953125,
+      "processCount": 19,
+      "ioReadKBps": 45.71,
+      "ioWriteKBps": 93.51,
+      "systemCPUPercent": 11.8,
+      "availableRAMGB": 33.02138137817383
+    },
+    {
+      "elapsed": 13.109,
+      "cpuPercent": 0.0,
+      "privateWSMB": 1213.95703125,
+      "workingSetMB": 2257.86328125,
+      "commitMB": 1631.1875,
+      "processCount": 19,
+      "ioReadKBps": 0.98,
+      "ioWriteKBps": 0.98,
+      "systemCPUPercent": 14.5,
+      "availableRAMGB": 33.04927062988281
+    },
+    {
+      "elapsed": 14.125,
+      "cpuPercent": 0.0,
+      "privateWSMB": 1213.9765625,
+      "workingSetMB": 2257.7578125,
+      "commitMB": 1631.17578125,
+      "processCount": 19,
+      "ioReadKBps": 0.75,
+      "ioWriteKBps": 0.87,
+      "systemCPUPercent": 12.1,
+      "availableRAMGB": 33.07942199707031
+    },
+    {
+      "elapsed": 15.125,
+      "cpuPercent": 0.6510416666666667,
+      "privateWSMB": 1206.2890625,
+      "workingSetMB": 2250.07421875,
+      "commitMB": 1619.421875,
+      "processCount": 19,
+      "ioReadKBps": 1.75,
+      "ioWriteKBps": 1.75,
+      "systemCPUPercent": 10.3,
+      "availableRAMGB": 33.1040153503418
+    }
+  ],
+  "processes": {
+    "11412": {
+      "cpu": 7.71875,
+      "privateWS": 112721920,
+      "workingSet": 252637184,
+      "commit": 124547072,
+      "readBytes": 494596128,
+      "writeBytes": 296368455,
+      "name": "chrome.exe",
+      "created": 1798696775.1598282
+    },
+    "26264": {
+      "cpu": 0.0,
+      "privateWS": 1527808,
+      "workingSet": 10223616,
+      "commit": 2273280,
+      "readBytes": 1224,
+      "writeBytes": 408,
+      "name": "chrome.exe",
+      "created": 1798696775.1706975
+    },
+    "33308": {
+      "cpu": 9.625,
+      "privateWS": 88399872,
+      "workingSet": 173752320,
+      "commit": 237862912,
+      "readBytes": 11478102,
+      "writeBytes": 6275924,
+      "name": "chrome.exe",
+      "created": 1798696775.2686012
+    },
+    "5824": {
+      "cpu": 3.84375,
+      "privateWS": 25309184,
+      "workingSet": 62545920,
+      "commit": 33095680,
+      "readBytes": 5941982,
+      "writeBytes": 115761871,
+      "name": "chrome.exe",
+      "created": 1798696775.273744
+    },
+    "29724": {
+      "cpu": 0.046875,
+      "privateWS": 9265152,
+      "workingSet": 27041792,
+      "commit": 14868480,
+      "readBytes": 3695144,
+      "writeBytes": 4001904,
+      "name": "chrome.exe",
+      "created": 1798696775.2852607
+    },
+    "30456": {
+      "cpu": 0.359375,
+      "privateWS": 43769856,
+      "workingSet": 109391872,
+      "commit": 53567488,
+      "readBytes": 789144,
+      "writeBytes": 149632,
+      "name": "chrome.exe",
+      "created": 1798696775.3292549
+    },
+    "31440": {
+      "cpu": 1.953125,
+      "privateWS": 122675200,
+      "workingSet": 209379328,
+      "commit": 136355840,
+      "readBytes": 2851064,
+      "writeBytes": 9638459,
+      "name": "chrome.exe",
+      "created": 1798696775.3559008
+    },
+    "28628": {
+      "cpu": 2.375,
+      "privateWS": 119115776,
+      "workingSet": 197554176,
+      "commit": 130129920,
+      "readBytes": 2985208,
+      "writeBytes": 10332564,
+      "name": "chrome.exe",
+      "created": 1798696775.3564014
+    },
+    "12632": {
+      "cpu": 0.0625,
+      "privateWS": 11706368,
+      "workingSet": 45473792,
+      "commit": 20525056,
+      "readBytes": 49760,
+      "writeBytes": 16224,
+      "name": "chrome.exe",
+      "created": 1798696775.4336417
+    },
+    "23460": {
+      "cpu": 0.0625,
+      "privateWS": 16449536,
+      "workingSet": 50933760,
+      "commit": 25567232,
+      "readBytes": 47464,
+      "writeBytes": 16456,
+      "name": "chrome.exe",
+      "created": 1798696775.4558024
+    },
+    "15628": {
+      "cpu": 1.015625,
+      "privateWS": 50348032,
+      "workingSet": 117043200,
+      "commit": 61526016,
+      "readBytes": 277732,
+      "writeBytes": 82496,
+      "name": "chrome.exe",
+      "created": 1798696777.607751
+    },
+    "9524": {
+      "cpu": 2.203125,
+      "privateWS": 108093440,
+      "workingSet": 201883648,
+      "commit": 125624320,
+      "readBytes": 3276264,
+      "writeBytes": 6248813,
+      "name": "chrome.exe",
+      "created": 1798696778.222958
+    },
+    "30932": {
+      "cpu": 4.328125,
+      "privateWS": 207515648,
+      "workingSet": 302886912,
+      "commit": 226357248,
+      "readBytes": 2189728,
+      "writeBytes": 2457856,
+      "name": "chrome.exe",
+      "created": 1798696779.0873911
+    },
+    "24116": {
+      "cpu": 0.09375,
+      "privateWS": 13234176,
+      "workingSet": 58413056,
+      "commit": 21086208,
+      "readBytes": 77552,
+      "writeBytes": 31752,
+      "name": "chrome.exe",
+      "created": 1798696779.3627372
+    },
+    "3392": {
+      "cpu": 3.59375,
+      "privateWS": 297889792,
+      "workingSet": 388386816,
+      "commit": 385089536,
+      "readBytes": 1430388,
+      "writeBytes": 936425,
+      "name": "chrome.exe",
+      "created": 1798696779.6444097
+    },
+    "27464": {
+      "cpu": 0.03125,
+      "privateWS": 8560640,
+      "workingSet": 35758080,
+      "commit": 15794176,
+      "readBytes": 23248,
+      "writeBytes": 8384,
+      "name": "chrome.exe",
+      "created": 1798696780.1434212
+    },
+    "10436": {
+      "cpu": 0.1875,
+      "privateWS": 15372288,
+      "workingSet": 56975360,
+      "commit": 59121664,
+      "readBytes": 91254,
+      "writeBytes": 4296,
+      "name": "chrome.exe",
+      "created": 1798696780.7142951
+    },
+    "30920": {
+      "cpu": 0.015625,
+      "privateWS": 4386816,
+      "workingSet": 23404544,
+      "commit": 8904704,
+      "readBytes": 8776,
+      "writeBytes": 5160,
+      "name": "chrome.exe",
+      "created": 1798696780.7145612
+    },
+    "25076": {
+      "cpu": 0.03125,
+      "privateWS": 8544256,
+      "workingSet": 35688448,
+      "commit": 15790080,
+      "readBytes": 23664,
+      "writeBytes": 8512,
+      "name": "chrome.exe",
+      "created": 1798696786.8414292
+    }
+  }
+}

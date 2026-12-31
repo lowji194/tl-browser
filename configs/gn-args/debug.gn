@@ -7,6 +7,5 @@ blink_symbol_level = 0
 v8_symbol_level = 0
 dcheck_always_on = true
 target_cpu = "x64"
-enable_nacl = false
 proprietary_codecs = false
 ffmpeg_branding = "Chromium"
