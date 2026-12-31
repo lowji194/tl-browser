@@ -1,0 +1,2331 @@
+From 6d00053497160422ccd519ed7046f72fb8e4fc0d Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Thu, 31 Dec 2026 23:36:00 +0700
+Subject: [PATCH] crb: add right-side sidebar rail with adaptive overflow
+ header and mobile default
+
+---
+ chrome/browser/crb_containers/BUILD.gn        |    6 +
+ .../browser/crb_containers/sidebar_store.cc   |  457 ++++++++
+ chrome/browser/crb_containers/sidebar_store.h |   80 ++
+ chrome/browser/crb_containers/sidebar_ui.cc   |  387 +++++++
+ chrome/browser/crb_containers/sidebar_ui.h    |   33 +
+ chrome/browser/crb_containers/sidebar_view.cc | 1014 +++++++++++++++++
+ chrome/browser/crb_containers/sidebar_view.h  |  152 +++
+ .../views/app_menu/action_app_menu_manager.cc |    2 +
+ chrome/browser/ui/views/frame/browser_view.cc |   29 +
+ chrome/browser/ui/views/frame/browser_view.h  |    7 +
+ .../browser/ui/webui/chrome_web_ui_configs.cc |    2 +
+ 11 files changed, 2169 insertions(+)
+ create mode 100644 chrome/browser/crb_containers/sidebar_store.cc
+ create mode 100644 chrome/browser/crb_containers/sidebar_store.h
+ create mode 100644 chrome/browser/crb_containers/sidebar_ui.cc
+ create mode 100644 chrome/browser/crb_containers/sidebar_ui.h
+ create mode 100644 chrome/browser/crb_containers/sidebar_view.cc
+ create mode 100644 chrome/browser/crb_containers/sidebar_view.h
+
+diff --git a/chrome/browser/crb_containers/BUILD.gn b/chrome/browser/crb_containers/BUILD.gn
+index be88769cc0..11cb620d26 100644
+--- a/chrome/browser/crb_containers/BUILD.gn
++++ b/chrome/browser/crb_containers/BUILD.gn
+@@ -88,6 +88,12 @@ source_set("crb_containers_ui") {
+     "sessions_ui.cc",
+     "sessions_ui.h",
+     "sessions_webui_assets.h",
++    "sidebar_store.cc",
++    "sidebar_store.h",
++    "sidebar_ui.cc",
++    "sidebar_ui.h",
++    "sidebar_view.cc",
++    "sidebar_view.h",
+     "sync_manager.cc",
+     "sync_manager.h",
+     "sync_ui.cc",
+diff --git a/chrome/browser/crb_containers/sidebar_store.cc b/chrome/browser/crb_containers/sidebar_store.cc
+new file mode 100644
+index 0000000000..1c9f001a2d
+--- /dev/null
++++ b/chrome/browser/crb_containers/sidebar_store.cc
+@@ -0,0 +1,457 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/sidebar_store.h"
++
++#include <algorithm>
++
++#include "base/base64.h"
++#include "base/files/file_util.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/memory/ref_counted.h"
++#include "base/no_destructor.h"
++#include "base/strings/escape.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/uuid.h"
++#include "base/values.h"
++#include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/storage_partition.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/mojom/url_response_head.mojom.h"
++#include "third_party/boringssl/src/include/openssl/sha.h"
++#include "url/gurl.h"
++
++namespace crb_containers {
++
++namespace {
++
++base::RepeatingCallbackList<void(const base::FilePath&)>& GetObserverList() {
++  static base::NoDestructor<
++      base::RepeatingCallbackList<void(const base::FilePath&)>>
++      list;
++  return *list;
++}
++
++void NotifyChanged(const base::FilePath& profile_path) {
++  GetObserverList().Notify(profile_path);
++}
++
++base::FilePath ConfigPath(const base::FilePath& profile_path) {
++  return profile_path.AppendASCII("crb_sidebar.json");
++}
++
++std::string NormalizeUrl(const std::string& raw) {
++  std::string s = std::string(base::TrimWhitespaceASCII(raw, base::TRIM_ALL));
++  if (s.empty()) {
++    return "";
++  }
++  if (!base::StartsWith(s, "http://", base::CompareCase::INSENSITIVE_ASCII) &&
++      !base::StartsWith(s, "https://", base::CompareCase::INSENSITIVE_ASCII)) {
++    s = "https://" + s;
++  }
++  GURL g(s);
++  if (!g.is_valid() || (!g.SchemeIs("http") && !g.SchemeIs("https"))) {
++    return "";
++  }
++  return g.spec();
++}
++
++std::string FallbackTitle(const std::string& url_str) {
++  std::string host = CleanSidebarHost(url_str);
++  if (const size_t dot = host.find('.'); dot != std::string::npos && dot > 0) {
++    host = host.substr(0, dot);
++  }
++  if (!host.empty()) {
++    host[0] = static_cast<char>(base::ToUpperASCII(host[0]));
++  }
++  return host.empty() ? "Web" : host;
++}
++
++std::string HashHostKey(const std::string& host) {
++  unsigned char digest[SHA256_DIGEST_LENGTH];
++  SHA256(reinterpret_cast<const unsigned char*>(host.data()), host.size(),
++         digest);
++  return base::ToLowerASCII(base::HexEncode(digest)).substr(0, 24);
++}
++
++base::FilePath FaviconPath(const base::FilePath& profile_path,
++                           const std::string& host) {
++  return profile_path.AppendASCII("crb_favicons")
++      .AppendASCII(HashHostKey(host) + ".img");
++}
++
++std::string DetectImageMime(const std::string& bytes) {
++  if (bytes.size() >= 8 && static_cast<uint8_t>(bytes[0]) == 0x89 &&
++      bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
++    return "image/png";
++  }
++  if (bytes.size() >= 3 && static_cast<uint8_t>(bytes[0]) == 0xFF &&
++      static_cast<uint8_t>(bytes[1]) == 0xD8) {
++    return "image/jpeg";
++  }
++  if (bytes.size() >= 4 && bytes[0] == 0 && bytes[1] == 0 &&
++      bytes[2] == 1 && bytes[3] == 0) {
++    return "image/x-icon";
++  }
++  if (bytes.size() >= 12 && bytes.substr(0, 4) == "RIFF" &&
++      bytes.substr(8, 4) == "WEBP") {
++    return "image/webp";
++  }
++  return "";
++}
++
++std::vector<SidebarSite> DefaultSites() {
++  return {
++      {"tg", "Telegram Web", "https://web.telegram.org/", true, 520},
++      {"zalo", "Zalo", "https://chat.zalo.me/", true, 480},
++      {"yt", "YouTube", "https://www.youtube.com/", false, 430},
++      {"tr", "Google Dịch", "https://translate.google.com/", false, 400},
++      {"gpt", "ChatGPT", "https://chatgpt.com/", false, 440},
++      {"msg", "Messenger", "https://www.messenger.com/", true, 480},
++      {"fb", "Facebook", "https://www.facebook.com/", false, 430},
++  };
++}
++
++class SidebarFaviconFetcher : public base::RefCounted<SidebarFaviconFetcher> {
++ public:
++  void Start(base::WeakPtr<Profile> profile,
++             const std::string& url_str,
++             base::OnceClosure on_done) {
++    GURL g(url_str);
++    if (!profile || !g.is_valid() ||
++        (!g.SchemeIs("http") && !g.SchemeIs("https"))) {
++      if (on_done) {
++        std::move(on_done).Run();
++      }
++      return;
++    }
++    profile_ = std::move(profile);
++    host_ = CleanSidebarHost(g.spec());
++    origin_ = g.DeprecatedGetOriginAsURL().spec();
++    on_done_ = std::move(on_done);
++    const std::string s2_url =
++        "https://www.google.com/s2/favicons?sz=64&domain_url=" +
++        base::EscapeQueryParamValue(origin_, false);
++    Download(s2_url, /*tried_s2=*/true);
++  }
++
++ private:
++  friend class base::RefCounted<SidebarFaviconFetcher>;
++  ~SidebarFaviconFetcher() = default;
++
++  void Download(const std::string& fetch_url, bool tried_s2) {
++    if (!profile_) {
++      Finish();
++      return;
++    }
++    auto* sp = profile_->GetDefaultStoragePartition();
++    auto* factory = sp ? sp->GetURLLoaderFactoryForBrowserProcess().get()
++                       : nullptr;
++    if (!factory) {
++      Finish();
++      return;
++    }
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(fetch_url);
++    req->method = "GET";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    loader_ = network::SimpleURLLoader::Create(std::move(req),
++                                               MISSING_TRAFFIC_ANNOTATION);
++    loader_->DownloadToString(
++        factory,
++        base::BindOnce(&SidebarFaviconFetcher::OnLoaded, this, tried_s2),
++        256 * 1024);
++  }
++
++  void OnLoaded(bool tried_s2, std::optional<std::string> body) {
++    if (body && body->size() > 64 && !DetectImageMime(*body).empty() &&
++        profile_) {
++      const base::FilePath dst = FaviconPath(profile_->GetPath(), host_);
++      base::CreateDirectory(dst.DirName());
++      base::WriteFile(dst, *body);
++      Finish();
++      return;
++    }
++    if (tried_s2) {
++      Download(origin_ + "favicon.ico", /*tried_s2=*/false);
++      return;
++    }
++    Finish();
++  }
++
++  void Finish() {
++    if (on_done_) {
++      std::move(on_done_).Run();
++    }
++  }
++
++  base::WeakPtr<Profile> profile_;
++  std::string host_;
++  std::string origin_;
++  base::OnceClosure on_done_;
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++};
++
++}  // namespace
++
++std::string CleanSidebarHost(const std::string& url_str) {
++  GURL g(url_str);
++  if (!g.is_valid()) {
++    return "";
++  }
++  std::string h = base::ToLowerASCII(std::string(g.host()));
++  if (base::StartsWith(h, "www.")) {
++    h = h.substr(4);
++  }
++  return h;
++}
++
++SidebarConfig GetSidebarConfig(const base::FilePath& profile_path) {
++  SidebarConfig cfg;
++  cfg.sites = DefaultSites();
++  if (profile_path.empty()) {
++    return cfg;
++  }
++  std::string raw;
++  if (!base::ReadFileToString(ConfigPath(profile_path), &raw) || raw.empty()) {
++    return cfg;
++  }
++  auto parsed = base::JSONReader::ReadDict(raw, base::JSON_PARSE_RFC);
++  if (!parsed) {
++    return cfg;
++  }
++  if (std::optional<bool> en = parsed->FindBool("enabled")) {
++    cfg.enabled = *en;
++  }
++  if (std::optional<bool> pin = parsed->FindBool("pinned")) {
++    cfg.pinned = *pin;
++  }
++  if (const base::ListValue* list = parsed->FindList("sites")) {
++    std::vector<SidebarSite> loaded;
++    for (const base::Value& item : *list) {
++      const base::DictValue* d = item.GetIfDict();
++      if (!d) {
++        continue;
++      }
++      const std::string* url_ptr = d->FindString("url");
++      if (!url_ptr || url_ptr->empty()) {
++        continue;
++      }
++      SidebarSite site;
++      if (const std::string* id_ptr = d->FindString("id");
++          id_ptr && !id_ptr->empty()) {
++        site.id = *id_ptr;
++      } else {
++        site.id = base::Uuid::GenerateRandomV4().AsLowercaseString().substr(0, 8);
++      }
++      site.url = *url_ptr;
++      if (const std::string* t = d->FindString("title"); t && !t->empty()) {
++        site.title = *t;
++      } else {
++        site.title = FallbackTitle(site.url);
++      }
++      site.desktop_ua = d->FindBool("desktop_ua").value_or(false);
++      site.width = std::clamp(
++          d->FindInt("width").value_or(kSidebarDefaultPanelWidth),
++          kSidebarMinPanelWidth, kSidebarMaxPanelWidth);
++      loaded.push_back(std::move(site));
++    }
++    if (!loaded.empty()) {
++      cfg.sites = std::move(loaded);
++    }
++  }
++  return cfg;
++}
++
++void SaveSidebarConfig(const base::FilePath& profile_path,
++                       const SidebarConfig& config) {
++  if (profile_path.empty()) {
++    return;
++  }
++  base::DictValue root;
++  root.Set("enabled", config.enabled);
++  root.Set("pinned", config.pinned);
++  base::ListValue list;
++  for (const auto& s : config.sites) {
++    base::DictValue d;
++    d.Set("id", s.id);
++    d.Set("title", s.title);
++    d.Set("url", s.url);
++    d.Set("desktop_ua", s.desktop_ua);
++    d.Set("width",
++          std::clamp(s.width, kSidebarMinPanelWidth, kSidebarMaxPanelWidth));
++    list.Append(std::move(d));
++  }
++  root.Set("sites", std::move(list));
++  if (auto json = base::WriteJsonWithOptions(
++          root, base::JSONWriter::OPTIONS_PRETTY_PRINT)) {
++    base::CreateDirectory(profile_path);
++    base::WriteFile(ConfigPath(profile_path), *json);
++  }
++  NotifyChanged(profile_path);
++}
++
++bool AddSidebarSite(const base::FilePath& profile_path,
++                    const std::string& raw_url,
++                    const std::string& raw_title,
++                    bool desktop_ua,
++                    SidebarSite* out_site) {
++  const std::string url = NormalizeUrl(raw_url);
++  if (url.empty()) {
++    return false;
++  }
++  SidebarConfig cfg = GetSidebarConfig(profile_path);
++  SidebarSite site;
++  site.id = base::Uuid::GenerateRandomV4().AsLowercaseString().substr(0, 8);
++  site.url = url;
++  std::string title =
++      std::string(base::TrimWhitespaceASCII(raw_title, base::TRIM_ALL));
++  site.title = title.empty() ? FallbackTitle(url) : title;
++  site.desktop_ua = desktop_ua;
++  site.width = kSidebarDefaultPanelWidth;
++  cfg.sites.push_back(site);
++  SaveSidebarConfig(profile_path, cfg);
++  if (out_site) {
++    *out_site = site;
++  }
++  return true;
++}
++
++bool RemoveSidebarSite(const base::FilePath& profile_path,
++                       const std::string& id) {
++  SidebarConfig cfg = GetSidebarConfig(profile_path);
++  const size_t before = cfg.sites.size();
++  cfg.sites.erase(
++      std::remove_if(cfg.sites.begin(), cfg.sites.end(),
++                     [&](const SidebarSite& s) { return s.id == id; }),
++      cfg.sites.end());
++  if (cfg.sites.size() == before) {
++    return false;
++  }
++  SaveSidebarConfig(profile_path, cfg);
++  return true;
++}
++
++bool ToggleSidebarSiteDesktopUa(const base::FilePath& profile_path,
++                                const std::string& id,
++                                bool* out_desktop) {
++  SidebarConfig cfg = GetSidebarConfig(profile_path);
++  for (auto& s : cfg.sites) {
++    if (s.id == id) {
++      s.desktop_ua = !s.desktop_ua;
++      if (out_desktop) {
++        *out_desktop = s.desktop_ua;
++      }
++      SaveSidebarConfig(profile_path, cfg);
++      return true;
++    }
++  }
++  return false;
++}
++
++bool SetSidebarSiteWidth(const base::FilePath& profile_path,
++                         const std::string& id,
++                         int width) {
++  SidebarConfig cfg = GetSidebarConfig(profile_path);
++  for (auto& s : cfg.sites) {
++    if (s.id == id) {
++      const int clamped =
++          std::clamp(width, kSidebarMinPanelWidth, kSidebarMaxPanelWidth);
++      if (s.width == clamped) {
++        return true;
++      }
++      s.width = clamped;
++      SaveSidebarConfig(profile_path, cfg);
++      return true;
++    }
++  }
++  return false;
++}
++
++bool MoveSidebarSite(const base::FilePath& profile_path,
++                     const std::string& id,
++                     int delta) {
++  SidebarConfig cfg = GetSidebarConfig(profile_path);
++  for (size_t i = 0; i < cfg.sites.size(); ++i) {
++    if (cfg.sites[i].id == id) {
++      const int target = static_cast<int>(i) + delta;
++      if (target < 0 || target >= static_cast<int>(cfg.sites.size())) {
++        return false;
++      }
++      std::swap(cfg.sites[i], cfg.sites[static_cast<size_t>(target)]);
++      SaveSidebarConfig(profile_path, cfg);
++      return true;
++    }
++  }
++  return false;
++}
++
++void SetSidebarEnabled(const base::FilePath& profile_path, bool enabled) {
++  SidebarConfig cfg = GetSidebarConfig(profile_path);
++  if (cfg.enabled == enabled) {
++    return;
++  }
++  cfg.enabled = enabled;
++  SaveSidebarConfig(profile_path, cfg);
++}
++
++void SetSidebarPinned(const base::FilePath& profile_path, bool pinned) {
++  SidebarConfig cfg = GetSidebarConfig(profile_path);
++  if (cfg.pinned == pinned) {
++    return;
++  }
++  cfg.pinned = pinned;
++  SaveSidebarConfig(profile_path, cfg);
++}
++
++std::string LoadSidebarFaviconBytes(const base::FilePath& profile_path,
++                                    const std::string& url_str) {
++  const std::string host = CleanSidebarHost(url_str);
++  if (profile_path.empty() || host.empty()) {
++    return "";
++  }
++  std::string raw;
++  if (!base::ReadFileToString(FaviconPath(profile_path, host), &raw) ||
++      raw.empty() || DetectImageMime(raw).empty()) {
++    return "";
++  }
++  return raw;
++}
++
++std::string LoadSidebarFaviconDataUrl(const base::FilePath& profile_path,
++                                      const std::string& url_str) {
++  const std::string raw = LoadSidebarFaviconBytes(profile_path, url_str);
++  if (raw.empty()) {
++    return "";
++  }
++  const std::string mime = DetectImageMime(raw);
++  if (mime.empty()) {
++    return "";
++  }
++  return "data:" + mime + ";base64," + base::Base64Encode(raw);
++}
++
++void FetchSidebarFaviconAsync(Profile* profile,
++                              const std::string& url_str,
++                              base::OnceClosure on_done) {
++  if (!profile) {
++    if (on_done) {
++      std::move(on_done).Run();
++    }
++    return;
++  }
++  auto fetcher = base::MakeRefCounted<SidebarFaviconFetcher>();
++  fetcher->Start(profile->GetWeakPtr(), url_str, std::move(on_done));
++}
++
++base::CallbackListSubscription RegisterSidebarConfigChanged(
++    base::RepeatingCallback<void(const base::FilePath&)> cb) {
++  return GetObserverList().Add(std::move(cb));
++}
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/sidebar_store.h b/chrome/browser/crb_containers/sidebar_store.h
+new file mode 100644
+index 0000000000..2600cd999c
+--- /dev/null
++++ b/chrome/browser/crb_containers/sidebar_store.h
+@@ -0,0 +1,80 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_SIDEBAR_STORE_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_SIDEBAR_STORE_H_
++
++#include <string>
++#include <vector>
++
++#include "base/callback_list.h"
++#include "base/files/file_path.h"
++#include "base/functional/callback.h"
++
++class Profile;
++
++namespace crb_containers {
++
++inline constexpr int kSidebarRailWidth = 44;
++inline constexpr int kSidebarHeaderHeight = 40;
++inline constexpr int kSidebarSashWidth = 5;
++inline constexpr int kSidebarDefaultPanelWidth = 420;
++inline constexpr int kSidebarMinPanelWidth = 240;
++inline constexpr int kSidebarMaxPanelWidth = 980;
++
++struct SidebarSite {
++  std::string id;
++  std::string title;
++  std::string url;
++  bool desktop_ua = false;
++  int width = kSidebarDefaultPanelWidth;
++};
++
++struct SidebarConfig {
++  bool enabled = true;
++  bool pinned = true;
++  std::vector<SidebarSite> sites;
++};
++
++// Loads/saves <profile>/crb_sidebar.json. Right-side rail only.
++SidebarConfig GetSidebarConfig(const base::FilePath& profile_path);
++void SaveSidebarConfig(const base::FilePath& profile_path,
++                       const SidebarConfig& config);
++
++bool AddSidebarSite(const base::FilePath& profile_path,
++                    const std::string& raw_url,
++                    const std::string& raw_title,
++                    bool desktop_ua,
++                    SidebarSite* out_site = nullptr);
++bool RemoveSidebarSite(const base::FilePath& profile_path,
++                       const std::string& id);
++bool ToggleSidebarSiteDesktopUa(const base::FilePath& profile_path,
++                                const std::string& id,
++                                bool* out_desktop = nullptr);
++bool SetSidebarSiteWidth(const base::FilePath& profile_path,
++                         const std::string& id,
++                         int width);
++bool MoveSidebarSite(const base::FilePath& profile_path,
++                     const std::string& id,
++                     int delta);
++void SetSidebarEnabled(const base::FilePath& profile_path, bool enabled);
++void SetSidebarPinned(const base::FilePath& profile_path, bool pinned);
++
++// Shared favicon cache helper (<profile>/crb_favicons/).
++std::string CleanSidebarHost(const std::string& url_str);
++std::string LoadSidebarFaviconBytes(const base::FilePath& profile_path,
++                                    const std::string& url_str);
++std::string LoadSidebarFaviconDataUrl(const base::FilePath& profile_path,
++                                      const std::string& url_str);
++void FetchSidebarFaviconAsync(Profile* profile,
++                              const std::string& url_str,
++                              base::OnceClosure on_done);
++
++// Notifies all open windows when sidebar config changes.
++base::CallbackListSubscription RegisterSidebarConfigChanged(
++    base::RepeatingCallback<void(const base::FilePath&)> cb);
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_SIDEBAR_STORE_H_
+diff --git a/chrome/browser/crb_containers/sidebar_ui.cc b/chrome/browser/crb_containers/sidebar_ui.cc
+new file mode 100644
+index 0000000000..f0f380fddd
+--- /dev/null
++++ b/chrome/browser/crb_containers/sidebar_ui.cc
+@@ -0,0 +1,387 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/sidebar_ui.h"
++
++#include <memory>
++#include <string>
++#include <string_view>
++
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/memory/ref_counted_memory.h"
++#include "base/values.h"
++#include "chrome/browser/crb_containers/m5_store.h"
++#include "chrome/browser/crb_containers/sidebar_store.h"
++#include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/browser/web_ui_message_handler.h"
++#include "services/network/public/mojom/content_security_policy.mojom.h"
++
++namespace crb_containers {
++
++namespace {
++
++inline constexpr char kSidebarHtml[] = R"HTML(<!doctype html>
++<html lang="vi">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <title>Thanh bên</title>
++  <link rel="stylesheet" href="styles.css">
++</head>
++<body>
++  <div class="shell">
++    <header class="topbar">
++      <div class="head-id">
++        <div class="head-ico" aria-hidden="true">
++          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M15 3v18"/></svg>
++        </div>
++        <div>
++          <h1>Thanh bên</h1>
++          <p class="sub">Ghim trang web và công cụ nhanh bên phải trình duyệt</p>
++        </div>
++      </div>
++    </header>
++
++    <div class="card accent-blue">
++      <label class="row">
++        <div><strong>Hiển thị thanh bên</strong><small>Giữ dải biểu tượng gọn sát cạnh phải cửa sổ</small></div>
++        <span class="switch"><input type="checkbox" id="chk-enabled"><span class="slider"></span></span>
++      </label>
++      <label class="row">
++        <div><strong>Luôn ghim cửa sổ thanh bên</strong><small>Đẩy gọn trang web chính thay vì đè lên nội dung</small></div>
++        <span class="switch"><input type="checkbox" id="chk-pinned"><span class="slider"></span></span>
++      </label>
++    </div>
++
++    <div class="card accent-green">
++      <strong class="sec-title">Thêm trang vào thanh bên</strong>
++      <form id="add-form" class="add-grid">
++        <input id="inp-url" type="text" placeholder="Địa chỉ web (vd: https://web.whatsapp.com)" required autocomplete="off">
++        <input id="inp-title" type="text" placeholder="Tên hiển thị (tùy chọn)" maxlength="32" autocomplete="off">
++        <button type="submit" class="btn-primary">
++          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
++          <span>Thêm</span>
++        </button>
++      </form>
++      <p class="hint">Trang mới mặc định mở ở bản di động. Có thể đổi sang bản máy tính ngay trên thanh bên.</p>
++    </div>
++
++    <div class="card accent-indigo">
++      <div class="sec-head">
++        <strong class="sec-title">Trang đã ghim</strong>
++        <span id="site-count" class="count-pill">0</span>
++      </div>
++      <div id="site-list" class="site-list"></div>
++    </div>
++  </div>
++  <div id="toast" class="toast hidden"></div>
++  <script src="app.js"></script>
++</body>
++</html>
++)HTML";
++
++inline constexpr char kSidebarCss[] = R"CSS(
++:root {
++  color-scheme: light dark;
++  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
++  --bg: #f4f6fa;
++  --surface: #ffffff;
++  --subtle: #f1f5f9;
++  --border: #e2e8f0;
++  --text: #0f172a;
++  --muted: #64748b;
++  --blue: #2563eb;
++  --blue-hover: #1d4ed8;
++  --green: #059669;
++  --green-hover: #047857;
++  --indigo: #4f46e5;
++  --red: #dc2626;
++  --switch-off: #cbd5e1;
++}
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) {
++    --bg: #111318;
++    --surface: #181b22;
++    --subtle: #20242e;
++    --border: #282e3b;
++    --text: #f1f5f9;
++    --muted: #94a3b8;
++    --switch-off: #334155;
++  }
++}
++:root[data-theme="dark"] {
++  --bg: #111318;
++  --surface: #181b22;
++  --subtle: #20242e;
++  --border: #282e3b;
++  --text: #f1f5f9;
++  --muted: #94a3b8;
++  --switch-off: #334155;
++}
++* { box-sizing: border-box; }
++body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--text); background: var(--bg); display: flex; justify-content: center; padding: 16px 14px 28px; min-height: 100vh; }
++.shell { width: 580px; max-width: 100%; display: flex; flex-direction: column; gap: 12px; }
++.topbar { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--blue); border-radius: 12px; padding: 12px 15px; box-shadow: 0 1px 2px rgba(15,23,42,0.05); }
++.head-id { display: flex; align-items: center; gap: 10px; }
++.head-ico { width: 34px; height: 34px; border-radius: 10px; background: rgba(37,99,235,0.12); color: var(--blue); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
++h1 { margin: 0; font-size: 16px; font-weight: 700; }
++.sub { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
++.card { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--border); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(15,23,42,0.05); }
++.accent-blue { border-top-color: var(--blue); }
++.accent-green { border-top-color: var(--green); }
++.accent-indigo { border-top-color: var(--indigo); }
++.sec-head { display: flex; align-items: center; justify-content: space-between; }
++.sec-title { font-size: 13px; font-weight: 600; }
++.count-pill { font-size: 11px; font-weight: 700; color: var(--indigo); background: rgba(79,70,229,0.12); padding: 2px 8px; border-radius: 999px; }
++.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
++.row strong { display: block; font-size: 13px; }
++.row small { display: block; font-size: 11.5px; color: var(--muted); }
++.switch { position: relative; width: 38px; height: 22px; flex-shrink: 0; }
++.switch input { opacity: 0; width: 0; height: 0; }
++.slider { position: absolute; inset: 0; border-radius: 999px; background: var(--switch-off); transition: 150ms; }
++.slider::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; border-radius: 50%; background: #fff; transition: 150ms; box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
++.switch input:checked + .slider { background: var(--blue); }
++.switch input:checked + .slider::before { transform: translateX(16px); }
++.add-grid { display: grid; grid-template-columns: 1fr 160px auto; gap: 8px; align-items: center; }
++.add-grid input[type="text"] { height: 34px; border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; outline: none; }
++.add-grid input[type="text"]:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(5,150,105,0.16); }
++.hint { margin: 0; font-size: 11.5px; color: var(--muted); }
++.btn-primary { justify-self: end; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border: none; border-radius: 8px; background: var(--green); color: #fff; font-family: var(--font-ui); font-size: 12.5px; font-weight: 600; line-height: 1; cursor: pointer; }
++.btn-primary:hover { background: var(--green-hover); }
++.site-list { display: flex; flex-direction: column; gap: 6px; }
++.site-row { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--subtle); }
++.site-ico { width: 28px; height: 28px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: var(--blue); flex-shrink: 0; overflow: hidden; }
++.site-ico img { width: 20px; height: 20px; object-fit: contain; display: block; }
++.site-meta { flex: 1; min-width: 0; }
++.site-meta strong { display: block; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.site-meta small { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.ua-btn { height: 26px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 11px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
++.ua-btn.desktop { border-color: rgba(37,99,235,0.4); background: rgba(37,99,235,0.12); color: var(--blue); }
++.ico-btn { width: 26px; height: 26px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; padding: 0; }
++.ico-btn:hover { border-color: var(--blue); color: var(--blue); }
++.ico-btn.del:hover { border-color: var(--red); color: var(--red); }
++.ico-btn:disabled { opacity: 0.35; cursor: not-allowed; }
++.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 7px 14px; border-radius: 999px; font-size: 12px; }
++.hidden { display: none !important; }
++@media (max-width: 520px) {
++  .add-grid { grid-template-columns: 1fr; }
++  .btn-primary { justify-self: stretch; }
++}
++)CSS";
++
++inline constexpr char kSidebarJs[] = R"JS(
++function send(action, payload = {}) { chrome.send("crbSidebarAction", [action, JSON.stringify(payload)]); }
++function toast(msg) {
++  const el = document.getElementById("toast");
++  el.textContent = msg; el.classList.remove("hidden");
++  clearTimeout(toast._t);
++  toast._t = setTimeout(() => el.classList.add("hidden"), 1800);
++}
++window.crbReceiveSidebarState = (s) => {
++  if (!s) return;
++  const th = s.theme || "auto";
++  if (th === "light" || th === "dark") document.documentElement.setAttribute("data-theme", th);
++  else document.documentElement.removeAttribute("data-theme");
++  document.getElementById("chk-enabled").checked = Boolean(s.enabled);
++  document.getElementById("chk-pinned").checked = Boolean(s.pinned);
++  const sites = s.sites || [];
++  document.getElementById("site-count").textContent = String(sites.length);
++  const list = document.getElementById("site-list");
++  list.innerHTML = "";
++  sites.forEach((site, idx) => {
++    const row = document.createElement("div"); row.className = "site-row";
++    const ico = document.createElement("div"); ico.className = "site-ico";
++    if (site.icon_data) {
++      const im = document.createElement("img"); im.src = site.icon_data; im.alt = site.title; ico.appendChild(im);
++    } else {
++      ico.textContent = (site.title || "W").trim().charAt(0).toUpperCase();
++    }
++    const meta = document.createElement("div"); meta.className = "site-meta";
++    const st = document.createElement("strong"); st.textContent = site.title;
++    const sm = document.createElement("small"); sm.textContent = site.url;
++    meta.appendChild(st); meta.appendChild(sm);
++
++    const ua = document.createElement("button"); ua.type = "button";
++    ua.className = "ua-btn" + (site.desktop_ua ? " desktop" : "");
++    ua.textContent = site.desktop_ua ? "Máy tính" : "Di động";
++    ua.onclick = () => send("toggle_ua", { id: site.id });
++
++    const up = document.createElement("button"); up.type = "button"; up.className = "ico-btn"; up.title = "Lên";
++    up.disabled = idx === 0;
++    up.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>';
++    up.onclick = () => send("move", { id: site.id, delta: -1 });
++
++    const dn = document.createElement("button"); dn.type = "button"; dn.className = "ico-btn"; dn.title = "Xuống";
++    dn.disabled = idx === sites.length - 1;
++    dn.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
++    dn.onclick = () => send("move", { id: site.id, delta: 1 });
++
++    const del = document.createElement("button"); del.type = "button"; del.className = "ico-btn del"; del.title = "Xóa";
++    del.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>';
++    del.onclick = () => send("remove", { id: site.id });
++
++    row.appendChild(ico); row.appendChild(meta); row.appendChild(ua);
++    row.appendChild(up); row.appendChild(dn); row.appendChild(del);
++    list.appendChild(row);
++  });
++};
++document.getElementById("chk-enabled").onchange = (e) => send("set_enabled", { enabled: e.target.checked });
++document.getElementById("chk-pinned").onchange = (e) => send("set_pinned", { pinned: e.target.checked });
++document.getElementById("add-form").onsubmit = (e) => {
++  e.preventDefault();
++  const url = document.getElementById("inp-url").value.trim();
++  const title = document.getElementById("inp-title").value.trim();
++  if (!url) return;
++  send("add", { url, title, desktop_ua: false });
++  e.target.reset();
++  toast("Đã thêm vào thanh bên");
++};
++send("get_state");
++)JS";
++
++std::string_view StripQuery(std::string_view path) {
++  const size_t q = path.find('?');
++  return q == std::string_view::npos ? path : path.substr(0, q);
++}
++
++void HandleSidebarResource(const std::string& path,
++                           content::WebUIDataSource::GotDataCallback callback) {
++  const std::string_view clean = StripQuery(path);
++  const char* body = kSidebarHtml;
++  if (clean == "styles.css") {
++    body = kSidebarCss;
++  } else if (clean == "app.js") {
++    body = kSidebarJs;
++  }
++  std::move(callback).Run(
++      base::MakeRefCounted<base::RefCountedStaticMemory>(
++          base::as_byte_span(std::string_view(body))));
++}
++
++bool ShouldHandleSidebar(const std::string& path) {
++  const std::string_view clean = StripQuery(path);
++  return clean.empty() || clean == "index.html" || clean == "styles.css" ||
++         clean == "app.js";
++}
++
++class SidebarMessageHandler : public content::WebUIMessageHandler {
++ public:
++  SidebarMessageHandler() = default;
++  ~SidebarMessageHandler() override = default;
++
++  void RegisterMessages() override {
++    web_ui()->RegisterMessageCallback(
++        "crbSidebarAction",
++        base::BindRepeating(&SidebarMessageHandler::OnAction,
++                            base::Unretained(this)));
++  }
++
++ private:
++  void OnAction(const base::ListValue& args) {
++    if (args.empty() || !args[0].is_string()) {
++      return;
++    }
++    const std::string action = args[0].GetString();
++    base::DictValue payload;
++    if (args.size() > 1 && args[1].is_string()) {
++      if (auto parsed = base::JSONReader::ReadDict(args[1].GetString(),
++                                                   base::JSON_PARSE_RFC)) {
++        payload = std::move(*parsed);
++      }
++    }
++    Profile* profile = Profile::FromWebUI(web_ui());
++    const base::FilePath pp = profile ? profile->GetPath() : base::FilePath();
++
++    if (action == "set_enabled") {
++      SetSidebarEnabled(pp, payload.FindBool("enabled").value_or(true));
++    } else if (action == "set_pinned") {
++      SetSidebarPinned(pp, payload.FindBool("pinned").value_or(true));
++    } else if (action == "add") {
++      const std::string* url = payload.FindString("url");
++      const std::string* title = payload.FindString("title");
++      const bool desktop = payload.FindBool("desktop_ua").value_or(false);
++      SidebarSite added;
++      if (url && AddSidebarSite(pp, *url, title ? *title : "", desktop,
++                                &added)) {
++        FetchSidebarFaviconAsync(
++            profile, added.url,
++            base::BindOnce(&SidebarMessageHandler::PushStateSafe,
++                           weak_factory_.GetWeakPtr()));
++      }
++    } else if (action == "remove") {
++      if (const std::string* id = payload.FindString("id")) {
++        RemoveSidebarSite(pp, *id);
++      }
++    } else if (action == "toggle_ua") {
++      if (const std::string* id = payload.FindString("id")) {
++        ToggleSidebarSiteDesktopUa(pp, *id);
++      }
++    } else if (action == "move") {
++      const std::string* id = payload.FindString("id");
++      const int delta = payload.FindInt("delta").value_or(0);
++      if (id && delta != 0) {
++        MoveSidebarSite(pp, *id, delta);
++      }
++    }
++    PushState();
++  }
++
++  void PushStateSafe() { PushState(); }
++
++  void PushState() {
++    if (!IsJavascriptAllowed()) {
++      AllowJavascript();
++    }
++    Profile* profile = Profile::FromWebUI(web_ui());
++    const base::FilePath pp = profile ? profile->GetPath() : base::FilePath();
++    const SidebarConfig cfg = GetSidebarConfig(pp);
++    base::DictValue root;
++    root.Set("theme", GetM5Config(pp).theme);
++    root.Set("enabled", cfg.enabled);
++    root.Set("pinned", cfg.pinned);
++    base::ListValue list;
++    for (const auto& s : cfg.sites) {
++      base::DictValue d;
++      d.Set("id", s.id);
++      d.Set("title", s.title);
++      d.Set("url", s.url);
++      d.Set("desktop_ua", s.desktop_ua);
++      d.Set("width", s.width);
++      d.Set("icon_data", LoadSidebarFaviconDataUrl(pp, s.url));
++      list.Append(std::move(d));
++    }
++    root.Set("sites", std::move(list));
++    web_ui()->CallJavascriptFunctionUnsafe("window.crbReceiveSidebarState",
++                                           base::Value(std::move(root)));
++  }
++
++  base::WeakPtrFactory<SidebarMessageHandler> weak_factory_{this};
++};
++
++}  // namespace
++
++CrbSidebarUI::CrbSidebarUI(content::WebUI* web_ui) : WebUIController(web_ui) {
++  Profile* profile = Profile::FromWebUI(web_ui);
++  auto* source = content::WebUIDataSource::CreateAndAdd(profile, kSidebarHost);
++  source->SetRequestFilter(base::BindRepeating(&ShouldHandleSidebar),
++                           base::BindRepeating(&HandleSidebarResource));
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::ScriptSrc,
++      "script-src 'self' chrome://resources;");
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::StyleSrc,
++      "style-src 'self' 'unsafe-inline';");
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::ImgSrc, "img-src 'self' data:;");
++  source->DisableTrustedTypesCSP();
++  web_ui->AddMessageHandler(std::make_unique<SidebarMessageHandler>());
++}
++
++CrbSidebarUI::~CrbSidebarUI() = default;
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/sidebar_ui.h b/chrome/browser/crb_containers/sidebar_ui.h
+new file mode 100644
+index 0000000000..2146f2f0e6
+--- /dev/null
++++ b/chrome/browser/crb_containers/sidebar_ui.h
+@@ -0,0 +1,33 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_SIDEBAR_UI_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_SIDEBAR_UI_H_
++
++#include "content/public/browser/web_ui_controller.h"
++#include "content/public/browser/webui_config.h"
++#include "content/public/common/url_constants.h"
++
++namespace crb_containers {
++
++inline constexpr char kSidebarHost[] = "crb-sidebar";
++
++class CrbSidebarUI : public content::WebUIController {
++ public:
++  explicit CrbSidebarUI(content::WebUI* web_ui);
++  ~CrbSidebarUI() override;
++
++  CrbSidebarUI(const CrbSidebarUI&) = delete;
++  CrbSidebarUI& operator=(const CrbSidebarUI&) = delete;
++};
++
++class CrbSidebarUIConfig : public content::DefaultWebUIConfig<CrbSidebarUI> {
++ public:
++  CrbSidebarUIConfig()
++      : DefaultWebUIConfig(content::kChromeUIScheme, kSidebarHost) {}
++};
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_SIDEBAR_UI_H_
+diff --git a/chrome/browser/crb_containers/sidebar_view.cc b/chrome/browser/crb_containers/sidebar_view.cc
+new file mode 100644
+index 0000000000..01e069aed5
+--- /dev/null
++++ b/chrome/browser/crb_containers/sidebar_view.cc
+@@ -0,0 +1,1014 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/sidebar_view.h"
++
++#include <algorithm>
++#include <cmath>
++#include <utility>
++
++#include "base/containers/span.h"
++#include "base/functional/bind.h"
++#include "base/strings/utf_string_conversions.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/crb_containers/ext_manager_ui.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/singleton_tabs.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "components/vector_icons/vector_icons.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_entry.h"
++#include "content/public/browser/web_contents.h"
++#include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "third_party/skia/include/core/SkPath.h"
++#include "third_party/skia/include/core/SkRRect.h"
++#include "ui/base/cursor/cursor.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/image_model.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/codec/png_codec.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/gfx/font_list.h"
++#include "ui/gfx/geometry/insets.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/size.h"
++#include "ui/gfx/image/image_skia.h"
++#include "ui/gfx/paint_vector_icon.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/background.h"
++#include "ui/views/controls/button/button.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/controls/menu/menu_runner.h"
++#include "ui/views/controls/webview/webview.h"
++#include "ui/views/layout/fill_layout.h"
++#include "url/gurl.h"
++
++namespace crb_containers {
++
++namespace {
++
++enum OverflowCommand {
++  kCmdReload = 1001,
++  kCmdToggleUa = 1002,
++  kCmdHome = 1003,
++  kCmdOpenTab = 1004,
++  kCmdPageInfo = 1005,
++  kCmdSettings = 1006,
++};
++
++// Mobile UA used when a pinned site is in Mobile mode (compact sidebar layout).
++constexpr char kMobileUserAgent[] =
++    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
++    "(KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36";
++
++constexpr int kHeaderBtnSize = 28;
++constexpr int kHeaderBtnGap = 2;
++constexpr int kRailIconBtnSize = 34;
++constexpr int kRailIconGap = 5;
++
++SkColor RailBg(bool dark) {
++  return dark ? SkColorSetRGB(24, 27, 34) : SkColorSetRGB(246, 248, 251);
++}
++SkColor HeaderBg(bool dark) {
++  return dark ? SkColorSetRGB(28, 32, 41) : SkColorSetRGB(255, 255, 255);
++}
++SkColor BorderCol(bool dark) {
++  return dark ? SkColorSetRGB(45, 52, 66) : SkColorSetRGB(224, 229, 237);
++}
++SkColor TextCol(bool dark) {
++  return dark ? SkColorSetRGB(241, 245, 249) : SkColorSetRGB(17, 24, 39);
++}
++SkColor IconCol(bool dark) {
++  return dark ? SkColorSetRGB(190, 200, 214) : SkColorSetRGB(71, 85, 105);
++}
++SkColor HoverBg(bool dark) {
++  return dark ? SkColorSetARGB(45, 255, 255, 255)
++              : SkColorSetARGB(18, 15, 23, 42);
++}
++SkColor AccentCol() {
++  return SkColorSetRGB(37, 99, 235);
++}
++SkColor AccentSoftBg(bool dark) {
++  return dark ? SkColorSetARGB(55, 59, 130, 246)
++              : SkColorSetARGB(28, 37, 99, 235);
++}
++
++bool IsDarkView(const views::View* v) {
++  const auto* cp = v->GetColorProvider();
++  return cp ? color_utils::IsDark(cp->GetColor(kColorToolbar)) : false;
++}
++
++SkColor MonogramColor(const std::string& seed) {
++  static constexpr SkColor kPalette[] = {
++      SkColorSetRGB(37, 99, 235),  SkColorSetRGB(14, 165, 233),
++      SkColorSetRGB(5, 150, 105),  SkColorSetRGB(124, 58, 237),
++      SkColorSetRGB(225, 29, 72),  SkColorSetRGB(217, 119, 6),
++      SkColorSetRGB(79, 70, 229),
++  };
++  size_t h = 0;
++  for (unsigned char c : seed) {
++    h = h * 31 + c;
++  }
++  return kPalette[h % std::size(kPalette)];
++}
++
++}  // namespace
++
++// ---------------------------------------------------------------------------
++// ResizeSash — 5px left-edge drag handle for resizing the side panel smoothly.
++// ---------------------------------------------------------------------------
++class CrbSidebarHostView::ResizeSash : public views::View {
++  METADATA_HEADER(ResizeSash, views::View)
++
++ public:
++  explicit ResizeSash(CrbSidebarHostView* owner) : owner_(owner) {}
++
++  ui::Cursor GetCursor(const ui::MouseEvent& /*event*/) override {
++    return ui::mojom::CursorType::kEastWestResize;
++  }
++
++  bool OnMousePressed(const ui::MouseEvent& event) override {
++    if (!event.IsOnlyLeftMouseButton()) {
++      return false;
++    }
++    start_screen_x_ = event.root_location().x();
++    owner_->OnSashDragStart();
++    return true;
++  }
++
++  bool OnMouseDragged(const ui::MouseEvent& event) override {
++    owner_->OnSashDragDelta(event.root_location().x() - start_screen_x_);
++    return true;
++  }
++
++  void OnMouseReleased(const ui::MouseEvent& /*event*/) override {
++    owner_->OnSashDragEnd();
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    const bool dark = IsDarkView(this);
++    canvas->DrawLine(gfx::PointF(width() - 0.5f, 0),
++                     gfx::PointF(width() - 0.5f, height()), BorderCol(dark));
++  }
++
++ private:
++  raw_ptr<CrbSidebarHostView> owner_;
++  int start_screen_x_ = 0;
++};
++
++BEGIN_METADATA(CrbSidebarHostView, ResizeSash)
++END_METADATA
++
++// ---------------------------------------------------------------------------
++// RailIconButton — 34×34 button on the vertical right rail (favicon or vector).
++// ---------------------------------------------------------------------------
++class CrbSidebarHostView::RailIconButton : public views::Button {
++  METADATA_HEADER(RailIconButton, views::Button)
++
++ public:
++  RailIconButton(PressedCallback cb,
++                 const std::u16string& tooltip,
++                 const gfx::VectorIcon* vector_icon = nullptr)
++      : views::Button(std::move(cb)), vector_icon_(vector_icon) {
++    SetTooltipText(tooltip);
++    GetViewAccessibility().SetName(tooltip);
++  }
++
++  void SetSiteAppearance(const std::string& title,
++                         const std::string& favicon_bytes,
++                         bool active) {
++    active_ = active;
++    title_ = title;
++    has_image_ = false;
++    if (!favicon_bytes.empty()) {
++      SkBitmap bmp = gfx::PNGCodec::Decode(base::as_byte_span(favicon_bytes));
++      if (!bmp.drawsNothing()) {
++        image_ = gfx::ImageSkia::CreateFrom1xBitmap(bmp);
++        has_image_ = true;
++      }
++    }
++    SchedulePaint();
++  }
++
++  void SetActive(bool active) {
++    if (active_ != active) {
++      active_ = active;
++      SchedulePaint();
++    }
++  }
++
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& /*available*/) const override {
++    return gfx::Size(kRailIconBtnSize, kRailIconBtnSize);
++  }
++
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    const bool dark = IsDarkView(this);
++    const gfx::Rect r = GetLocalBounds();
++
++    // Rounded background when hovered or active.
++    if (active_ || GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) {
++      cc::PaintFlags bg;
++      bg.setAntiAlias(true);
++      bg.setColor(active_ ? AccentSoftBg(dark) : HoverBg(dark));
++      gfx::RectF rf(r);
++      rf.Inset(1.f);
++      canvas->DrawRoundRect(rf, 8.f, bg);
++    }
++
++    // Active blue indicator bar on the left edge of the rail icon.
++    if (active_) {
++      cc::PaintFlags bar;
++      bar.setAntiAlias(true);
++      bar.setColor(AccentCol());
++      canvas->DrawRoundRect(gfx::RectF(-3.f, 8.f, 4.5f, r.height() - 16.f), 2.f,
++                            bar);
++    }
++
++    if (vector_icon_) {
++      const SkColor c = active_ ? AccentCol() : IconCol(dark);
++      const gfx::ImageSkia img = gfx::CreateVectorIcon(*vector_icon_, 18, c);
++      canvas->DrawImageInt(img, (r.width() - img.width()) / 2,
++                           (r.height() - img.height()) / 2);
++      return;
++    }
++
++    if (has_image_) {
++      const int target = 22;
++      const gfx::Rect dst((r.width() - target) / 2, (r.height() - target) / 2,
++                          target, target);
++      canvas->DrawImageInt(image_, 0, 0, image_.width(), image_.height(),
++                           dst.x(), dst.y(), dst.width(), dst.height(), true);
++      return;
++    }
++
++    // Crisp colored monogram fallback while real favicon downloads.
++    cc::PaintFlags circle;
++    circle.setAntiAlias(true);
++    circle.setColor(MonogramColor(title_));
++    canvas->DrawCircle(gfx::PointF(r.width() / 2.f, r.height() / 2.f), 11.f,
++                       circle);
++    const std::u16string letter =
++        title_.empty()
++            ? u"W"
++            : base::UTF8ToUTF16(title_.substr(0, 1));
++    canvas->DrawStringRectWithFlags(
++        letter, gfx::FontList("Segoe UI, 12px"), SK_ColorWHITE, r,
++        gfx::Canvas::TEXT_ALIGN_CENTER);
++  }
++
++ private:
++  raw_ptr<const gfx::VectorIcon> vector_icon_ = nullptr;
++  std::string title_;
++  gfx::ImageSkia image_;
++  bool has_image_ = false;
++  bool active_ = false;
++};
++
++BEGIN_METADATA(CrbSidebarHostView, RailIconButton)
++END_METADATA
++
++// ---------------------------------------------------------------------------
++// HeaderIconButton — 28×28 crisp action button on the adaptive panel header.
++// ---------------------------------------------------------------------------
++class CrbSidebarHostView::HeaderIconButton : public views::Button {
++  METADATA_HEADER(HeaderIconButton, views::Button)
++
++ public:
++  HeaderIconButton(PressedCallback cb,
++                   const gfx::VectorIcon* icon,
++                   const std::u16string& tooltip)
++      : views::Button(std::move(cb)), icon_(icon) {
++    SetTooltipText(tooltip);
++    GetViewAccessibility().SetName(tooltip);
++  }
++
++  void SetIcon(const gfx::VectorIcon* icon, const std::u16string& tooltip) {
++    icon_ = icon;
++    SetTooltipText(tooltip);
++    GetViewAccessibility().SetName(tooltip);
++    SchedulePaint();
++  }
++
++  void SetToggled(bool toggled) {
++    if (toggled_ != toggled) {
++      toggled_ = toggled;
++      SchedulePaint();
++    }
++  }
++
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& /*available*/) const override {
++    return gfx::Size(kHeaderBtnSize, kHeaderBtnSize);
++  }
++
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    const bool dark = IsDarkView(this);
++    const gfx::Rect r = GetLocalBounds();
++    if (toggled_ || GetState() == STATE_HOVERED ||
++        GetState() == STATE_PRESSED) {
++      cc::PaintFlags bg;
++      bg.setAntiAlias(true);
++      bg.setColor(toggled_ ? AccentSoftBg(dark) : HoverBg(dark));
++      gfx::RectF rf(r);
++      rf.Inset(1.f);
++      canvas->DrawRoundRect(rf, 6.f, bg);
++    }
++    SkColor c = toggled_ ? AccentCol() : IconCol(dark);
++    if (!GetEnabled()) {
++      c = SkColorSetA(c, 95);
++    }
++    if (icon_) {
++      const gfx::ImageSkia img = gfx::CreateVectorIcon(*icon_, 16, c);
++      canvas->DrawImageInt(img, (r.width() - img.width()) / 2,
++                           (r.height() - img.height()) / 2);
++    }
++  }
++
++ private:
++  raw_ptr<const gfx::VectorIcon> icon_ = nullptr;
++  bool toggled_ = false;
++};
++
++BEGIN_METADATA(CrbSidebarHostView, HeaderIconButton)
++END_METADATA
++
++// ---------------------------------------------------------------------------
++// PanelWebObserver — keeps Back/Forward button states fresh.
++// ---------------------------------------------------------------------------
++class CrbSidebarHostView::PanelWebObserver
++    : public content::WebContentsObserver {
++ public:
++  PanelWebObserver(content::WebContents* wc, base::RepeatingClosure on_change)
++      : content::WebContentsObserver(wc), on_change_(std::move(on_change)) {}
++
++  void NavigationStateChanged() {
++    if (on_change_) {
++      on_change_.Run();
++    }
++  }
++
++  void DidFinishNavigation(
++      content::NavigationHandle* /*navigation_handle*/) override {
++    if (on_change_) {
++      on_change_.Run();
++    }
++  }
++
++  void TitleWasSet(content::NavigationEntry* /*entry*/) override {
++    if (on_change_) {
++      on_change_.Run();
++    }
++  }
++
++ private:
++  base::RepeatingClosure on_change_;
++};
++
++// ---------------------------------------------------------------------------
++// CrbSidebarHostView
++// ---------------------------------------------------------------------------
++CrbSidebarHostView::CrbSidebarHostView(BrowserWindowInterface* browser,
++                                       BrowserView* browser_view)
++    : browser_(browser), browser_view_(browser_view) {
++  // Resize sash on the left edge of the panel.
++  sash_ = AddChildView(std::make_unique<ResizeSash>(this));
++  sash_->SetVisible(false);
++
++  // Panel container (header + webview).
++  panel_container_ = AddChildView(std::make_unique<views::View>());
++  panel_container_->SetVisible(false);
++
++  header_ = panel_container_->AddChildView(std::make_unique<views::View>());
++  btn_more_ = header_->AddChildView(std::make_unique<HeaderIconButton>(
++      base::BindRepeating(&CrbSidebarHostView::ShowOverflowMenu,
++                          base::Unretained(this)),
++      &kMoreVertIcon, u"Tùy chọn khác"));
++  title_label_ = header_->AddChildView(std::make_unique<views::Label>(
++      u"", views::style::CONTEXT_LABEL, views::style::STYLE_BODY_3_EMPHASIS));
++  title_label_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++  title_label_->SetElideBehavior(gfx::ELIDE_TAIL);
++
++  btn_reload_ = header_->AddChildView(std::make_unique<HeaderIconButton>(
++      base::BindRepeating(&CrbSidebarHostView::ExecuteCommand,
++                          base::Unretained(this), kCmdReload, 0),
++      &vector_icons::kReloadChromeRefreshOldIcon, u"Tải lại"));
++  btn_ua_ = header_->AddChildView(std::make_unique<HeaderIconButton>(
++      base::BindRepeating(&CrbSidebarHostView::ExecuteCommand,
++                          base::Unretained(this), kCmdToggleUa, 0),
++      &kDesktopWindowsIcon, u"Hiển thị bản máy tính"));
++  btn_home_ = header_->AddChildView(std::make_unique<HeaderIconButton>(
++      base::BindRepeating(&CrbSidebarHostView::ExecuteCommand,
++                          base::Unretained(this), kCmdHome, 0),
++      &vector_icons::kHomeIcon, u"Về trang ban đầu"));
++  btn_open_tab_ = header_->AddChildView(std::make_unique<HeaderIconButton>(
++      base::BindRepeating(&CrbSidebarHostView::ExecuteCommand,
++                          base::Unretained(this), kCmdOpenTab, 0),
++      &kOpenInNewIcon, u"Mở trong thẻ mới"));
++  btn_back_ = header_->AddChildView(std::make_unique<HeaderIconButton>(
++      base::BindRepeating(
++          [](CrbSidebarHostView* self) {
++            if (auto* wc = self->web_view_->GetWebContents();
++                wc && wc->GetController().CanGoBack()) {
++              wc->GetController().GoBack();
++            }
++          },
++          base::Unretained(this)),
++      &vector_icons::kBackArrowChromeRefreshOldIcon, u"Quay lại"));
++  btn_forward_ = header_->AddChildView(std::make_unique<HeaderIconButton>(
++      base::BindRepeating(
++          [](CrbSidebarHostView* self) {
++            if (auto* wc = self->web_view_->GetWebContents();
++                wc && wc->GetController().CanGoForward()) {
++              wc->GetController().GoForward();
++            }
++          },
++          base::Unretained(this)),
++      &vector_icons::kForwardArrowChromeRefreshOldIcon, u"Tiến tới"));
++  btn_pin_ = header_->AddChildView(std::make_unique<HeaderIconButton>(
++      base::BindRepeating(
++          [](CrbSidebarHostView* self) {
++            if (self->browser_ && self->browser_->GetProfile()) {
++              SetSidebarPinned(self->browser_->GetProfile()->GetPath(),
++                               !self->config_.pinned);
++            }
++          },
++          base::Unretained(this)),
++      &kKeepIcon, u"Ghim cửa sổ thanh bên"));
++  btn_close_ = header_->AddChildView(std::make_unique<HeaderIconButton>(
++      base::BindRepeating(&CrbSidebarHostView::ClosePanel,
++                          base::Unretained(this)),
++      &vector_icons::kCloseIcon, u"Đóng thanh bên"));
++
++  web_view_ = panel_container_->AddChildView(
++      std::make_unique<views::WebView>(browser_->GetProfile()));
++
++  // Right vertical rail (44px fixed width).
++  rail_ = AddChildView(std::make_unique<views::View>());
++  rail_top_ = rail_->AddChildView(std::make_unique<views::View>());
++  rail_bottom_ = rail_->AddChildView(std::make_unique<views::View>());
++
++  // Bottom fixed CRBrowser quick actions.
++  rail_bottom_->AddChildView(std::make_unique<RailIconButton>(
++      base::BindRepeating(&CrbSidebarHostView::OpenInMainTab,
++                          base::Unretained(this), "chrome://history/"),
++      u"Lịch sử", &kHistoryIcon));
++  rail_bottom_->AddChildView(std::make_unique<RailIconButton>(
++      base::BindRepeating(&CrbSidebarHostView::OpenInMainTab,
++                          base::Unretained(this), "chrome://bookmarks/"),
++      u"Dấu trang", &kStarIcon));
++  auto* btn_settings =
++      rail_bottom_->AddChildView(std::make_unique<RailIconButton>(
++          base::BindRepeating(&CrbSidebarHostView::OpenSidebarSettingsBubble,
++                              base::Unretained(this), nullptr),
++          u"Cài đặt thanh bên", &vector_icons::kSettingsIcon));
++  btn_settings->SetCallback(
++      base::BindRepeating(&CrbSidebarHostView::OpenSidebarSettingsBubble,
++                          base::Unretained(this), btn_settings));
++
++  config_sub_ = RegisterSidebarConfigChanged(
++      base::BindRepeating(
++          [](base::WeakPtr<CrbSidebarHostView> self,
++             const base::FilePath& changed_path) {
++            if (!self || !self->browser_ || !self->browser_->GetProfile()) {
++              return;
++            }
++            if (self->browser_->GetProfile()->GetPath() == changed_path) {
++              self->ReloadConfig(/*fetch_missing_icons=*/true);
++            }
++          },
++          weak_factory_.GetWeakPtr()));
++
++  ReloadConfig(/*fetch_missing_icons=*/true);
++}
++
++CrbSidebarHostView::~CrbSidebarHostView() {
++  active_observer_.reset();
++  if (web_view_) {
++    web_view_->SetWebContents(nullptr);
++  }
++  for (auto& kv : site_contents_) {
++    if (kv.second) {
++      kv.second->SetDelegate(nullptr);
++    }
++  }
++  site_contents_.clear();
++}
++
++int CrbSidebarHostView::GetTotalWidth() const {
++  if (!config_.enabled) {
++    return 0;
++  }
++  if (active_id_.empty()) {
++    return kSidebarRailWidth;
++  }
++  return kSidebarSashWidth + live_panel_width_ + kSidebarRailWidth;
++}
++
++int CrbSidebarHostView::GetDockedWidth() const {
++  if (!config_.enabled) {
++    return 0;
++  }
++  if (active_id_.empty() || !config_.pinned) {
++    return kSidebarRailWidth;
++  }
++  return kSidebarSashWidth + live_panel_width_ + kSidebarRailWidth;
++}
++
++void CrbSidebarHostView::ToggleSite(const std::string& site_id) {
++  if (active_id_ == site_id) {
++    ClosePanel();
++    return;
++  }
++  const SidebarSite* site = FindSite(site_id);
++  if (!site) {
++    return;
++  }
++  active_id_ = site_id;
++  live_panel_width_ = site->width;
++  EnsureActiveContents();
++  UpdateHeaderState();
++  for (size_t i = 0; i < site_buttons_.size(); ++i) {
++    const bool is_act = (i < config_.sites.size() &&
++                         config_.sites[i].id == active_id_);
++    site_buttons_[i]->SetActive(is_act);
++  }
++  if (browser_view_) {
++    browser_view_->InvalidateLayout();
++  }
++  LayoutChildren();
++}
++
++void CrbSidebarHostView::ClosePanel() {
++  active_id_.clear();
++  active_observer_.reset();
++  if (web_view_) {
++    web_view_->SetWebContents(nullptr);
++  }
++  panel_container_->SetVisible(false);
++  sash_->SetVisible(false);
++  for (RailIconButton* btn : site_buttons_) {
++    btn->SetActive(false);
++  }
++  if (browser_view_) {
++    browser_view_->InvalidateLayout();
++  }
++  LayoutChildren();
++}
++
++void CrbSidebarHostView::Layout(PassKey) {
++  LayoutChildren();
++}
++
++void CrbSidebarHostView::LayoutChildren() {
++  const int w = width();
++  const int h = height();
++  const bool show_panel = config_.enabled && !active_id_.empty();
++  const int rail_x = std::max(0, w - kSidebarRailWidth);
++  rail_->SetBounds(rail_x, 0, kSidebarRailWidth, h);
++
++  // Rail top stack: '+' + pinned sites.
++  const int top_pad = 8;
++  const int btn_x = (kSidebarRailWidth - kRailIconBtnSize) / 2;
++  int ty = top_pad;
++  for (views::View* child : rail_top_->children()) {
++    child->SetBounds(btn_x, ty, kRailIconBtnSize, kRailIconBtnSize);
++    ty += kRailIconBtnSize + kRailIconGap;
++  }
++  const int bottom_count = static_cast<int>(rail_bottom_->children().size());
++  const int bottom_h =
++      bottom_count * (kRailIconBtnSize + kRailIconGap) + 8;
++  rail_top_->SetBounds(0, 0, kSidebarRailWidth, std::max(0, h - bottom_h));
++  rail_bottom_->SetBounds(0, std::max(0, h - bottom_h), kSidebarRailWidth,
++                          bottom_h);
++  int by = 6;
++  for (views::View* child : rail_bottom_->children()) {
++    child->SetBounds(btn_x, by, kRailIconBtnSize, kRailIconBtnSize);
++    by += kRailIconBtnSize + kRailIconGap;
++  }
++
++  sash_->SetVisible(show_panel);
++  panel_container_->SetVisible(show_panel);
++  if (!show_panel) {
++    return;
++  }
++  const int panel_w = std::max(kSidebarMinPanelWidth, w - kSidebarRailWidth -
++                                                          kSidebarSashWidth);
++  sash_->SetBounds(0, 0, kSidebarSashWidth, h);
++  panel_container_->SetBounds(kSidebarSashWidth, 0, panel_w, h);
++  header_->SetBounds(0, 0, panel_w, kSidebarHeaderHeight);
++  web_view_->SetBounds(0, kSidebarHeaderHeight, panel_w,
++                       std::max(0, h - kSidebarHeaderHeight));
++  LayoutHeaderButtons(panel_w);
++}
++
++void CrbSidebarHostView::LayoutHeaderButtons(int panel_w) {
++  // Adaptive priority thresholds (highest priority kept on header longest):
++  //   Always on bar: ⋮ (left), ←, →, 📌, × (right)
++  //   Priority 1: Tải lại
++  //   Priority 2: Desktop / Mobile
++  //   Priority 3: Về trang ban đầu
++  //   Priority 4: Mở trong thẻ mới
++  show_reload_on_bar_ = panel_w >= 268;
++  show_ua_on_bar_ = panel_w >= 306;
++  show_home_on_bar_ = panel_w >= 344;
++  show_open_tab_on_bar_ = panel_w >= 384;
++
++  const int y = (kSidebarHeaderHeight - kHeaderBtnSize) / 2;
++  btn_more_->SetBounds(6, y, kHeaderBtnSize, kHeaderBtnSize);
++
++  // Place visible right-hand buttons from right edge inward.
++  int rx = panel_w - 6;
++  auto place_right = [&](HeaderIconButton* btn, bool visible) {
++    btn->SetVisible(visible);
++    if (visible) {
++      rx -= kHeaderBtnSize;
++      btn->SetBounds(rx, y, kHeaderBtnSize, kHeaderBtnSize);
++      rx -= kHeaderBtnGap;
++    }
++  };
++  place_right(btn_close_, true);
++  place_right(btn_pin_, true);
++  place_right(btn_forward_, true);
++  place_right(btn_back_, true);
++  place_right(btn_open_tab_, show_open_tab_on_bar_);
++  place_right(btn_home_, show_home_on_bar_);
++  place_right(btn_ua_, show_ua_on_bar_);
++  place_right(btn_reload_, show_reload_on_bar_);
++
++  const int title_x = 6 + kHeaderBtnSize + 6;
++  title_label_->SetBounds(title_x, 0, std::max(0, rx - title_x - 4),
++                          kSidebarHeaderHeight);
++}
++
++void CrbSidebarHostView::OnPaint(gfx::Canvas* canvas) {
++  const bool dark = IsDarkView(this);
++  // Rail background + subtle left border.
++  const gfx::Rect rail_r(std::max(0, width() - kSidebarRailWidth), 0,
++                         kSidebarRailWidth, height());
++  canvas->FillRect(rail_r, RailBg(dark));
++  canvas->DrawLine(gfx::PointF(rail_r.x() + 0.5f, 0),
++                   gfx::PointF(rail_r.x() + 0.5f, height()), BorderCol(dark));
++  if (!active_id_.empty()) {
++    const gfx::Rect head_r(kSidebarSashWidth, 0,
++                           std::max(0, rail_r.x() - kSidebarSashWidth),
++                           kSidebarHeaderHeight);
++    canvas->FillRect(head_r, HeaderBg(dark));
++    canvas->DrawLine(gfx::PointF(head_r.x(), kSidebarHeaderHeight - 0.5f),
++                     gfx::PointF(head_r.right(), kSidebarHeaderHeight - 0.5f),
++                     BorderCol(dark));
++  }
++}
++
++void CrbSidebarHostView::OnThemeChanged() {
++  views::View::OnThemeChanged();
++  if (title_label_) {
++    title_label_->SetEnabledColor(TextCol(IsDarkView(this)));
++  }
++  SchedulePaint();
++}
++
++void CrbSidebarHostView::ReloadConfig(bool fetch_missing_icons) {
++  if (!browser_ || !browser_->GetProfile()) {
++    return;
++  }
++  const base::FilePath pp = browser_->GetProfile()->GetPath();
++  config_ = GetSidebarConfig(pp);
++  SetVisible(config_.enabled);
++
++  // Drop cached WebContents for removed sites.
++  for (auto it = site_contents_.begin(); it != site_contents_.end();) {
++    if (!FindSite(it->first)) {
++      if (it->first == active_id_) {
++        active_id_.clear();
++        active_observer_.reset();
++        web_view_->SetWebContents(nullptr);
++      }
++      it->second->SetDelegate(nullptr);
++      it = site_contents_.erase(it);
++    } else {
++      ++it;
++    }
++  }
++
++  // Re-apply UA if currently active site's desktop_ua toggled in settings UI.
++  if (const SidebarSite* act = FindSite(active_id_)) {
++    if (auto it = site_contents_.find(active_id_); it != site_contents_.end()) {
++      ApplyUserAgent(it->second.get(), act->desktop_ua);
++    }
++  }
++
++  RebuildRailButtons();
++  UpdateHeaderState();
++
++  if (fetch_missing_icons) {
++    for (const auto& s : config_.sites) {
++      if (LoadSidebarFaviconBytes(pp, s.url).empty()) {
++        FetchSidebarFaviconAsync(
++            browser_->GetProfile(), s.url,
++            base::BindOnce(
++                [](base::WeakPtr<CrbSidebarHostView> self) {
++                  if (self) {
++                    self->RebuildRailButtons();
++                  }
++                },
++                weak_factory_.GetWeakPtr()));
++      }
++    }
++  }
++
++  if (browser_view_) {
++    browser_view_->InvalidateLayout();
++  }
++  LayoutChildren();
++  SchedulePaint();
++}
++
++void CrbSidebarHostView::RebuildRailButtons() {
++  rail_top_->RemoveAllChildViews();
++  site_buttons_.clear();
++
++  // Top '+' button to add or manage pinned sites.
++  auto* add_btn = rail_top_->AddChildView(std::make_unique<RailIconButton>(
++      base::BindRepeating(&CrbSidebarHostView::OpenSidebarSettingsBubble,
++                          base::Unretained(this), nullptr),
++      u"Thêm trang vào thanh bên", &kAddIcon));
++  add_btn->SetCallback(
++      base::BindRepeating(&CrbSidebarHostView::OpenSidebarSettingsBubble,
++                          base::Unretained(this), add_btn));
++
++  const base::FilePath pp =
++      (browser_ && browser_->GetProfile()) ? browser_->GetProfile()->GetPath()
++                                           : base::FilePath();
++  for (const auto& site : config_.sites) {
++    auto* btn = rail_top_->AddChildView(std::make_unique<RailIconButton>(
++        base::BindRepeating(&CrbSidebarHostView::ToggleSite,
++                            base::Unretained(this), site.id),
++        base::UTF8ToUTF16(site.title)));
++    btn->SetSiteAppearance(site.title, LoadSidebarFaviconBytes(pp, site.url),
++                           site.id == active_id_);
++    site_buttons_.push_back(btn);
++  }
++  LayoutChildren();
++}
++
++void CrbSidebarHostView::EnsureActiveContents() {
++  const SidebarSite* site = FindSite(active_id_);
++  if (!site || !browser_ || !browser_->GetProfile()) {
++    return;
++  }
++  content::WebContents* wc = nullptr;
++  if (auto it = site_contents_.find(site->id); it != site_contents_.end()) {
++    wc = it->second.get();
++  } else {
++    content::WebContents::CreateParams params(browser_->GetProfile());
++    auto created = content::WebContents::Create(params);
++    created->SetDelegate(this);
++    wc = created.get();
++    ApplyUserAgent(wc, site->desktop_ua);
++    wc->GetController().LoadURL(GURL(site->url), content::Referrer(),
++                                ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
++                                std::string());
++    site_contents_.emplace(site->id, std::move(created));
++  }
++  web_view_->SetWebContents(wc);
++  active_observer_ = std::make_unique<PanelWebObserver>(
++      wc, base::BindRepeating(&CrbSidebarHostView::UpdateHeaderState,
++                              base::Unretained(this)));
++}
++
++void CrbSidebarHostView::ApplyUserAgent(content::WebContents* wc,
++                                        bool desktop_ua) {
++  if (!wc) {
++    return;
++  }
++  if (desktop_ua) {
++    wc->SetUserAgentOverride(blink::UserAgentOverride(),
++                             /*override_in_new_tabs=*/false);
++  } else {
++    blink::UserAgentOverride ua;
++    ua.ua_string_override = kMobileUserAgent;
++    wc->SetUserAgentOverride(ua, /*override_in_new_tabs=*/false);
++  }
++}
++
++void CrbSidebarHostView::UpdateHeaderState() {
++  const SidebarSite* site = FindSite(active_id_);
++  if (!site) {
++    return;
++  }
++  title_label_->SetText(base::UTF8ToUTF16(site->title));
++  title_label_->SetEnabledColor(TextCol(IsDarkView(this)));
++  btn_pin_->SetIcon(config_.pinned ? &kKeepIcon : &kKeepOffIcon,
++                    config_.pinned ? u"Bỏ ghim (chế độ nổi)"
++                                   : u"Ghim cửa sổ thanh bên");
++  btn_pin_->SetToggled(config_.pinned);
++  btn_ua_->SetIcon(site->desktop_ua ? &kDesktopWindowsIcon : &kMobileIcon,
++                   site->desktop_ua ? u"Chuyển về bản di động"
++                                    : u"Hiển thị bản máy tính");
++  btn_ua_->SetToggled(site->desktop_ua);
++  if (auto* wc = web_view_->GetWebContents()) {
++    btn_back_->SetEnabled(wc->GetController().CanGoBack());
++    btn_forward_->SetEnabled(wc->GetController().CanGoForward());
++  }
++}
++
++void CrbSidebarHostView::ShowOverflowMenu() {
++  const SidebarSite* site = FindSite(active_id_);
++  overflow_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++  bool added_overflow = false;
++  if (!show_reload_on_bar_) {
++    overflow_model_->AddItemWithIcon(
++        kCmdReload, u"Tải lại",
++        ui::ImageModel::FromVectorIcon(
++            vector_icons::kReloadChromeRefreshOldIcon, ui::kColorMenuIcon, 16));
++    added_overflow = true;
++  }
++  if (!show_ua_on_bar_) {
++    overflow_model_->AddCheckItem(
++        kCmdToggleUa, u"Hiển thị bản máy tính");
++    added_overflow = true;
++  }
++  if (!show_home_on_bar_) {
++    overflow_model_->AddItemWithIcon(
++        kCmdHome, u"Về trang ban đầu",
++        ui::ImageModel::FromVectorIcon(vector_icons::kHomeIcon,
++                                       ui::kColorMenuIcon, 16));
++    added_overflow = true;
++  }
++  if (!show_open_tab_on_bar_) {
++    overflow_model_->AddItemWithIcon(
++        kCmdOpenTab, u"Mở trong thẻ mới",
++        ui::ImageModel::FromVectorIcon(kOpenInNewIcon, ui::kColorMenuIcon,
++                                       16));
++    added_overflow = true;
++  }
++  if (added_overflow) {
++    overflow_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  }
++  if (site) {
++    overflow_model_->AddItemWithIcon(
++        kCmdPageInfo, u"Thông tin trang",
++        ui::ImageModel::FromVectorIcon(vector_icons::kLockIcon,
++                                       ui::kColorMenuIcon, 16));
++  }
++  overflow_model_->AddItemWithIcon(
++      kCmdSettings, u"Cài đặt thanh bên",
++      ui::ImageModel::FromVectorIcon(vector_icons::kSettingsIcon,
++                                     ui::kColorMenuIcon, 16));
++  overflow_runner_ = std::make_unique<views::MenuRunner>(
++      overflow_model_.get(), views::MenuRunner::HAS_MNEMONICS);
++  overflow_runner_->RunMenuAt(
++      GetWidget(), nullptr, btn_more_->GetBoundsInScreen(),
++      views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse);
++}
++
++void CrbSidebarHostView::ExecuteCommand(int command_id, int /*event_flags*/) {
++  const SidebarSite* site = FindSite(active_id_);
++  auto* wc = web_view_ ? web_view_->GetWebContents() : nullptr;
++  switch (command_id) {
++    case kCmdReload:
++      if (wc) {
++        wc->GetController().Reload(content::ReloadType::NORMAL, false);
++      }
++      break;
++    case kCmdToggleUa:
++      if (site && browser_ && browser_->GetProfile()) {
++        bool desktop = false;
++        ToggleSidebarSiteDesktopUa(browser_->GetProfile()->GetPath(), site->id,
++                                   &desktop);
++        if (wc) {
++          ApplyUserAgent(wc, desktop);
++          wc->GetController().Reload(content::ReloadType::BYPASSING_CACHE,
++                                     false);
++        }
++        UpdateHeaderState();
++      }
++      break;
++    case kCmdHome:
++      if (site && wc) {
++        wc->GetController().LoadURL(GURL(site->url), content::Referrer(),
++                                    ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
++                                    std::string());
++      }
++      break;
++    case kCmdOpenTab:
++      if (site) {
++        const std::string target =
++            (wc && wc->GetVisibleURL().is_valid()) ? wc->GetVisibleURL().spec()
++                                                   : site->url;
++        OpenInMainTab(target);
++      }
++      break;
++    case kCmdPageInfo:
++      OpenSidebarSettingsBubble(btn_more_);
++      break;
++    case kCmdSettings:
++      OpenSidebarSettingsBubble(btn_more_);
++      break;
++    default:
++      break;
++  }
++}
++
++bool CrbSidebarHostView::IsCommandIdChecked(int command_id) const {
++  if (command_id == kCmdToggleUa) {
++    const SidebarSite* site = FindSite(active_id_);
++    return site && site->desktop_ua;
++  }
++  return false;
++}
++
++content::WebContents* CrbSidebarHostView::OpenURLFromTab(
++    content::WebContents* /*source*/,
++    const content::OpenURLParams& params,
++    base::OnceCallback<void(content::NavigationHandle&)>
++        /*navigation_handle_callback*/) {
++  if (params.disposition == WindowOpenDisposition::kNewForegroundTab ||
++      params.disposition == WindowOpenDisposition::kNewBackgroundTab ||
++      params.disposition == WindowOpenDisposition::kNewPopup ||
++      params.disposition == WindowOpenDisposition::kNewWindow) {
++    OpenInMainTab(params.url.spec());
++    return nullptr;
++  }
++  if (auto* wc = web_view_ ? web_view_->GetWebContents() : nullptr) {
++    wc->GetController().LoadURL(params.url, params.referrer, params.transition,
++                                std::string());
++    return wc;
++  }
++  return nullptr;
++}
++
++void CrbSidebarHostView::OpenInMainTab(const std::string& url_str) {
++  if (browser_) {
++    ShowSingletonTab(browser_, GURL(url_str));
++  }
++}
++
++void CrbSidebarHostView::OpenSidebarSettingsBubble(views::View* anchor) {
++  if (!browser_) {
++    return;
++  }
++  views::View* target = anchor ? anchor : rail_.get();
++  if (target) {
++    ShowCrbToolBubble(target, browser_, GURL("chrome://crb-sidebar/"), 520,
++                      560);
++  } else {
++    ShowSingletonTab(browser_, GURL("chrome://crb-sidebar/"));
++  }
++}
++
++void CrbSidebarHostView::OnSashDragStart() {
++  is_dragging_ = true;
++  drag_start_width_ = live_panel_width_;
++}
++
++void CrbSidebarHostView::OnSashDragDelta(int dx) {
++  if (!is_dragging_) {
++    return;
++  }
++  const int max_allowed =
++      browser_view_
++          ? std::min(kSidebarMaxPanelWidth,
++                     std::max(kSidebarMinPanelWidth,
++                              browser_view_->width() - 320))
++          : kSidebarMaxPanelWidth;
++  live_panel_width_ =
++      std::clamp(drag_start_width_ - dx, kSidebarMinPanelWidth, max_allowed);
++  if (browser_view_) {
++    browser_view_->InvalidateLayout();
++  }
++  LayoutChildren();
++}
++
++void CrbSidebarHostView::OnSashDragEnd() {
++  if (!is_dragging_) {
++    return;
++  }
++  is_dragging_ = false;
++  if (!active_id_.empty() && browser_ && browser_->GetProfile()) {
++    SetSidebarSiteWidth(browser_->GetProfile()->GetPath(), active_id_,
++                        live_panel_width_);
++  }
++}
++
++const SidebarSite* CrbSidebarHostView::FindSite(const std::string& id) const {
++  for (const auto& s : config_.sites) {
++    if (s.id == id) {
++      return &s;
++    }
++  }
++  return nullptr;
++}
++
++BEGIN_METADATA(CrbSidebarHostView)
++END_METADATA
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/sidebar_view.h b/chrome/browser/crb_containers/sidebar_view.h
+new file mode 100644
+index 0000000000..a46c75978c
+--- /dev/null
++++ b/chrome/browser/crb_containers/sidebar_view.h
+@@ -0,0 +1,152 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_SIDEBAR_VIEW_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_SIDEBAR_VIEW_H_
++
++#include <map>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/callback_list.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/crb_containers/sidebar_store.h"
++#include "content/public/browser/web_contents_delegate.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/menus/simple_menu_model.h"
++#include "ui/views/view.h"
++
++class BrowserView;
++class BrowserWindowInterface;
++
++namespace content {
++class WebContents;
++}  // namespace content
++
++namespace views {
++class Button;
++class Label;
++class MenuRunner;
++class WebView;
++}  // namespace views
++
++namespace crb_containers {
++
++class CrbSidebarHostView : public views::View,
++                           public ui::SimpleMenuModel::Delegate,
++                           public content::WebContentsDelegate {
++  METADATA_HEADER(CrbSidebarHostView, views::View)
++
++ public:
++  CrbSidebarHostView(BrowserWindowInterface* browser,
++                     BrowserView* browser_view);
++  ~CrbSidebarHostView() override;
++
++  CrbSidebarHostView(const CrbSidebarHostView&) = delete;
++  CrbSidebarHostView& operator=(const CrbSidebarHostView&) = delete;
++
++  // True when the right rail is enabled in settings.
++  bool IsSidebarEnabled() const { return config_.enabled; }
++
++  // Total visual width occupied by the sidebar host (rail + optional panel).
++  int GetTotalWidth() const;
++
++  // Width subtracted from the main web viewport (always includes rail;
++  // includes panel only when pinned/docked).
++  int GetDockedWidth() const;
++
++  // Opens/toggles a specific pinned site ID in the side panel.
++  void ToggleSite(const std::string& site_id);
++  void ClosePanel();
++
++  // views::View:
++  void Layout(PassKey) override;
++  void OnPaint(gfx::Canvas* canvas) override;
++  void OnThemeChanged() override;
++
++  // ui::SimpleMenuModel::Delegate:
++  void ExecuteCommand(int command_id, int event_flags) override;
++  bool IsCommandIdChecked(int command_id) const override;
++
++  // content::WebContentsDelegate:
++  content::WebContents* OpenURLFromTab(
++      content::WebContents* source,
++      const content::OpenURLParams& params,
++      base::OnceCallback<void(content::NavigationHandle&)>
++          navigation_handle_callback) override;
++
++ private:
++  class ResizeSash;
++  class RailIconButton;
++  class HeaderIconButton;
++  class PanelWebObserver;
++
++  void LayoutChildren();
++  void ReloadConfig(bool fetch_missing_icons);
++  void RebuildRailButtons();
++  void EnsureActiveContents();
++  void ApplyUserAgent(content::WebContents* wc, bool desktop_ua);
++  void UpdateHeaderState();
++  void LayoutHeaderButtons(int panel_w);
++  void ShowOverflowMenu();
++  void OpenInMainTab(const std::string& url_str);
++  void OpenSidebarSettingsBubble(views::View* anchor);
++  void OnSashDragStart();
++  void OnSashDragDelta(int dx);
++  void OnSashDragEnd();
++  const SidebarSite* FindSite(const std::string& id) const;
++
++  raw_ptr<BrowserWindowInterface> browser_;
++  raw_ptr<BrowserView> browser_view_;
++  SidebarConfig config_;
++  std::string active_id_;
++  int live_panel_width_ = kSidebarDefaultPanelWidth;
++  int drag_start_width_ = kSidebarDefaultPanelWidth;
++  bool is_dragging_ = false;
++
++  base::CallbackListSubscription config_sub_;
++
++  // Child views (owned by views hierarchy).
++  raw_ptr<ResizeSash> sash_ = nullptr;
++  raw_ptr<views::View> panel_container_ = nullptr;
++  raw_ptr<views::View> header_ = nullptr;
++  raw_ptr<HeaderIconButton> btn_more_ = nullptr;
++  raw_ptr<views::Label> title_label_ = nullptr;
++  raw_ptr<HeaderIconButton> btn_reload_ = nullptr;
++  raw_ptr<HeaderIconButton> btn_ua_ = nullptr;
++  raw_ptr<HeaderIconButton> btn_home_ = nullptr;
++  raw_ptr<HeaderIconButton> btn_open_tab_ = nullptr;
++  raw_ptr<HeaderIconButton> btn_back_ = nullptr;
++  raw_ptr<HeaderIconButton> btn_forward_ = nullptr;
++  raw_ptr<HeaderIconButton> btn_pin_ = nullptr;
++  raw_ptr<HeaderIconButton> btn_close_ = nullptr;
++  raw_ptr<views::WebView> web_view_ = nullptr;
++
++  raw_ptr<views::View> rail_ = nullptr;
++  raw_ptr<views::View> rail_top_ = nullptr;
++  raw_ptr<views::View> rail_bottom_ = nullptr;
++  std::vector<raw_ptr<RailIconButton>> site_buttons_;
++
++  // Cached per-site WebContents so switching between sites is instant.
++  std::map<std::string, std::unique_ptr<content::WebContents>> site_contents_;
++  std::unique_ptr<PanelWebObserver> active_observer_;
++
++  std::unique_ptr<ui::SimpleMenuModel> overflow_model_;
++  std::unique_ptr<views::MenuRunner> overflow_runner_;
++
++  // Tracks which adaptive items are currently hidden in overflow menu.
++  bool show_reload_on_bar_ = true;
++  bool show_ua_on_bar_ = true;
++  bool show_home_on_bar_ = false;
++  bool show_open_tab_on_bar_ = false;
++
++  base::WeakPtrFactory<CrbSidebarHostView> weak_factory_{this};
++};
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_SIDEBAR_VIEW_H_
+diff --git a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+index 4ef8adde26..8dc20c3138 100644
+--- a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
++++ b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+@@ -863,6 +863,8 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+                    kPrivacyTipIcon, 620, 405);
+           add_tool(u"Quản lý bộ nhớ", "chrome://crb-memory/", kSpeedIcon, 780,
+                    540);
++          add_tool(u"Thanh bên", "chrome://crb-sidebar/",
++                   kDockToRightIcon, 520, 560);
+           add_tool(u"Điều khiển && MCP", "chrome://crb-mcp/",
+                    vector_icons::kCodeIcon, 560, 540);
+           section.AddActionItem(std::move(tools_item));
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index bac0151e61..5dd42d3c98 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -42,6 +42,7 @@
+ #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
+ #include "chrome/browser/app_mode/app_mode_utils.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/crb_containers/sidebar_view.h"
+ #include "chrome/browser/browsing_data/browsing_data_important_sites_util.h"
+ #include "chrome/browser/desktop_to_mobile_promos/promos_utils.h"
+ #include "chrome/browser/devtools/devtools_ui_controller.h"
+@@ -984,6 +985,12 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+ 
+   side_panel_ = AddChildView(std::make_unique<SidePanel>(this));
+ 
++  if (GetIsNormalType()) {
++    crb_sidebar_ = AddChildView(
++        std::make_unique<crb_containers::CrbSidebarHostView>(browser_.get(),
++                                                             this));
++  }
++
+   // Tabstrip comes basically last because it should be before toolbar in the
+   // focus order but also needs to paint on top of everything.
+   horizontal_tab_strip_region_view_ =
+@@ -1170,6 +1177,7 @@ BrowserView::~BrowserView() {
+   vertical_tab_strip_bottom_corner_ = nullptr;
+   organizer_tray_ = nullptr;
+   side_panel_ = nullptr;
++  crb_sidebar_ = nullptr;
+ 
+ #if BUILDFLAG(IS_MAC)
+   tab_overlay_view_ = nullptr;
+@@ -4983,6 +4991,27 @@ void BrowserView::Layout(PassKey) {
+ 
+   LayoutSuperclass<views::View>(this);
+ 
++  if (crb_sidebar_ && crb_sidebar_->IsSidebarEnabled() &&
++      multi_contents_view_ && !IsFullscreen()) {
++    gfx::Rect content_bounds = multi_contents_view_->bounds();
++    const int docked_w = std::min(crb_sidebar_->GetDockedWidth(),
++                                  std::max(0, content_bounds.width() - 160));
++    const int total_w = std::min(crb_sidebar_->GetTotalWidth(),
++                                 std::max(0, content_bounds.width() - 160));
++    if (docked_w > 0 && content_bounds.width() > docked_w) {
++      content_bounds.Inset(gfx::Insets::TLBR(0, 0, 0, docked_w));
++      multi_contents_view_->SetBoundsRect(content_bounds);
++    }
++    crb_sidebar_->SetVisible(true);
++    crb_sidebar_->SetBounds(
++        multi_contents_view_->bounds().right() + docked_w - total_w,
++        content_bounds.y(), total_w, content_bounds.height());
++    ReorderChildView(crb_sidebar_, -1);
++  } else if (crb_sidebar_) {
++    crb_sidebar_->SetVisible(false);
++    crb_sidebar_->SetBoundsRect(gfx::Rect());
++  }
++
+   // TODO(jamescook): Why was this in the middle of layout code?
+   toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
+   GetFrameView()->UpdateMinimumSize();
+diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
+index 39f1b1c431..60022d1c3f 100644
+--- a/chrome/browser/ui/views/frame/browser_view.h
++++ b/chrome/browser/ui/views/frame/browser_view.h
+@@ -113,6 +113,10 @@ namespace tabs {
+ class VerticalTabStripStateController;
+ }  // namespace tabs
+ 
++namespace crb_containers {
++class CrbSidebarHostView;
++}  // namespace crb_containers
++
+ namespace ui {
+ class NativeTheme;
+ }  // namespace ui
+@@ -269,6 +273,8 @@ class BrowserView : public BrowserWindow,
+ 
+   SidePanel* side_panel() { return side_panel_; }
+ 
++  crb_containers::CrbSidebarHostView* crb_sidebar() { return crb_sidebar_; }
++
+   MultiContentsView* multi_contents_view() { return multi_contents_view_; }
+ 
+   // Returns either the Horizontal or Vertical TabStrip.
+@@ -1249,6 +1255,7 @@ class BrowserView : public BrowserWindow,
+   // the kSidePanelHorizontalAlignment pref's value. Conceptually this member
+   // should exist if and only if the side_panel_coordinator is created.
+   raw_ptr<SidePanel> side_panel_ = nullptr;
++  raw_ptr<crb_containers::CrbSidebarHostView> crb_sidebar_ = nullptr;
+ 
+   // The handler responsible for showing autofill bubbles.
+   std::unique_ptr<autofill::AutofillBubbleHandler> autofill_bubble_handler_;
+diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+index 04266d7bae..dbba85ff20 100644
+--- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+@@ -18,6 +18,7 @@
+ #include "chrome/browser/crb_containers/mcp_ui.h"
+ #include "chrome/browser/crb_containers/proxy_ui.h"
+ #include "chrome/browser/crb_containers/sessions_ui.h"
++#include "chrome/browser/crb_containers/sidebar_ui.h"
+ #include "chrome/browser/crb_containers/sync_ui.h"
+ #include "chrome/browser/glic/experimental_opt_in/glic_experimental_opt_in_ui.h"
+ #include "chrome/browser/glic/host/glic_ui.h"
+@@ -353,6 +354,7 @@ void RegisterChromeWebUIConfigs() {
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbMcpUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbProxyUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbSessionsUIConfig>());
++  map.AddWebUIConfig(std::make_unique<crb_containers::CrbSidebarUIConfig>());
+   map.AddWebUIConfig(std::make_unique<crb_containers::CrbSyncUIConfig>());
+   map.AddWebUIConfig(std::make_unique<WebRtcLogsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<RegionalCapabilitiesInternalsUIConfig>());
+-- 
+2.55.0.windows.3
+
