@@ -33,7 +33,8 @@
       }
       .lights-layer.on { display: block; }
       .l-mask {
-        position: fixed; background: rgba(0, 0, 0, 0.88); pointer-events: auto; cursor: pointer;
+        position: fixed; background: rgba(0, 0, 0, 0.90);
+        pointer-events: auto; cursor: pointer;
       }
       .wrap {
         position: fixed; top: 0; left: 0; z-index: 2147483647; pointer-events: none;
