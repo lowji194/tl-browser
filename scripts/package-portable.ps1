@@ -85,6 +85,12 @@ foreach ($dirName in @("MEIPreload", "PrivacySandboxAttestationsPreloaded", "tl_
   }
 }
 
+# Strip any .git folders (read-only object files break File.Copy overwrite on updates).
+Get-ChildItem -Path (Join-Path $OutDir "tl_extensions") -Directory -Recurse -Force -Filter ".git" -ErrorAction SilentlyContinue | ForEach-Object {
+  Get-ChildItem $_.FullName -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Attributes = 'Normal' }
+  Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 # Portable copy named TLBrowser.exe (chrome.exe kept alongside for subprocess compatibility).
 Copy-Item (Join-Path $ReleaseDir "chrome.exe") -Destination (Join-Path $OutDir "TLBrowser.exe") -Force
 $brandIco = Join-Path (Split-Path -Parent $PSScriptRoot) "assets\branding\tl-browser.ico"

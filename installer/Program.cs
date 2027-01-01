@@ -163,11 +163,45 @@ internal static class Program
 
 internal static class ProcessGuard
 {
-    private static readonly string[] TargetProcNames =
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool QueryFullProcessImageNameW(nint hProcess, uint flags, char[] exeName, ref int size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(nint hObject);
+
+    private static string? TryGetProcessPath(Process p)
     {
-        "TLBrowser", "chrome", "chrome_proxy", "chrome_pwa_launcher",
-        "notification_helper", "elevation_service"
-    };
+        try
+        {
+            string? path = p.MainModule?.FileName;
+            if (!string.IsNullOrEmpty(path)) return path;
+        }
+        catch { }
+
+        nint handle = nint.Zero;
+        try
+        {
+            handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, p.Id);
+            if (handle == nint.Zero) return null;
+            char[] buf = new char[1024];
+            int len = buf.Length;
+            if (QueryFullProcessImageNameW(handle, 0, buf, ref len) && len > 0)
+            {
+                return new string(buf, 0, len);
+            }
+        }
+        catch { }
+        finally
+        {
+            if (handle != nint.Zero) CloseHandle(handle);
+        }
+        return null;
+    }
 
     public static List<Process> FindRunningInDir(string targetDir)
     {
@@ -176,27 +210,24 @@ internal static class ProcessGuard
         string normTarget = Path.GetFullPath(targetDir).TrimEnd('\\') + "\\";
         int selfPid = Process.GetCurrentProcess().Id;
 
-        foreach (string name in TargetProcNames)
+        foreach (var p in Process.GetProcesses())
         {
-            foreach (var p in Process.GetProcessesByName(name))
+            bool keep = false;
+            try
             {
-                bool keep = false;
-                try
+                if (p.Id == selfPid || p.Id <= 4) continue;
+                string? path = TryGetProcessPath(p);
+                if (!string.IsNullOrEmpty(path) &&
+                    Path.GetFullPath(path).StartsWith(normTarget, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (p.Id == selfPid) continue;
-                    string? path = p.MainModule?.FileName;
-                    if (!string.IsNullOrEmpty(path) &&
-                        Path.GetFullPath(path).StartsWith(normTarget, StringComparison.OrdinalIgnoreCase))
-                    {
-                        matches.Add(p);
-                        keep = true;
-                    }
+                    matches.Add(p);
+                    keep = true;
                 }
-                catch { }
-                finally
-                {
-                    if (!keep) p.Dispose();
-                }
+            }
+            catch { }
+            finally
+            {
+                if (!keep) p.Dispose();
             }
         }
         return matches;
@@ -264,27 +295,66 @@ internal static class ProcessGuard
         }
     }
 
-    public static void CopyFileWithRetry(string srcFile, string dstFile, string targetDir)
+    public static void CleanupOldFiles(string rootTargetDir)
+    {
+        if (string.IsNullOrWhiteSpace(rootTargetDir) || !Directory.Exists(rootTargetDir)) return;
+        try
+        {
+            foreach (string old in Directory.GetFiles(rootTargetDir, "*.tlold.*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    File.SetAttributes(old, FileAttributes.Normal);
+                    File.Delete(old);
+                }
+                catch { }
+            }
+        }
+        catch { }
+    }
+
+    public static void CopyFileWithRetry(string srcFile, string dstFile, string rootTargetDir)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(dstFile)!);
         for (int attempt = 0; attempt < 8; attempt++)
         {
             try
             {
+                if (File.Exists(dstFile))
+                {
+                    var attrs = File.GetAttributes(dstFile);
+                    if ((attrs & FileAttributes.ReadOnly) != 0)
+                    {
+                        File.SetAttributes(dstFile, attrs & ~FileAttributes.ReadOnly);
+                    }
+                }
                 File.Copy(srcFile, dstFile, overwrite: true);
                 return;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                if (attempt == 1)
+                if (attempt == 1 || attempt == 3)
                 {
-                    // Retry stopping any late-spawned process holding the file
-                    ForceStopInDir(targetDir, graceMs: 800);
+                    ForceStopInDir(rootTargetDir, graceMs: 1000);
+                }
+                // On Windows, locked EXE/DLL files can usually be renamed aside while
+                // another process still holds them open, letting the new file land cleanly.
+                if (attempt >= 2 && File.Exists(dstFile))
+                {
+                    try
+                    {
+                        string backup = $"{dstFile}.tlold.{Environment.ProcessId}.{attempt}";
+                        File.Move(dstFile, backup, overwrite: true);
+                        File.Copy(srcFile, dstFile, overwrite: true);
+                        return;
+                    }
+                    catch { }
                 }
                 if (attempt == 7)
                 {
+                    string fileName = Path.GetFileName(dstFile);
                     throw new IOException(
-                        "Không thể cập nhật tệp vì TL Browser vẫn đang được sử dụng.\nVui lòng đóng hoàn toàn trình duyệt rồi thử lại.");
+                        $"Không thể cập nhật tệp {fileName} vì TL Browser vẫn đang được sử dụng.\nVui lòng đóng hoàn toàn trình duyệt rồi thử lại.");
                 }
                 Thread.Sleep(350);
             }
@@ -370,7 +440,9 @@ internal sealed class InstallerEngine : IDisposable
             status?.Report("Đang hoàn tất cài đặt...|Sắp xong rồi");
             progress?.Report(88);
             Directory.CreateDirectory(installDir);
-            await Task.Run(() => CopyDirectoryOverwrite(sourceRoot, installDir), ct);
+            ProcessGuard.CleanupOldFiles(installDir);
+            await Task.Run(() => CopyDirectoryOverwrite(sourceRoot, installDir, installDir), ct);
+            ProcessGuard.CleanupOldFiles(installDir);
 
             // Copy self as uninstaller helper so Settings -> Apps works cleanly
             string selfExe = Environment.ProcessPath ?? "";
@@ -499,18 +571,20 @@ internal sealed class InstallerEngine : IDisposable
         }
     }
 
-    private static void CopyDirectoryOverwrite(string sourceDir, string targetDir)
+    private static void CopyDirectoryOverwrite(string sourceDir, string targetDir, string rootTargetDir)
     {
         Directory.CreateDirectory(targetDir);
         foreach (string file in Directory.GetFiles(sourceDir))
         {
             string dest = Path.Combine(targetDir, Path.GetFileName(file));
-            ProcessGuard.CopyFileWithRetry(file, dest, targetDir);
+            ProcessGuard.CopyFileWithRetry(file, dest, rootTargetDir);
         }
         foreach (string dir in Directory.GetDirectories(sourceDir))
         {
-            string dest = Path.Combine(targetDir, Path.GetFileName(dir));
-            CopyDirectoryOverwrite(dir, dest);
+            string dirName = Path.GetFileName(dir);
+            if (string.Equals(dirName, ".git", StringComparison.OrdinalIgnoreCase)) continue;
+            string dest = Path.Combine(targetDir, dirName);
+            CopyDirectoryOverwrite(dir, dest, rootTargetDir);
         }
     }
 
@@ -1208,8 +1282,10 @@ internal sealed class UpdateEngine : IDisposable
         progress?.Report(40);
 
         Directory.CreateDirectory(targetDir);
+        ProcessGuard.CleanupOldFiles(targetDir);
         string selfFull = Path.GetFullPath(Environment.ProcessPath ?? "");
         await Task.Run(() => CopyUpdateFiles(sourceDir, targetDir, selfFull, progress), ct);
+        ProcessGuard.CleanupOldFiles(targetDir);
 
         if (!string.IsNullOrWhiteSpace(version))
         {
@@ -1250,6 +1326,12 @@ internal sealed class UpdateEngine : IDisposable
         foreach (string srcFile in allFiles)
         {
             string rel = Path.GetRelativePath(sourceDir, srcFile);
+            if (rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                   .Any(seg => string.Equals(seg, ".git", StringComparison.OrdinalIgnoreCase)))
+            {
+                done++;
+                continue;
+            }
             string dstFile = Path.Combine(targetDir, rel);
             if (!string.IsNullOrEmpty(selfFull) &&
                 string.Equals(Path.GetFullPath(dstFile), selfFull, StringComparison.OrdinalIgnoreCase))
