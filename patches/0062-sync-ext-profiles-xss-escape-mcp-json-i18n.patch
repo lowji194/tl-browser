@@ -1,0 +1,275 @@
+From 3bafc23daa1f92969e2a01ab328dc1e40d7dd176 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 11:47:34 +0700
+Subject: [PATCH] tl: sync ext_profiles, escape sessions innerHTML, tl-browser
+ MCP key, JSON viewer i18n, tidy ext-manager
+
+---
+ .../browser/crb_containers/ext_manager_ui.cc  |  4 +--
+ chrome/browser/crb_containers/mcp_ui.cc       |  2 +-
+ .../crb_containers/privacy_tab_helper.cc      | 21 ++++++++++---
+ .../crb_containers/sessions_webui_assets.h    | 30 ++++++++++++-------
+ chrome/browser/crb_containers/sync_manager.cc | 20 +++++++++++++
+ 5 files changed, 58 insertions(+), 19 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/ext_manager_ui.cc b/chrome/browser/crb_containers/ext_manager_ui.cc
+index e278db8c46..0c3c75801f 100644
+--- a/chrome/browser/crb_containers/ext_manager_ui.cc
++++ b/chrome/browser/crb_containers/ext_manager_ui.cc
+@@ -88,9 +88,8 @@ inline constexpr char kExtMgrHtml[] = R"HTML(<!doctype html>
+       </div>
+ 
+       <div class="summary">
+-        <span id="sum-text">Đang bật 0/0</span>
++        <span>Bật/tắt tất cả</span>
+         <label class="master-lbl">
+-          <span>Bật/tắt tất cả</span>
+           <span class="switch"><input type="checkbox" id="chk-all"><span class="slider"></span></span>
+         </label>
+       </div>
+@@ -216,7 +215,6 @@ function renderExtensions() {
+   const userExts = exts.filter(e => !e.builtin);
+   const allUserOn = userExts.length > 0 && userExts.every(e => e.enabled);
+   document.getElementById('hdr-sub').textContent = `${enabledCount} đang bật trên ${exts.length} tiện ích`;
+-  document.getElementById('sum-text').textContent = `Đang bật ${enabledCount}/${exts.length}`;
+   const chkAll = document.getElementById('chk-all');
+   chkAll.checked = allUserOn;
+   chkAll.disabled = userExts.length === 0;
+diff --git a/chrome/browser/crb_containers/mcp_ui.cc b/chrome/browser/crb_containers/mcp_ui.cc
+index 533dfd65c2..fcaa344d5c 100644
+--- a/chrome/browser/crb_containers/mcp_ui.cc
++++ b/chrome/browser/crb_containers/mcp_ui.cc
+@@ -70,7 +70,7 @@ std::string BuildMcpSnippet(const std::string& data_dir) {
+   server.Set("args", std::move(args));
+   base::DictValue root;
+   base::DictValue servers;
+-  servers.Set("crbrowser", std::move(server));
++  servers.Set("tl-browser", std::move(server));
+   root.Set("mcpServers", std::move(servers));
+   std::string out;
+   base::JSONWriter::WriteWithOptions(
+diff --git a/chrome/browser/crb_containers/privacy_tab_helper.cc b/chrome/browser/crb_containers/privacy_tab_helper.cc
+index 2bcc8424e5..e602a76dc1 100644
+--- a/chrome/browser/crb_containers/privacy_tab_helper.cc
++++ b/chrome/browser/crb_containers/privacy_tab_helper.cc
+@@ -9,6 +9,7 @@
+ 
+ #include "base/functional/callback_helpers.h"
+ #include "base/strings/string_util.h"
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "content/public/browser/navigation_handle.h"
+@@ -84,9 +85,13 @@ constexpr char16_t kJsonPrettifierJs[] = uR"JS((() => {
+   document.head.appendChild(style);
+   const icoCopy = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+   const icoCode = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
++  const isEn = Boolean(window.__crbJsonEn);
++  const L = isEn
++    ? { copy: 'Copy', copied: 'Copied', raw: 'Raw', pretty: 'Pretty' }
++    : { copy: 'Sao chép', copied: 'Đã chép', raw: 'Dạng gốc', pretty: 'Định dạng đẹp' };
+   const bar = document.createElement('div');
+   bar.className = 'crb-jbar';
+-  bar.innerHTML = '<b>JSON</b><button id="crb-j-copy" type="button">' + icoCopy + '<span>Sao chép</span></button><button id="crb-j-raw" type="button">' + icoCode + '<span>Dạng gốc</span></button>';
++  bar.innerHTML = '<b>JSON</b><button id="crb-j-copy" type="button">' + icoCopy + '<span>' + L.copy + '</span></button><button id="crb-j-raw" type="button">' + icoCode + '<span>' + L.raw + '</span></button>';
+   const out = document.createElement('pre');
+   out.className = 'crb-jp';
+   out.innerHTML = hl;
+@@ -99,17 +104,17 @@ constexpr char16_t kJsonPrettifierJs[] = uR"JS((() => {
+     const btn = e.currentTarget;
+     navigator.clipboard?.writeText(isRaw ? rawText : pretty);
+     btn.classList.add('ok');
+-    btn.querySelector('span').textContent = 'Đã chép';
++    btn.querySelector('span').textContent = L.copied;
+     clearTimeout(copyTimer);
+     copyTimer = setTimeout(() => {
+       btn.classList.remove('ok');
+-      btn.querySelector('span').textContent = 'Sao chép';
++      btn.querySelector('span').textContent = L.copy;
+     }, 1400);
+   };
+   document.getElementById('crb-j-raw').onclick = (e) => {
+     isRaw = !isRaw;
+     out.innerHTML = isRaw ? esc(rawText) : hl;
+-    e.currentTarget.querySelector('span').textContent = isRaw ? 'Định dạng đẹp' : 'Dạng gốc';
++    e.currentTarget.querySelector('span').textContent = isRaw ? L.pretty : L.raw;
+   };
+ })())JS";
+ 
+@@ -277,6 +282,14 @@ void PrivacyTabHelper::DocumentOnLoadCompletedInPrimaryMainFrame() {
+         kUnlockRightClickJs, base::DoNothing(), kPrivacyWorldId);
+   }
+   if (cfg.json_prettifier) {
++    const bool is_en =
++        g_browser_process &&
++        base::StartsWith(g_browser_process->GetApplicationLocale(), "en",
++                         base::CompareCase::INSENSITIVE_ASCII);
++    if (is_en) {
++      rfh->ExecuteJavaScriptInIsolatedWorld(
++          u"window.__crbJsonEn = true;", base::DoNothing(), kPrivacyWorldId);
++    }
+     rfh->ExecuteJavaScriptInIsolatedWorld(
+         kJsonPrettifierJs, base::DoNothing(), kPrivacyWorldId);
+   }
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index fed5366153..a746e61c2e 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -995,6 +995,14 @@ const SVG = {
+ 
+ const params = new URLSearchParams(location.search);
+ const isStudio = params.get("view") === "studio";
++function esc(s) {
++  return String(s ?? "")
++    .replace(/&/g, "&amp;")
++    .replace(/</g, "&lt;")
++    .replace(/>/g, "&gt;")
++    .replace(/"/g, "&quot;")
++    .replace(/'/g, "&#39;");
++}
+ 
+ let state = { containers: [], rules: [], workflows: [], proxy_policy: { mode: "direct", direct_exceptions: [], proxy_exceptions: [] }, settings: {}, active_host: "", active_container_id: "" };
+ let draftDirectEx = [];
+@@ -1051,7 +1059,7 @@ function buildCustomSelect(rootId, options, selectedValue, onChange) {
+   const trigger = document.createElement("button");
+   trigger.type = "button";
+   trigger.className = "cselect-trigger";
+-  trigger.innerHTML = `<span class="cselect-label">${current ? current.label : ""}</span><span class="cselect-chev">${SVG.chevDown}</span>`;
++  trigger.innerHTML = `<span class="cselect-label">${current ? esc(current.label) : ""}</span><span class="cselect-chev">${SVG.chevDown}</span>`;
+   trigger.onclick = (e) => {
+     e.stopPropagation();
+     const wasOpen = root.classList.contains("open");
+@@ -1065,7 +1073,7 @@ function buildCustomSelect(rootId, options, selectedValue, onChange) {
+     btn.type = "button";
+     const isActive = current && opt.value === current.value;
+     btn.className = "cselect-opt" + (isActive ? " active" : "");
+-    btn.innerHTML = `<span class="cselect-label">${opt.label}</span>${isActive ? SVG.check : ""}`;
++    btn.innerHTML = `<span class="cselect-label">${esc(opt.label)}</span>${isActive ? SVG.check : ""}`;
+     btn.onclick = (e) => {
+       e.stopPropagation();
+       root.dataset.value = opt.value;
+@@ -1294,7 +1302,7 @@ function openInfoModal(spec) {
+   document.getElementById("info-title").textContent = normalizeEmoji(spec.icon, spec.id) + " " + spec.name;
+   const body = document.getElementById("info-body"); body.innerHTML = "";
+   for (const [k, v] of [["Website", spec.domain || "Tất cả"], ["Số tab đang mở", String(spec.tab_count || 0)], ["Loại phiên", spec.in_memory ? "Phiên tạm" : "Lâu dài"], ["Proxy", spec.proxy_configured ? spec.proxy_badge : "Không dùng proxy"]]) {
+-    const div = document.createElement("div"); div.className = "info-kv"; div.innerHTML = `<span>${k}</span><strong>${v}</strong>`; body.appendChild(div);
++    const div = document.createElement("div"); div.className = "info-kv"; div.innerHTML = `<span>${esc(k)}</span><strong>${esc(v)}</strong>`; body.appendChild(div);
+   }
+   document.getElementById("info-overlay").classList.remove("hidden");
+ }
+@@ -1338,7 +1346,7 @@ function renderSessions() {
+     const emptyMsg = (total === 0 && !q)
+       ? 'Chưa có phiên nào. Nhấn "+ Tạo phiên" để bắt đầu.'
+       : "Không tìm thấy phiên phù hợp.";
+-    wrap.innerHTML = `<div class="muted" style="text-align:center;padding:24px 0">${emptyMsg}</div>`;
++    wrap.innerHTML = `<div class="muted" style="text-align:center;padding:24px 0">${esc(emptyMsg)}</div>`;
+     return;
+   }
+ 
+@@ -1346,7 +1354,7 @@ function renderSessions() {
+     const card = document.createElement("div"); card.className = "group-card";
+     const isCollapsed = collapsedGroups.has(groupName);
+     const head = document.createElement("div"); head.className = "group-head";
+-    head.innerHTML = `<span class="group-title"><span class="group-chev${isCollapsed ? " collapsed" : ""}">${SVG.chevDown}</span>${SVG.globe}<span>${groupName}</span></span><span class="group-count">${items.length} phiên</span>`;
++    head.innerHTML = `<span class="group-title"><span class="group-chev${isCollapsed ? " collapsed" : ""}">${SVG.chevDown}</span>${SVG.globe}<span>${esc(groupName)}</span></span><span class="group-count">${items.length} phiên</span>`;
+     head.onclick = () => { isCollapsed ? collapsedGroups.delete(groupName) : collapsedGroups.add(groupName); renderSessions(); };
+     card.appendChild(head);
+ 
+@@ -1399,7 +1407,7 @@ function renderRules() {
+     const c = (state.containers || []).find((x) => x.id === r.container_id);
+     const el = document.createElement("div"); el.className = "rule-item";
+     const desc = r.action === "ask" ? "Luôn hỏi phiên" : `→ ${c ? normalizeEmoji(c.icon, c.id) + " " + c.name : r.container_id}`;
+-    el.innerHTML = `<div><strong>${r.pattern}</strong><div class="muted-sm">${desc}</div></div>`;
++    el.innerHTML = `<div><strong>${esc(r.pattern)}</strong><div class="muted-sm">${esc(desc)}</div></div>`;
+     const acts = document.createElement("div"); acts.className = "rule-actions";
+     const sw = document.createElement("label"); sw.className = "switch";
+     const chk = document.createElement("input"); chk.type = "checkbox"; chk.checked = Boolean(r.enabled); chk.onchange = () => send("toggle_rule", { id: r.id });
+@@ -1422,11 +1430,11 @@ function renderWorkflowsPopup() {
+     const card = document.createElement("div"); card.className = "wf-card";
+     const top = document.createElement("div"); top.className = "wf-card-top";
+     const st = wf.last_status || "idle";
+-    top.innerHTML = `<strong>${wf.name}</strong><span class="status-pill ${st}">${STATUS_LABELS[st] || st}</span>`;
++    top.innerHTML = `<strong>${esc(wf.name)}</strong><span class="status-pill ${esc(st)}">${esc(STATUS_LABELS[st] || st)}</span>`;
+     card.appendChild(top);
+ 
+     const meta = document.createElement("div"); meta.className = "wf-card-meta";
+-    meta.innerHTML = `<span class="emoji-font">${c ? normalizeEmoji(c.icon, c.id) : "🔵"}</span><span>${c ? c.name : wf.container_id}</span><span>·</span><span>${(wf.steps || []).length} bước</span>`;
++    meta.innerHTML = `<span class="emoji-font">${esc(c ? normalizeEmoji(c.icon, c.id) : "🔵")}</span><span>${esc(c ? c.name : wf.container_id)}</span><span>·</span><span>${(wf.steps || []).length} bước</span>`;
+     card.appendChild(meta);
+ 
+     const acts = document.createElement("div"); acts.className = "rule-actions";
+@@ -1501,7 +1509,7 @@ function renderStudioInspector() {
+   const st = draftWf.steps[selectedStepIdx];
+   const mkField = (label, key, placeholder, type = "text") => {
+     const wrap = document.createElement("label"); wrap.className = "field";
+-    wrap.innerHTML = `<span>${label}</span>`;
++    wrap.innerHTML = `<span>${esc(label)}</span>`;
+     const inp = document.createElement("input"); inp.type = type; inp.placeholder = placeholder;
+     inp.value = st[key] !== undefined ? String(st[key]) : "";
+     inp.oninput = (e) => {
+@@ -1532,7 +1540,7 @@ function renderStudioCanvas() {
+     const node = document.createElement("div");
+     node.className = "step-node" + (idx === selectedStepIdx ? " active" : "");
+     node.onclick = () => { selectedStepIdx = idx; renderStudioCanvas(); renderStudioInspector(); };
+-    node.innerHTML = `<span class="step-num">${idx + 1}</span><span class="step-badge ${st.type}">${stepTypeLabel(st.type)}</span><div class="step-info"><strong>${st.label || stepTypeLabel(st.type)}</strong><span>${stepSummary(st)}</span></div>`;
++    node.innerHTML = `<span class="step-num">${idx + 1}</span><span class="step-badge ${esc(st.type)}">${esc(stepTypeLabel(st.type))}</span><div class="step-info"><strong>${esc(st.label || stepTypeLabel(st.type))}</strong><span>${esc(stepSummary(st))}</span></div>`;
+     const acts = document.createElement("div"); acts.className = "step-mini-acts";
+     const mk = (html, title, fn, dis = false) => {
+       const b = document.createElement("button"); b.type = "button"; b.className = "act-btn act-fav"; b.innerHTML = html; b.title = title;
+@@ -1558,7 +1566,7 @@ function renderStudio() {
+     const it = document.createElement("button"); it.type = "button";
+     it.className = "st-wf-item" + (draftWf && draftWf.id === wf.id ? " active" : "");
+     const c = (state.containers || []).find((x) => x.id === wf.container_id);
+-    it.innerHTML = `<strong>${wf.name}</strong><span>${c ? normalizeEmoji(c.icon, c.id) + " " + c.name : wf.container_id} · ${(wf.steps || []).length} bước</span>`;
++    it.innerHTML = `<strong>${esc(wf.name)}</strong><span>${esc(c ? normalizeEmoji(c.icon, c.id) + " " + c.name : wf.container_id)} · ${(wf.steps || []).length} bước</span>`;
+     it.onclick = () => { draftWf = JSON.parse(JSON.stringify(wf)); selectedStepIdx = draftWf.steps.length ? 0 : -1; renderStudio(); };
+     list.appendChild(it);
+   }
+diff --git a/chrome/browser/crb_containers/sync_manager.cc b/chrome/browser/crb_containers/sync_manager.cc
+index bf81605df2..25c4e2f3ce 100644
+--- a/chrome/browser/crb_containers/sync_manager.cc
++++ b/chrome/browser/crb_containers/sync_manager.cc
+@@ -94,6 +94,7 @@ constexpr const char* kPrefAllowlist[] = {
+ 
+ constexpr char kContainersFileName[] = "crb_containers.json";
+ constexpr char kM5FileName[] = "crb_m5.json";
++constexpr char kExtProfilesFileName[] = "crb_ext_profiles.json";
+ constexpr char kSyncConfigFileName[] = "crb_sync.json";
+ constexpr size_t kMaxRemoteBundleBytes = 32 * 1024 * 1024;  // 32 MB
+ 
+@@ -615,6 +616,16 @@ std::string SerializeProfilePayloadInternal(Profile* profile,
+     }
+     m5.Set("custom_blocked_domains", std::move(bl));
+     root.Set("m5", std::move(m5));
++
++    std::string raw_ep;
++    if (base::ReadFileToString(
++            profile->GetPath().AppendASCII(kExtProfilesFileName), &raw_ep)) {
++      if (auto parsed_ep = base::JSONReader::Read(
++              raw_ep, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++          parsed_ep && parsed_ep->is_list()) {
++        root.Set("ext_profiles", parsed_ep->GetList().Clone());
++      }
++    }
+   }
+   if (options.sessions_and_rules) {
+     std::string raw_c;
+@@ -1022,6 +1033,15 @@ void ApplyImportPayloadOnUiThread(
+         ApplyBrowserColorScheme(profile, cfg.theme);
+       }
+     }
++    if (const auto* ep_list = root.FindList("ext_profiles")) {
++      std::string ep_json;
++      if (base::JSONWriter::WriteWithOptions(
++              *ep_list, base::JSONWriter::OPTIONS_PRETTY_PRINT, &ep_json)) {
++        base::WriteFile(profile->GetPath().AppendASCII(kExtProfilesFileName),
++                        ep_json);
++        ReloadM5ConfigFromDisk(profile->GetPath());
++      }
++    }
+   }
+ 
+   if (options.sessions_and_rules) {
+-- 
+2.55.0.windows.3
+
