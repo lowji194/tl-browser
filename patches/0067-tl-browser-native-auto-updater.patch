@@ -1,0 +1,874 @@
+From 19b20200ff430cbf3ed29ffbf5edecba82909a19 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 13:12:22 +0700
+Subject: [PATCH] tl: add native GitHub Releases updater with C++ zip staging,
+ manual check button & release notes link
+
+---
+ chrome/browser/crb_containers/brand_config.h  |   6 +
+ .../settings/about_page/about_page.html.ts    |   7 +
+ .../settings/about_page/about_page.ts         |  27 +-
+ chrome/browser/ui/webui/help/BUILD.gn         |  15 +-
+ .../ui/webui/help/version_updater_tl_win.cc   | 640 ++++++++++++++++++
+ .../ui/webui/help/version_updater_tl_win.h    |  21 +
+ .../settings/browser_lifetime_handler.cc      |  10 +
+ 7 files changed, 722 insertions(+), 4 deletions(-)
+ create mode 100644 chrome/browser/ui/webui/help/version_updater_tl_win.cc
+ create mode 100644 chrome/browser/ui/webui/help/version_updater_tl_win.h
+
+diff --git a/chrome/browser/crb_containers/brand_config.h b/chrome/browser/crb_containers/brand_config.h
+index 10aae6b741..c62bd3ae6d 100644
+--- a/chrome/browser/crb_containers/brand_config.h
++++ b/chrome/browser/crb_containers/brand_config.h
+@@ -9,6 +9,12 @@ namespace crb_containers {
+ 
+ // Single place to customize product branding.
+ inline constexpr char kBrandDisplayName[] = "TL Browser";
++inline constexpr char kAppVersion[] = "1.0.0";
++inline constexpr char kUpdateRepoSlug[] = "lowji194/tl-browser";
++inline constexpr char kUpdateApiUrl[] =
++    "https://api.github.com/repos/lowji194/tl-browser/releases/latest";
++inline constexpr char kReleasesPageUrl[] =
++    "https://github.com/lowji194/tl-browser/releases";
+ inline constexpr char kSearchUrlPrefix[] = "https://www.google.com/search?q=";
+ inline constexpr char kSearchPlaceholder[] = "Tìm kiếm trên Google hoặc nhập địa chỉ web...";
+ 
+diff --git a/chrome/browser/resources/settings/about_page/about_page.html.ts b/chrome/browser/resources/settings/about_page/about_page.html.ts
+index ca653c1768..b330673376 100644
+--- a/chrome/browser/resources/settings/about_page/about_page.html.ts
++++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
+@@ -56,6 +56,10 @@ export function getHtml(this: SettingsAboutPageElement) {
+ <if expr="not is_chromeos">
+     <div class="separator" ?hidden="${!this.showButtonContainer_}"></div>
+     <span id="buttonContainer" ?hidden="${!this.showButtonContainer_}">
++      <cr-button id="checkUpdate" ?hidden="${!this.showCheckUpdate_}"
++          @click="${this.onCheckUpdateClick_}">
++        ${this.isEnLocale_() ? 'Check for updates' : 'Kiểm tra cập nhật'}
++      </cr-button>
+       <cr-button id="relaunch" ?hidden="${!this.showRelaunch_}"
+           @click="${this.onRelaunchClick_}">
+         $i18n{aboutRelaunch}
+@@ -84,6 +88,9 @@ export function getHtml(this: SettingsAboutPageElement) {
+     </div>
+   ` : ''}
+ </if>
++  <cr-link-row class="hr" id="releaseNotes" @click="${this.onReleaseNotesClick_}"
++      label="${this.isEnLocale_() ? 'Release notes & updates' : 'Ghi chú phát hành & Cập nhật'}" external>
++  </cr-link-row>
+   <cr-link-row class="hr" id="help" @click="${this.onHelpClick_}"
+       label="${this.isEnLocale_() ? 'Homepage & Support (theloi.io.vn)' : 'Trang chủ & Hỗ trợ (theloi.io.vn)'}" external>
+   </cr-link-row>
+diff --git a/chrome/browser/resources/settings/about_page/about_page.ts b/chrome/browser/resources/settings/about_page/about_page.ts
+index 7d51b5537f..e9536a0430 100644
+--- a/chrome/browser/resources/settings/about_page/about_page.ts
++++ b/chrome/browser/resources/settings/about_page/about_page.ts
+@@ -89,6 +89,7 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+       obsoleteSystemInfo_: {type: Object},
+       showUpdateStatus_: {type: Boolean},
+       showButtonContainer_: {type: Boolean},
++      showCheckUpdate_: {type: Boolean},
+       showRelaunch_: {type: Boolean},
+       // </if>
+ 
+@@ -124,6 +125,7 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+       };
+   protected accessor showUpdateStatus_: boolean = false;
+   protected accessor showButtonContainer_: boolean = false;
++  protected accessor showCheckUpdate_: boolean = true;
+   protected accessor showRelaunch_: boolean = false;
+   // </if>
+ 
+@@ -163,12 +165,17 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+ 
+     if (changedPrivateProperties.has('currentUpdateStatusEvent_')) {
+       this.showRelaunch_ = this.checkStatus_(UpdateStatus.NEARLY_UPDATED);
++      this.showCheckUpdate_ =
++          !this.showRelaunch_ &&
++          !this.checkStatus_(UpdateStatus.CHECKING) &&
++          !this.checkStatus_(UpdateStatus.UPDATING);
+     }
+ 
+-    if (changedPrivateProperties.has('showRelaunch_')) {
++    if (changedPrivateProperties.has('showRelaunch_') ||
++        changedPrivateProperties.has('showCheckUpdate_')) {
+       // Hide the button container if all buttons are hidden, otherwise the
+       // container displays an unwanted border (see separator class).
+-      this.showButtonContainer_ = this.showRelaunch_;
++      this.showButtonContainer_ = this.showRelaunch_ || this.showCheckUpdate_;
+     }
+   }
+   // </if>
+@@ -228,6 +235,16 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+     return (navigator.language || '').toLowerCase().startsWith('en');
+   }
+ 
++  protected onReleaseNotesClick_() {
++    window.open(
++        'https://github.com/lowji194/tl-browser/releases', '_blank',
++        'noopener,noreferrer');
++  }
++
++  protected onCheckUpdateClick_() {
++    this.aboutBrowserProxy_.refreshUpdateStatus();
++  }
++
+   protected onHelpClick_() {
+     window.open('https://theloi.io.vn/', '_blank', 'noopener,noreferrer');
+   }
+@@ -256,7 +273,7 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+   }
+ 
+   protected shouldShowLearnMoreLink_(): boolean {
+-    return this.currentUpdateStatusEvent_!.status === UpdateStatus.FAILED;
++    return false;
+   }
+ 
+   protected getUpdateStatusMessage_(): TrustedHTML {
+@@ -267,6 +284,10 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+       case UpdateStatus.NEARLY_UPDATED:
+         return this.i18nAdvanced('aboutUpgradeRelaunch');
+       case UpdateStatus.UPDATED:
++        if (this.currentUpdateStatusEvent_!.message) {
++          return sanitizeInnerHtml(
++              this.currentUpdateStatusEvent_!.message, {tags: ['br', 'pre']});
++        }
+         return this.i18nAdvanced('aboutUpgradeUpToDate');
+       case UpdateStatus.UPDATING:
+         assert(typeof this.currentUpdateStatusEvent_!.progress === 'number');
+diff --git a/chrome/browser/ui/webui/help/BUILD.gn b/chrome/browser/ui/webui/help/BUILD.gn
+index 45aa60407f..c971274870 100644
+--- a/chrome/browser/ui/webui/help/BUILD.gn
++++ b/chrome/browser/ui/webui/help/BUILD.gn
+@@ -66,7 +66,20 @@ source_set("help") {
+         "//ui/gfx",
+       ]
+     } else {
+-      sources = [ "version_updater_basic.cc" ]
++      public += [ "version_updater_tl_win.h" ]
++      sources = [
++        "version_updater_tl_win.cc",
++        "version_updater_tl_win.h",
++      ]
++      deps += [
++        "//chrome/browser:browser_process",
++        "//chrome/browser/lifetime:termination_notification",
++        "//content/public/browser",
++        "//net",
++        "//services/network/public/cpp",
++        "//third_party/zlib/google:zip",
++        "//url",
++      ]
+     }
+   }
+ 
+diff --git a/chrome/browser/ui/webui/help/version_updater_tl_win.cc b/chrome/browser/ui/webui/help/version_updater_tl_win.cc
+new file mode 100644
+index 0000000000..55e94d424b
+--- /dev/null
++++ b/chrome/browser/ui/webui/help/version_updater_tl_win.cc
+@@ -0,0 +1,640 @@
++// Copyright 2027 TL Browser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/help/version_updater_tl_win.h"
++
++#include <windows.h>
++
++#include <array>
++#include <memory>
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/command_line.h"
++#include "base/files/file_enumerator.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/memory/weak_ptr.h"
++#include "base/no_destructor.h"
++#include "base/path_service.h"
++#include "base/process/launch.h"
++#include "base/process/process.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/synchronization/lock.h"
++#include "base/task/thread_pool.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/lifetime/application_lifetime.h"
++#include "chrome/browser/ui/webui/help/version_updater.h"
++#include "content/public/browser/browser_thread.h"
++#include "net/base/load_flags.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/shared_url_loader_factory.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "third_party/zlib/google/zip.h"
++#include "url/gurl.h"
++
++namespace {
++
++constexpr char kUpdateFeedSwitch[] = "tl-update-feed-url";
++constexpr char kUserAgent[] = "TLBrowser/1.0.0";
++constexpr size_t kMaxManifestBytes = 256 * 1024;
++constexpr base::FilePath::CharType kSetupExeName[] =
++    FILE_PATH_LITERAL("TLBrowserSetup.exe");
++
++struct PendingUpdate {
++  bool ready = false;
++  std::string version_tag;
++  base::FilePath staged_dir;
++  base::FilePath target_dir;
++  base::FilePath setup_exe;
++  int64_t update_size = 0;
++};
++
++base::Lock& GetPendingLock() {
++  static base::NoDestructor<base::Lock> lock;
++  return *lock;
++}
++
++PendingUpdate& GetPendingState() {
++  static base::NoDestructor<PendingUpdate> state;
++  return *state;
++}
++
++bool IsEnglishLocale() {
++  if (!g_browser_process) {
++    return false;
++  }
++  const std::string locale =
++      base::ToLowerASCII(g_browser_process->GetApplicationLocale());
++  return base::StartsWith(locale, "en");
++}
++
++std::u16string Loc(const char16_t* vi, const char16_t* en) {
++  return std::u16string(IsEnglishLocale() ? en : vi);
++}
++
++std::string SanitizeTagForPath(const std::string& tag) {
++  std::string out;
++  out.reserve(tag.size());
++  for (char c : tag) {
++    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++        (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_') {
++      out.push_back(c);
++    }
++  }
++  return out.empty() ? "latest" : out;
++}
++
++// Parses leading major.minor.patch from strings like "v1.2.3-m160" or "1.0.0".
++std::optional<std::array<int, 3>> ParseSemver(std::string_view raw) {
++  if (!raw.empty() && (raw.front() == 'v' || raw.front() == 'V')) {
++    raw.remove_prefix(1);
++  }
++  std::array<int, 3> parts = {0, 0, 0};
++  size_t pos = 0;
++  for (size_t i = 0; i < 3; ++i) {
++    size_t start = pos;
++    while (pos < raw.size() && raw[pos] >= '0' && raw[pos] <= '9') {
++      ++pos;
++    }
++    if (pos == start) {
++      if (i == 0) {
++        return std::nullopt;
++      }
++      break;
++    }
++    int val = 0;
++    if (!base::StringToInt(raw.substr(start, pos - start), &val)) {
++      return std::nullopt;
++    }
++    parts[i] = val;
++    if (pos < raw.size() && raw[pos] == '.') {
++      ++pos;
++    } else {
++      break;
++    }
++  }
++  return parts;
++}
++
++bool IsRemoteNewer(std::string_view remote_tag, std::string_view local_ver) {
++  auto remote = ParseSemver(remote_tag);
++  auto local = ParseSemver(local_ver);
++  if (!remote || !local) {
++    return false;
++  }
++  for (size_t i = 0; i < 3; ++i) {
++    if ((*remote)[i] != (*local)[i]) {
++      return (*remote)[i] > (*local)[i];
++    }
++  }
++  return false;
++}
++
++std::string ResolveFeedUrl() {
++  const auto* cmd = base::CommandLine::ForCurrentProcess();
++  if (cmd->HasSwitch(kUpdateFeedSwitch)) {
++    return cmd->GetSwitchValueASCII(kUpdateFeedSwitch);
++  }
++  return crb_containers::kUpdateApiUrl;
++}
++
++base::FilePath GetTempUpdateRoot(const std::string& safe_tag) {
++  base::FilePath temp_dir;
++  base::GetTempDir(&temp_dir);
++  return temp_dir.AppendASCII("TLBrowserUpdate").AppendASCII(safe_tag);
++}
++
++base::FilePath FindExecutableRoot(const base::FilePath& extracted_dir) {
++  auto has_browser_exe = [](const base::FilePath& dir) {
++    return base::PathExists(dir.Append(FILE_PATH_LITERAL("TLBrowser.exe"))) ||
++           base::PathExists(dir.Append(FILE_PATH_LITERAL("chrome.exe")));
++  };
++  if (has_browser_exe(extracted_dir)) {
++    return extracted_dir;
++  }
++  base::FileEnumerator dirs(extracted_dir, /*recursive=*/false,
++                            base::FileEnumerator::DIRECTORIES);
++  for (base::FilePath sub = dirs.Next(); !sub.empty(); sub = dirs.Next()) {
++    if (has_browser_exe(sub)) {
++      return sub;
++    }
++  }
++  return base::FilePath();
++}
++
++base::FilePath ExtractUpdateZipOnWorker(const base::FilePath& zip_path,
++                                        const base::FilePath& extract_dir) {
++  base::DeletePathRecursively(extract_dir);
++  if (!base::CreateDirectory(extract_dir)) {
++    return base::FilePath();
++  }
++  if (!zip::Unzip(zip_path, extract_dir)) {
++    return base::FilePath();
++  }
++  return FindExecutableRoot(extract_dir);
++}
++
++net::NetworkTrafficAnnotationTag GetTrafficAnnotation() {
++  return net::DefineNetworkTrafficAnnotation("tl_browser_update", R"(
++      semantics {
++        sender: "TL Browser Updater"
++        description:
++          "Checks GitHub Releases for newer TL Browser builds and downloads "
++          "the release package when the user opens the About page."
++        trigger: "Opening chrome://settings/help or clicking Check for updates."
++        data: "None."
++        destination: OTHER
++      }
++      policy {
++        cookies_allowed: NO
++        setting: "Manual check on chrome://settings/help."
++        policy_exception_justification: "Personal browser updater."
++      })");
++}
++
++bool LaunchPowerShellFallbackSwap(DWORD wait_pid,
++                                  const base::FilePath& source_dir,
++                                  const base::FilePath& target_dir) {
++  base::FilePath temp_dir;
++  base::GetTempDir(&temp_dir);
++  base::FilePath script_path =
++      temp_dir.AppendASCII("TLBrowserUpdate").AppendASCII("apply_update.ps1");
++  base::CreateDirectory(script_path.DirName());
++
++  auto esc = [](const std::wstring& s) {
++    std::wstring out;
++    out.reserve(s.size() + 4);
++    for (wchar_t ch : s) {
++      out.push_back(ch);
++      if (ch == L'\'') {
++        out.push_back(L'\'');
++      }
++    }
++    return out;
++  };
++
++  std::wstring ps;
++  ps += L"$ErrorActionPreference='SilentlyContinue'\n";
++  ps += L"try { Wait-Process -Id " + std::to_wstring(wait_pid) +
++        L" -Timeout 30 } catch {}\n";
++  ps += L"Start-Sleep -Milliseconds 400\n";
++  ps += L"$src='" + esc(source_dir.value()) + L"'\n";
++  ps += L"$dst='" + esc(target_dir.value()) + L"'\n";
++  ps += L"Copy-Item -Path (Join-Path $src '*') -Destination $dst -Recurse -Force\n";
++  ps += L"$exe=Join-Path $dst 'TLBrowser.exe'\n";
++  ps += L"if (-not (Test-Path $exe)) { $exe=Join-Path $dst 'chrome.exe' }\n";
++  ps += L"if (Test-Path $exe) { Start-Process -FilePath $exe -WorkingDirectory $dst }\n";
++
++  std::string utf8 = base::WideToUTF8(ps);
++  if (!base::WriteFile(script_path, utf8)) {
++    return false;
++  }
++
++  std::wstring cmd =
++      L"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden "
++      L"-File \"" +
++      script_path.value() + L"\"";
++  base::LaunchOptions opts;
++  opts.start_hidden = true;
++  return base::LaunchProcess(cmd, opts).IsValid();
++}
++
++class VersionUpdaterTLWin : public VersionUpdater {
++ public:
++  VersionUpdaterTLWin() = default;
++  VersionUpdaterTLWin(const VersionUpdaterTLWin&) = delete;
++  VersionUpdaterTLWin& operator=(const VersionUpdaterTLWin&) = delete;
++  ~VersionUpdaterTLWin() override = default;
++
++  void CheckForUpdate(StatusCallback callback, PromoteCallback) override {
++    CHECK_CURRENTLY_ON(content::BrowserThread::UI);
++    callback_ = std::move(callback);
++
++    // If an update is already staged and ready, report it right away.
++    {
++      base::AutoLock auto_lock(GetPendingLock());
++      if (GetPendingState().ready &&
++          !GetPendingState().staged_dir.empty() &&
++          base::DirectoryExists(GetPendingState().staged_dir)) {
++        callback_.Run(NEARLY_UPDATED, 0, false, false,
++                      GetPendingState().version_tag,
++                      GetPendingState().update_size,
++                      Loc(u"Khởi động lại TL Browser để hoàn tất cập nhật.",
++                          u"Restart TL Browser to finish updating."));
++        return;
++      }
++    }
++
++    manifest_loader_.reset();
++    zip_loader_.reset();
++    setup_loader_.reset();
++
++    const std::string feed_url = ResolveFeedUrl();
++    GURL gurl(feed_url);
++    if (!gurl.is_valid()) {
++      EmitFailed(Loc(u"Chưa thể kiểm tra cập nhật lúc này.",
++                     u"Unable to check for updates right now."));
++      return;
++    }
++
++    auto factory = g_browser_process
++                       ? g_browser_process->shared_url_loader_factory()
++                       : nullptr;
++    if (!factory) {
++      EmitFailed(Loc(u"Không có kết nối mạng khả dụng.",
++                     u"Network connection is unavailable."));
++      return;
++    }
++
++    callback_.Run(CHECKING, 0, false, false, std::string(), 0,
++                  Loc(u"Đang kiểm tra bản cập nhật...",
++                      u"Checking for updates..."));
++
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = gurl;
++    req->method = "GET";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    req->load_flags = net::LOAD_DISABLE_CACHE | net::LOAD_BYPASS_CACHE;
++    req->headers.SetHeader("Accept", "application/vnd.github+json");
++    req->headers.SetHeader("User-Agent", kUserAgent);
++
++    manifest_loader_ =
++        network::SimpleURLLoader::Create(std::move(req), GetTrafficAnnotation());
++    manifest_loader_->SetTimeoutDuration(base::Seconds(15));
++    manifest_loader_->DownloadToString(
++        factory.get(),
++        base::BindOnce(&VersionUpdaterTLWin::OnManifestLoaded,
++                       weak_factory_.GetWeakPtr()),
++        kMaxManifestBytes);
++  }
++
++ private:
++  void EmitFailed(const std::u16string& msg) {
++    if (callback_) {
++      callback_.Run(FAILED, 0, false, false, std::string(), 0, msg);
++    }
++  }
++
++  void OnManifestLoaded(std::optional<std::string> body) {
++    CHECK_CURRENTLY_ON(content::BrowserThread::UI);
++    manifest_loader_.reset();
++    if (!body || body->empty()) {
++      EmitFailed(Loc(u"Không thể kiểm tra cập nhật. Vui lòng thử lại sau.",
++                     u"Could not check for updates. Please try again later."));
++      return;
++    }
++
++    auto parsed = base::JSONReader::Read(*body, base::JSON_PARSE_RFC);
++    if (!parsed || !parsed->is_dict()) {
++      EmitFailed(Loc(u"Dữ liệu phiên bản mới không hợp lệ.",
++                     u"Update information could not be read."));
++      return;
++    }
++
++    const base::DictValue& dict = parsed->GetDict();
++    const std::string* tag = dict.FindString("tag_name");
++    if (!tag || tag->empty()) {
++      EmitFailed(Loc(u"Không tìm thấy thông tin phiên bản phát hành.",
++                     u"Release version information is missing."));
++      return;
++    }
++
++    if (!IsRemoteNewer(*tag, crb_containers::kAppVersion)) {
++      std::u16string msg =
++          IsEnglishLocale()
++              ? base::UTF8ToUTF16(std::string("TL Browser is up to date (v") +
++                                  crb_containers::kAppVersion + ").")
++              : base::UTF8ToUTF16(
++                    std::string("TL Browser đang ở phiên bản mới nhất (v") +
++                    crb_containers::kAppVersion + ").");
++      if (callback_) {
++        callback_.Run(UPDATED, 0, false, false, std::string(), 0, msg);
++      }
++      return;
++    }
++
++    const base::ListValue* assets = dict.FindList("assets");
++    std::string zip_url;
++    std::string setup_url;
++    int64_t zip_size = 0;
++
++    if (assets) {
++      for (const base::Value& item : *assets) {
++        if (!item.is_dict()) {
++          continue;
++        }
++        const base::DictValue& a = item.GetDict();
++        const std::string* name = a.FindString("name");
++        const std::string* dl = a.FindString("browser_download_url");
++        if (!name || !dl || dl->empty()) {
++          continue;
++        }
++        const std::string lower = base::ToLowerASCII(*name);
++        if (base::EndsWith(lower, ".zip") &&
++            lower.find("tlbrowser") != std::string::npos && zip_url.empty()) {
++          zip_url = *dl;
++          if (std::optional<double> sz = a.FindDouble("size")) {
++            zip_size = static_cast<int64_t>(*sz);
++          }
++        } else if (lower == "tlbrowsersetup.exe" && setup_url.empty()) {
++          setup_url = *dl;
++        }
++      }
++    }
++
++    if (zip_url.empty() || !GURL(zip_url).is_valid()) {
++      EmitFailed(Loc(u"Đã có bản mới nhưng chưa tìm thấy gói tải xuống.",
++                     u"A new version exists, but its package is unavailable."));
++      return;
++    }
++
++    remote_tag_ = *tag;
++    remote_zip_size_ = zip_size;
++    remote_setup_url_ = setup_url;
++    update_root_ = GetTempUpdateRoot(SanitizeTagForPath(remote_tag_));
++    zip_path_ = update_root_.AppendASCII("update.zip");
++    extract_dir_ = update_root_.AppendASCII("extracted");
++    downloaded_setup_path_ = update_root_.Append(kSetupExeName);
++
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++        base::BindOnce(&base::CreateDirectory, update_root_),
++        base::BindOnce(&VersionUpdaterTLWin::StartZipDownload,
++                       weak_factory_.GetWeakPtr(), zip_url));
++  }
++
++  void StartZipDownload(const std::string& zip_url, bool dir_ok) {
++    CHECK_CURRENTLY_ON(content::BrowserThread::UI);
++    if (!dir_ok) {
++      EmitFailed(Loc(u"Không thể tạo thư mục tạm để tải bản cập nhật.",
++                     u"Could not prepare a folder for the update."));
++      return;
++    }
++
++    auto factory = g_browser_process
++                       ? g_browser_process->shared_url_loader_factory()
++                       : nullptr;
++    if (!factory) {
++      EmitFailed(Loc(u"Không có kết nối mạng khả dụng.",
++                     u"Network connection is unavailable."));
++      return;
++    }
++
++    if (callback_) {
++      callback_.Run(UPDATING, 1, false, false, remote_tag_, remote_zip_size_,
++                    std::u16string());
++    }
++
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(zip_url);
++    req->method = "GET";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    req->headers.SetHeader("User-Agent", kUserAgent);
++
++    zip_loader_ =
++        network::SimpleURLLoader::Create(std::move(req), GetTrafficAnnotation());
++    zip_loader_->SetTimeoutDuration(base::Minutes(10));
++    zip_loader_->SetOnDownloadProgressCallback(
++        base::BindRepeating(&VersionUpdaterTLWin::OnZipProgress,
++                            weak_factory_.GetWeakPtr()));
++    zip_loader_->DownloadToFile(
++        factory.get(),
++        base::BindOnce(&VersionUpdaterTLWin::OnZipDownloaded,
++                       weak_factory_.GetWeakPtr()),
++        zip_path_);
++  }
++
++  void OnZipProgress(uint64_t current) {
++    if (!callback_) {
++      return;
++    }
++    int pct = 5;
++    if (remote_zip_size_ > 0) {
++      pct = std::clamp(
++          static_cast<int>((current * 90) /
++                           static_cast<uint64_t>(remote_zip_size_)),
++          1, 90);
++    }
++    if (pct != last_progress_) {
++      last_progress_ = pct;
++      callback_.Run(UPDATING, pct, false, false, remote_tag_, remote_zip_size_,
++                    std::u16string());
++    }
++  }
++
++  void OnZipDownloaded(base::FilePath path) {
++    CHECK_CURRENTLY_ON(content::BrowserThread::UI);
++    zip_loader_.reset();
++    if (path.empty()) {
++      EmitFailed(Loc(u"Tải bản cập nhật bị gián đoạn. Vui lòng thử lại.",
++                     u"Downloading the update failed. Please try again."));
++      return;
++    }
++
++    if (callback_) {
++      callback_.Run(UPDATING, 94, false, false, remote_tag_, remote_zip_size_,
++                    std::u16string());
++    }
++
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++        base::BindOnce(&ExtractUpdateZipOnWorker, path, extract_dir_),
++        base::BindOnce(&VersionUpdaterTLWin::OnZipExtracted,
++                       weak_factory_.GetWeakPtr()));
++  }
++
++  void OnZipExtracted(base::FilePath staged_root) {
++    CHECK_CURRENTLY_ON(content::BrowserThread::UI);
++    if (staged_root.empty()) {
++      EmitFailed(Loc(u"Gói cập nhật không hợp lệ hoặc bị hỏng.",
++                     u"The update package appears invalid or corrupted."));
++      return;
++    }
++
++    staged_root_ = staged_root;
++
++    base::FilePath exe_dir;
++    base::PathService::Get(base::DIR_EXE, &exe_dir);
++    base::FilePath beside_setup = exe_dir.Append(kSetupExeName);
++    if (base::PathExists(beside_setup) || remote_setup_url_.empty() ||
++        !GURL(remote_setup_url_).is_valid()) {
++      FinalizePendingUpdate(base::PathExists(beside_setup) ? beside_setup
++                                                           : base::FilePath());
++      return;
++    }
++
++    auto factory = g_browser_process
++                       ? g_browser_process->shared_url_loader_factory()
++                       : nullptr;
++    if (!factory) {
++      FinalizePendingUpdate(base::FilePath());
++      return;
++    }
++
++    auto req = std::make_unique<network::ResourceRequest>();
++    req->url = GURL(remote_setup_url_);
++    req->method = "GET";
++    req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++    req->headers.SetHeader("User-Agent", kUserAgent);
++
++    setup_loader_ =
++        network::SimpleURLLoader::Create(std::move(req), GetTrafficAnnotation());
++    setup_loader_->SetTimeoutDuration(base::Seconds(60));
++    setup_loader_->DownloadToFile(
++        factory.get(),
++        base::BindOnce(&VersionUpdaterTLWin::OnSetupDownloaded,
++                       weak_factory_.GetWeakPtr()),
++        downloaded_setup_path_);
++  }
++
++  void OnSetupDownloaded(base::FilePath setup_path) {
++    CHECK_CURRENTLY_ON(content::BrowserThread::UI);
++    setup_loader_.reset();
++    FinalizePendingUpdate(setup_path);
++  }
++
++  void FinalizePendingUpdate(base::FilePath setup_exe) {
++    base::FilePath target_dir;
++    base::PathService::Get(base::DIR_EXE, &target_dir);
++
++    {
++      base::AutoLock auto_lock(GetPendingLock());
++      PendingUpdate& state = GetPendingState();
++      state.ready = true;
++      state.version_tag = remote_tag_;
++      state.staged_dir = staged_root_;
++      state.target_dir = target_dir;
++      state.setup_exe = setup_exe;
++      state.update_size = remote_zip_size_;
++    }
++
++    if (callback_) {
++      callback_.Run(NEARLY_UPDATED, 0, false, false, remote_tag_,
++                    remote_zip_size_,
++                    Loc(u"Khởi động lại TL Browser để hoàn tất cập nhật.",
++                        u"Restart TL Browser to finish updating."));
++    }
++  }
++
++  StatusCallback callback_;
++  std::unique_ptr<network::SimpleURLLoader> manifest_loader_;
++  std::unique_ptr<network::SimpleURLLoader> zip_loader_;
++  std::unique_ptr<network::SimpleURLLoader> setup_loader_;
++  std::string remote_tag_;
++  int64_t remote_zip_size_ = 0;
++  std::string remote_setup_url_;
++  base::FilePath update_root_;
++  base::FilePath zip_path_;
++  base::FilePath extract_dir_;
++  base::FilePath staged_root_;
++  base::FilePath downloaded_setup_path_;
++  int last_progress_ = 0;
++
++  base::WeakPtrFactory<VersionUpdaterTLWin> weak_factory_{this};
++};
++
++}  // namespace
++
++std::unique_ptr<VersionUpdater> VersionUpdater::Create(
++    content::WebContents* web_contents) {
++  return std::make_unique<VersionUpdaterTLWin>();
++}
++
++namespace tl_update {
++
++bool HasPendingUpdate() {
++  base::AutoLock auto_lock(GetPendingLock());
++  return GetPendingState().ready && !GetPendingState().staged_dir.empty();
++}
++
++bool TryApplyPendingUpdateAndExit() {
++  PendingUpdate copy;
++  {
++    base::AutoLock auto_lock(GetPendingLock());
++    PendingUpdate& state = GetPendingState();
++    if (!state.ready || state.staged_dir.empty() || state.target_dir.empty()) {
++      return false;
++    }
++    copy = state;
++    state = PendingUpdate{};
++  }
++
++  const DWORD pid = ::GetCurrentProcessId();
++  bool launched = false;
++
++  if (!copy.setup_exe.empty() && base::PathExists(copy.setup_exe)) {
++    base::CommandLine cmd(copy.setup_exe);
++    cmd.AppendSwitch("apply-update");
++    cmd.AppendSwitchASCII("wait-pid", base::NumberToString(pid));
++    cmd.AppendSwitchPath("source", copy.staged_dir);
++    cmd.AppendSwitchPath("target", copy.target_dir);
++    if (!copy.version_tag.empty()) {
++      cmd.AppendSwitchASCII("version", copy.version_tag);
++    }
++    base::LaunchOptions opts;
++    launched = base::LaunchProcess(cmd, opts).IsValid();
++  }
++
++  if (!launched) {
++    launched =
++        LaunchPowerShellFallbackSwap(pid, copy.staged_dir, copy.target_dir);
++  }
++
++  if (launched) {
++    chrome::AttemptExit();
++    return true;
++  }
++  return false;
++}
++
++}  // namespace tl_update
+diff --git a/chrome/browser/ui/webui/help/version_updater_tl_win.h b/chrome/browser/ui/webui/help/version_updater_tl_win.h
+new file mode 100644
+index 0000000000..9b2e11ed75
+--- /dev/null
++++ b/chrome/browser/ui/webui/help/version_updater_tl_win.h
+@@ -0,0 +1,21 @@
++// Copyright 2027 TL Browser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_HELP_VERSION_UPDATER_TL_WIN_H_
++#define CHROME_BROWSER_UI_WEBUI_HELP_VERSION_UPDATER_TL_WIN_H_
++
++namespace tl_update {
++
++// Returns true if a downloaded update is currently staged and ready to apply.
++bool HasPendingUpdate();
++
++// If a staged update is ready, launches the updater helper detached to wait for
++// this process to exit, overwrite the application directory safely (preserving
++// User Data), and relaunch TL Browser, then calls AttemptExit().
++// Returns true if the update launch flow was initiated.
++bool TryApplyPendingUpdateAndExit();
++
++}  // namespace tl_update
++
++#endif  // CHROME_BROWSER_UI_WEBUI_HELP_VERSION_UPDATER_TL_WIN_H_
+diff --git a/chrome/browser/ui/webui/settings/browser_lifetime_handler.cc b/chrome/browser/ui/webui/settings/browser_lifetime_handler.cc
+index d7a133cff0..e457db83c2 100644
+--- a/chrome/browser/ui/webui/settings/browser_lifetime_handler.cc
++++ b/chrome/browser/ui/webui/settings/browser_lifetime_handler.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
++#include "build/branding_buildflags.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
+ #include "chrome/browser/lifetime/application_lifetime.h"
+@@ -28,6 +29,10 @@
+ #include "ui/base/l10n/l10n_util.h"
+ #endif
+ 
++#if BUILDFLAG(IS_WIN) && !BUILDFLAG(GOOGLE_CHROME_BRANDING)
++#include "chrome/browser/ui/webui/help/version_updater_tl_win.h"
++#endif
++
+ namespace settings {
+ 
+ namespace {
+@@ -102,6 +107,11 @@ void BrowserLifetimeHandler::HandleRestart(const base::ListValue& args) {
+ }
+ 
+ void BrowserLifetimeHandler::HandleRelaunch(const base::ListValue& args) {
++#if BUILDFLAG(IS_WIN) && !BUILDFLAG(GOOGLE_CHROME_BRANDING)
++  if (tl_update::TryApplyPendingUpdateAndExit()) {
++    return;
++  }
++#endif
+   chrome::AttemptRelaunch();
+ }
+ 
+-- 
+2.55.0.windows.3
+

@@ -33,13 +33,17 @@ internal static class Program
         bool silent = args.Any(a => string.Equals(a, "--silent", StringComparison.OrdinalIgnoreCase));
         bool uninstall = args.Any(a => string.Equals(a, "--uninstall", StringComparison.OrdinalIgnoreCase));
         bool noLaunch = args.Any(a => string.Equals(a, "--no-launch", StringComparison.OrdinalIgnoreCase));
-        string? localZip = null;
-        for (int i = 0; i < args.Length - 1; i++)
+        bool applyUpdate = args.Any(a => string.Equals(a, "--apply-update", StringComparison.OrdinalIgnoreCase));
+        string? localZip = GetArgValue(args, "--package");
+
+        if (applyUpdate)
         {
-            if (string.Equals(args[i], "--package", StringComparison.OrdinalIgnoreCase))
-            {
-                localZip = args[i + 1];
-            }
+            int waitPid = 0;
+            int.TryParse(GetArgValue(args, "--wait-pid"), out waitPid);
+            string sourceDir = GetArgValue(args, "--source") ?? "";
+            string targetDir = GetArgValue(args, "--target") ?? InstallDir;
+            string version = GetArgValue(args, "--version") ?? "";
+            return RunApplyUpdate(waitPid, sourceDir, targetDir, version, silent, !noLaunch);
         }
 
         if (uninstall)
@@ -56,6 +60,41 @@ internal static class Program
         }
 
         Application.Run(new SetupForm(localZip, launchAfter: !noLaunch));
+        return 0;
+    }
+
+    private static string? GetArgValue(string[] args, string name)
+    {
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
+            {
+                return args[i + 1];
+            }
+        }
+        return null;
+    }
+
+    private static int RunApplyUpdate(int waitPid, string sourceDir, string targetDir, string version, bool silent, bool launchAfter)
+    {
+        if (string.IsNullOrWhiteSpace(sourceDir) || !Directory.Exists(sourceDir) || string.IsNullOrWhiteSpace(targetDir))
+        {
+            if (!silent)
+            {
+                MessageBox.Show("Không tìm thấy dữ liệu bản cập nhật hợp lệ.", "Cập nhật TL Browser", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            return 2;
+        }
+
+        if (silent)
+        {
+            using var updater = new UpdateEngine();
+            updater.ApplyAsync(waitPid, sourceDir, targetDir, version, launchAfter, null, null, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            return 0;
+        }
+
+        Application.Run(new UpdateForm(waitPid, sourceDir, targetDir, version, launchAfter));
         return 0;
     }
 
@@ -448,6 +487,252 @@ internal sealed class SetupForm : Form
             _statusLabel.ForeColor = Color.FromArgb(185, 28, 28);
             _statusLabel.Text = "Cài đặt chưa hoàn tất";
             MessageBox.Show(ex.Message, "TL Browser Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Close();
+        }
+    }
+}
+
+internal sealed class UpdateEngine : IDisposable
+{
+    public void Dispose() { }
+
+    public async Task ApplyAsync(
+        int waitPid,
+        string sourceDir,
+        string targetDir,
+        string version,
+        bool launchAfter,
+        IProgress<int>? progress,
+        IProgress<string>? status,
+        CancellationToken ct)
+    {
+        status?.Report("Đang chờ TL Browser đóng hoàn toàn...");
+        progress?.Report(10);
+
+        await Task.Run(() => WaitForProcessesToExit(waitPid, targetDir), ct);
+
+        status?.Report("Đang cập nhật tệp ứng dụng...");
+        progress?.Report(40);
+
+        Directory.CreateDirectory(targetDir);
+        string selfFull = Path.GetFullPath(Environment.ProcessPath ?? "");
+        await Task.Run(() => CopyUpdateFiles(sourceDir, targetDir, selfFull, progress), ct);
+
+        if (!string.IsNullOrWhiteSpace(version))
+        {
+            TryUpdateUninstallVersion(version.TrimStart('v', 'V'));
+        }
+
+        status?.Report("Đang dọn dẹp tệp tạm...");
+        progress?.Report(92);
+        TryCleanupStaging(sourceDir);
+
+        progress?.Report(100);
+        status?.Report("Cập nhật hoàn tất! Đang mở lại TL Browser...");
+
+        if (launchAfter)
+        {
+            string exe = Path.Combine(targetDir, Program.AppExeName);
+            if (!File.Exists(exe))
+            {
+                exe = Path.Combine(targetDir, "chrome.exe");
+            }
+            if (File.Exists(exe))
+            {
+                Process.Start(new ProcessStartInfo(exe)
+                {
+                    WorkingDirectory = targetDir,
+                    UseShellExecute = true
+                });
+            }
+        }
+    }
+
+    private static void WaitForProcessesToExit(int waitPid, string targetDir)
+    {
+        if (waitPid > 0)
+        {
+            try
+            {
+                using var p = Process.GetProcessById(waitPid);
+                p.WaitForExit(30000);
+            }
+            catch { }
+        }
+
+        string normTarget = Path.GetFullPath(targetDir).TrimEnd('\\') + "\\";
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < deadline)
+        {
+            bool anyAlive = false;
+            foreach (var name in new[] { "TLBrowser", "chrome" })
+            {
+                foreach (var p in Process.GetProcessesByName(name))
+                {
+                    try
+                    {
+                        if (p.Id == Process.GetCurrentProcess().Id) continue;
+                        string? path = p.MainModule?.FileName;
+                        if (!string.IsNullOrEmpty(path) &&
+                            Path.GetFullPath(path).StartsWith(normTarget, StringComparison.OrdinalIgnoreCase))
+                        {
+                            anyAlive = true;
+                        }
+                    }
+                    catch { }
+                    finally { p.Dispose(); }
+                }
+            }
+            if (!anyAlive) break;
+            Thread.Sleep(250);
+        }
+    }
+
+    private static void CopyUpdateFiles(string sourceDir, string targetDir, string selfFull, IProgress<int>? progress)
+    {
+        string[] allFiles = Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories);
+        int total = Math.Max(1, allFiles.Length);
+        int done = 0;
+
+        foreach (string srcFile in allFiles)
+        {
+            string rel = Path.GetRelativePath(sourceDir, srcFile);
+            string dstFile = Path.Combine(targetDir, rel);
+            if (!string.IsNullOrEmpty(selfFull) &&
+                string.Equals(Path.GetFullPath(dstFile), selfFull, StringComparison.OrdinalIgnoreCase))
+            {
+                done++;
+                continue;
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(dstFile)!);
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                try
+                {
+                    File.Copy(srcFile, dstFile, overwrite: true);
+                    break;
+                }
+                catch (IOException) when (attempt < 5)
+                {
+                    Thread.Sleep(300);
+                }
+                catch (UnauthorizedAccessException) when (attempt < 5)
+                {
+                    Thread.Sleep(300);
+                }
+            }
+            done++;
+            progress?.Report(40 + (int)(50.0 * done / total));
+        }
+    }
+
+    private static void TryUpdateUninstallVersion(string cleanVersion)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(Program.UninstallKeyPath, writable: true);
+            key?.SetValue("DisplayVersion", cleanVersion);
+        }
+        catch { }
+    }
+
+    private static void TryCleanupStaging(string sourceDir)
+    {
+        try
+        {
+            string full = Path.GetFullPath(sourceDir);
+            string tempRoot = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "TLBrowserUpdate"));
+            if (!full.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase)) return;
+            Directory.Delete(full, recursive: true);
+            string? parent = Path.GetDirectoryName(full);
+            if (!string.IsNullOrEmpty(parent) &&
+                parent.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase) &&
+                Directory.Exists(parent) &&
+                Directory.GetFileSystemEntries(parent).Length == 0)
+            {
+                Directory.Delete(parent, recursive: false);
+            }
+        }
+        catch { }
+    }
+}
+
+internal sealed class UpdateForm : Form
+{
+    private readonly int _waitPid;
+    private readonly string _sourceDir;
+    private readonly string _targetDir;
+    private readonly string _version;
+    private readonly bool _launchAfter;
+    private readonly Label _statusLabel;
+    private readonly ProgressBar _bar;
+
+    public UpdateForm(int waitPid, string sourceDir, string targetDir, string version, bool launchAfter)
+    {
+        _waitPid = waitPid;
+        _sourceDir = sourceDir;
+        _targetDir = targetDir;
+        _version = version;
+        _launchAfter = launchAfter;
+
+        Text = "Cập nhật TL Browser";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ControlBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(420, 150);
+        BackColor = Color.FromArgb(247, 250, 255);
+        Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+        try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { }
+
+        var title = new Label
+        {
+            Text = string.IsNullOrWhiteSpace(version) ? "Đang cập nhật TL Browser" : $"Đang cập nhật TL Browser ({version})",
+            Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(15, 23, 42),
+            Location = new Point(24, 24),
+            Size = new Size(372, 26)
+        };
+        Controls.Add(title);
+
+        _statusLabel = new Label
+        {
+            Text = "Đang chuẩn bị cập nhật...",
+            ForeColor = Color.FromArgb(30, 64, 175),
+            Location = new Point(24, 60),
+            Size = new Size(372, 22)
+        };
+        Controls.Add(_statusLabel);
+
+        _bar = new ProgressBar
+        {
+            Location = new Point(24, 92),
+            Size = new Size(372, 16),
+            Style = ProgressBarStyle.Continuous,
+            Minimum = 0,
+            Maximum = 100,
+            Value = 5
+        };
+        Controls.Add(_bar);
+
+        Shown += async (_, _) => await StartUpdateAsync();
+    }
+
+    private async Task StartUpdateAsync()
+    {
+        var progress = new Progress<int>(v => _bar.Value = Math.Clamp(v, 0, 100));
+        var status = new Progress<string>(msg => _statusLabel.Text = msg);
+        try
+        {
+            using var engine = new UpdateEngine();
+            await engine.ApplyAsync(_waitPid, _sourceDir, _targetDir, _version, _launchAfter, progress, status, CancellationToken.None);
+            await Task.Delay(350);
+            Close();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Không thể hoàn tất cập nhật: {ex.Message}", "Cập nhật TL Browser", MessageBoxButtons.OK, MessageBoxIcon.Error);
             Close();
         }
     }
