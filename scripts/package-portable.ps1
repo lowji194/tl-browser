@@ -91,6 +91,14 @@ Get-ChildItem -Path (Join-Path $OutDir "tl_extensions") -Directory -Recurse -For
   Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# Bundle standalone MCP server right beside TLBrowser.exe so config stays self-contained.
+$mcpSrc = Join-Path (Split-Path -Parent $PSScriptRoot) "mcp\server.mjs"
+if (Test-Path $mcpSrc) {
+  $mcpDstDir = Join-Path $OutDir "mcp"
+  New-Item -ItemType Directory -Path $mcpDstDir -Force | Out-Null
+  Copy-Item $mcpSrc -Destination (Join-Path $mcpDstDir "server.mjs") -Force
+}
+
 # Portable copy named TLBrowser.exe (chrome.exe kept alongside for subprocess compatibility).
 Copy-Item (Join-Path $ReleaseDir "chrome.exe") -Destination (Join-Path $OutDir "TLBrowser.exe") -Force
 $brandIco = Join-Path (Split-Path -Parent $PSScriptRoot) "assets\branding\tl-browser.ico"
