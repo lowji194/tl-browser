@@ -1,0 +1,44 @@
+From 5fbd74b14b7f4e7745dc851723b95b9a8c36ef91 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 08:29:18 +0700
+Subject: [PATCH] crb: move active proxy pill to meta row for clearer labels
+
+---
+ chrome/browser/crb_containers/proxy_webui_assets.h | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index 828404a30b..8dcfae9695 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -473,7 +473,7 @@ select {
+ .px-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+ .px-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+ .px-title { font-weight: 600; font-size: 12.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+-.px-meta-row { display: flex; align-items: center; gap: 6px; }
++.px-meta-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+ .scheme-badge {
+   font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 5px;
+   background: var(--surface-subtle); border: 1px solid var(--border); color: var(--text-secondary);
+@@ -841,15 +841,15 @@ function renderProxyList() {
+     const titleText = item.label ? `${item.label} (${item.host}:${item.port})` : `${item.host}:${item.port}`;
+     const titleRow = document.createElement("div");
+     titleRow.className = "px-title-row";
+-    titleRow.innerHTML = `<span class="px-title" title="${esc(titleText)}">${esc(titleText)}</span>` +
+-      (isActive ? '<span class="active-pill">✓ Đang dùng</span>' : "");
++    titleRow.innerHTML = `<span class="px-title" title="${esc(titleText)}">${esc(titleText)}</span>`;
+     info.appendChild(titleRow);
+ 
+     const metaRow = document.createElement("div");
+     metaRow.className = "px-meta-row";
+     const sc = (item.scheme || "http").toLowerCase();
+     metaRow.innerHTML = `<span class="scheme-badge ${sc === "socks5" ? "socks5" : ""}">${esc(sc.toUpperCase())}</span>` +
+-      (item.has_auth ? '<span class="auth-badge"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Auth</span>' : "");
++      (item.has_auth ? '<span class="auth-badge"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Auth</span>' : "") +
++      (isActive ? '<span class="active-pill">✓ Đang dùng</span>' : "");
+     info.appendChild(metaRow);
+     row.appendChild(info);
+ 
+-- 
+2.55.0.windows.3
+
