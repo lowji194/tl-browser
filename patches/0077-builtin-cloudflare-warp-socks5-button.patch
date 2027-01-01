@@ -1,0 +1,1327 @@
+From bc3e71ac0fad0e413b27e960e66ac0574f9427dd Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Sat, 2 Jan 2027 00:39:01 +0700
+Subject: [PATCH] crb: add built-in Cloudflare WARP SOCKS5 toggle and colored
+ quick-bar buttons
+
+---
+ chrome/browser/crb_containers/BUILD.gn        |   2 +
+ .../crb_containers/container_opener.cc        |  27 +-
+ .../crb_containers/container_registry.cc      |   3 +-
+ .../crb_containers/container_registry.h       |   2 +-
+ chrome/browser/crb_containers/crb_i18n.h      |  16 +
+ .../crb_containers/proxy_toolbar_button.cc    |   9 +-
+ chrome/browser/crb_containers/proxy_ui.cc     |  68 +-
+ .../crb_containers/proxy_webui_assets.h       | 145 +++-
+ chrome/browser/crb_containers/warp_manager.cc | 688 ++++++++++++++++++
+ chrome/browser/crb_containers/warp_manager.h  |  47 ++
+ 10 files changed, 973 insertions(+), 34 deletions(-)
+ create mode 100644 chrome/browser/crb_containers/warp_manager.cc
+ create mode 100644 chrome/browser/crb_containers/warp_manager.h
+
+diff --git a/chrome/browser/crb_containers/BUILD.gn b/chrome/browser/crb_containers/BUILD.gn
+index 11cb620d26..4cd99d195c 100644
+--- a/chrome/browser/crb_containers/BUILD.gn
++++ b/chrome/browser/crb_containers/BUILD.gn
+@@ -100,6 +100,8 @@ source_set("crb_containers_ui") {
+     "sync_ui.h",
+     "theme_toolbar_button.cc",
+     "theme_toolbar_button.h",
++    "warp_manager.cc",
++    "warp_manager.h",
+     "workflow_runner.cc",
+     "workflow_runner.h",
+   ]
+diff --git a/chrome/browser/crb_containers/container_opener.cc b/chrome/browser/crb_containers/container_opener.cc
+index 413e2f22f3..a6cc4f7778 100644
+--- a/chrome/browser/crb_containers/container_opener.cc
++++ b/chrome/browser/crb_containers/container_opener.cc
+@@ -25,6 +25,7 @@
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/container_tab_data.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
++#include "chrome/browser/crb_containers/warp_manager.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/themes/theme_service.h"
+ #include "chrome/browser/themes/theme_service_factory.h"
+@@ -149,6 +150,27 @@ void ApplyMainProfileProxyPolicy(Profile* profile) {
+       GetEffectiveMainProxyServer(profile->GetPath());
+   PrefService* prefs = profile->GetPrefs();
+ 
++  if (policy.mode == "warp") {
++    const std::string warp_server = GetWarpProxyServer();
++    if (!IsWarpRunning() || warp_server.empty()) {
++      base::DictValue dict;
++      dict.Set("mode", "direct");
++      prefs->SetDict(proxy_config::prefs::kProxy, std::move(dict));
++      return;
++    }
++    std::string bypass = "<local>;localhost;127.0.0.1";
++    for (const auto& d : policy.direct_exceptions) {
++      bypass += ";";
++      bypass += d;
++    }
++    base::DictValue dict;
++    dict.Set("mode", "fixed_servers");
++    dict.Set("server", warp_server);
++    dict.Set("bypass_list", bypass);
++    prefs->SetDict(proxy_config::prefs::kProxy, std::move(dict));
++    return;
++  }
++
+   if (policy.mode == "direct" || effective_server.empty()) {
+     base::DictValue dict;
+     dict.Set("mode", "direct");
+@@ -432,6 +454,8 @@ base::DictValue BuildDashboardState(BrowserWindowInterface* browser) {
+   const ProxyPolicy pp = GetProxyPolicy(profile_path);
+   base::DictValue ppd;
+   ppd.Set("mode", pp.mode);
++  ppd.Set("warp_running", IsWarpRunning());
++  ppd.Set("warp_available", IsWarpBinaryAvailable());
+   ppd.Set("active_proxy_id", pp.active_proxy_id);
+   ppd.Set("proxy_configured", !pp.proxy_server.empty());
+   ppd.Set("proxy_server", pp.proxy_server);
+@@ -453,7 +477,8 @@ base::DictValue BuildDashboardState(BrowserWindowInterface* browser) {
+     pd.Set("country", item.country);
+     pd.Set("latency_ms", item.latency_ms);
+     pd.Set("checked_at_ms", static_cast<double>(item.checked_at_ms));
+-    pd.Set("active", item.id == pp.active_proxy_id && pp.mode != "direct");
++    pd.Set("active", item.id == pp.active_proxy_id && pp.mode != "direct" &&
++                         pp.mode != "warp");
+     plist.Append(std::move(pd));
+   }
+   ppd.Set("proxy_list", std::move(plist));
+diff --git a/chrome/browser/crb_containers/container_registry.cc b/chrome/browser/crb_containers/container_registry.cc
+index eb04889bc7..5bbd1d1fd7 100644
+--- a/chrome/browser/crb_containers/container_registry.cc
++++ b/chrome/browser/crb_containers/container_registry.cc
+@@ -944,7 +944,8 @@ void SaveProxyPolicy(const base::FilePath& profile_path,
+     base::AutoLock auto_lock(GetRegistryLock());
+     auto& store = EnsureLoadedLocked(profile_path);
+     auto& p = store.proxy_policy;
+-    if (mode == "proxy" || mode == "auto_switch" || mode == "direct") {
++    if (mode == "proxy" || mode == "auto_switch" || mode == "direct" ||
++        mode == "warp") {
+       p.mode = mode;
+     }
+     if (update_proxy) {
+diff --git a/chrome/browser/crb_containers/container_registry.h b/chrome/browser/crb_containers/container_registry.h
+index d68db6c37a..02549e68ce 100644
+--- a/chrome/browser/crb_containers/container_registry.h
++++ b/chrome/browser/crb_containers/container_registry.h
+@@ -88,7 +88,7 @@ struct SavedProxyItem {
+ };
+ 
+ struct ProxyPolicy {
+-  std::string mode = "direct";  // "direct" | "proxy" | "auto_switch"
++  std::string mode = "direct";  // "direct" | "proxy" | "auto_switch" | "warp"
+   std::string active_proxy_id;
+   std::vector<SavedProxyItem> proxy_list;
+   std::string proxy_server;
+diff --git a/chrome/browser/crb_containers/crb_i18n.h b/chrome/browser/crb_containers/crb_i18n.h
+index 3f81c20bcf..75e39b0223 100644
+--- a/chrome/browser/crb_containers/crb_i18n.h
++++ b/chrome/browser/crb_containers/crb_i18n.h
+@@ -204,7 +204,23 @@ inline constexpr char kCrbEnI18nJs[] = R"JS(
+     "Làm mới IP": "Refresh IP",
+     "Đang kết nối:": "Status:",
+     "Trực tiếp (Tắt)": "Direct (Off)",
++    "Trực tiếp": "Direct",
+     "Tự động chuyển": "Auto-switch",
++    "Tự động": "Auto",
++    "Proxy": "Proxy",
++    "WARP": "WARP",
++    "Đang bật Cloudflare WARP...": "Starting Cloudflare WARP...",
++    "Đã bật Cloudflare WARP": "Cloudflare WARP enabled",
++    "Đã tắt Cloudflare WARP": "Cloudflare WARP disabled",
++    "Đã bật Tự động": "Auto mode enabled",
++    "Không tìm thấy thành phần WARP": "WARP component not found",
++    "Không thể khởi động WARP": "Could not start WARP",
++    "WARP phản hồi quá chậm, vui lòng thử lại": "WARP timed out, please try again",
++    "WARP đã dừng bất thường": "WARP stopped unexpectedly",
++    "Không kết nối được máy chủ đăng ký WARP": "Could not reach WARP registration server",
++    "Phản hồi đăng ký WARP không hợp lệ": "Invalid WARP registration response",
++    "Thiếu cấu hình kết nối từ WARP": "Missing WARP connection configuration",
++    "Chưa có proxy nào. Nhấn + Proxy để bắt đầu.": "No proxies yet. Click + Proxy to get started.",
+     "+ Thêm Proxy": "+ Add Proxy",
+     "Thêm Proxy": "Add Proxy",
+     "Thêm máy chủ Proxy": "Add Proxy Server",
+diff --git a/chrome/browser/crb_containers/proxy_toolbar_button.cc b/chrome/browser/crb_containers/proxy_toolbar_button.cc
+index 95569f99fa..93a21468e5 100644
+--- a/chrome/browser/crb_containers/proxy_toolbar_button.cc
++++ b/chrome/browser/crb_containers/proxy_toolbar_button.cc
+@@ -11,6 +11,7 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "cc/paint/paint_flags.h"
+ #include "chrome/browser/crb_containers/proxy_ui.h"
++#include "chrome/browser/crb_containers/warp_manager.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+@@ -69,7 +70,9 @@ void ProxyToolbarButton::UpdateTooltip() {
+   std::string tip = "Quản lý Proxy — Mạng gốc";
+   if (browser_ && browser_->GetProfile()) {
+     const ProxyPolicy pp = GetProxyPolicy(browser_->GetProfile()->GetPath());
+-    if (pp.mode == "proxy" && !pp.proxy_server.empty()) {
++    if (pp.mode == "warp" && IsWarpRunning()) {
++      tip = "Quản lý Proxy — Cloudflare WARP";
++    } else if (pp.mode == "proxy" && !pp.proxy_server.empty()) {
+       tip = "Quản lý Proxy — Đang dùng proxy (" + pp.proxy_badge + ")";
+     } else if (pp.mode == "auto_switch" && !pp.proxy_server.empty()) {
+       tip = "Quản lý Proxy — Tự động chuyển (" + pp.proxy_badge + ")";
+@@ -82,7 +85,9 @@ void ProxyToolbarButton::PaintButtonContents(gfx::Canvas* canvas) {
+   SkColor ring_color = SkColorSetRGB(239, 68, 68);  // red = direct
+   if (browser_ && browser_->GetProfile()) {
+     const ProxyPolicy pp = GetProxyPolicy(browser_->GetProfile()->GetPath());
+-    if (pp.mode == "proxy" && !pp.proxy_server.empty()) {
++    if (pp.mode == "warp" && IsWarpRunning()) {
++      ring_color = SkColorSetRGB(246, 130, 31);  // Cloudflare orange = WARP
++    } else if (pp.mode == "proxy" && !pp.proxy_server.empty()) {
+       ring_color = SkColorSetRGB(16, 185, 129);  // green = active proxy
+     } else if (pp.mode == "auto_switch" && !pp.proxy_server.empty()) {
+       ring_color = SkColorSetRGB(139, 92, 246);  // purple = auto switch
+diff --git a/chrome/browser/crb_containers/proxy_ui.cc b/chrome/browser/crb_containers/proxy_ui.cc
+index 977d38a094..ea612a2b3f 100644
+--- a/chrome/browser/crb_containers/proxy_ui.cc
++++ b/chrome/browser/crb_containers/proxy_ui.cc
+@@ -25,6 +25,7 @@
+ #include "chrome/browser/crb_containers/proxy_auth_bridge.h"
+ #include "chrome/browser/crb_containers/proxy_crypto_win.h"
+ #include "chrome/browser/crb_containers/proxy_webui_assets.h"
++#include "chrome/browser/crb_containers/warp_manager.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+@@ -139,16 +140,39 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+       PushState();
+       return;
+     }
++    if (action == "toggle_warp") {
++      const ProxyPolicy cur = GetProxyPolicy(pp);
++      const bool enable = payload.FindBool("enable").value_or(
++          !(cur.mode == "warp" && IsWarpRunning()));
++      if (!enable) {
++        StopWarp();
++        SaveProxyPolicy(pp, "direct", "", /*update_proxy=*/false,
++                        cur.direct_exceptions, cur.proxy_exceptions);
++        ApplyMainProfileProxyPolicy(profile);
++        StartIpCheck(profile);
++        Toast("Đã tắt Cloudflare WARP");
++        PushState();
++        return;
++      }
++      Toast("Đang bật Cloudflare WARP...");
++      StartWarp(profile,
++                base::BindOnce(&ProxyMessageHandler::OnWarpStarted,
++                               weak_factory_.GetWeakPtr(), pp));
++      return;
++    }
+     if (action == "set_mode") {
+       const std::string mode =
+           payload.FindString("mode") ? *payload.FindString("mode") : "direct";
++      if (mode != "warp" && IsWarpRunning()) {
++        StopWarp();
++      }
+       ProxyPolicy cur = GetProxyPolicy(pp);
+-      if (mode != "direct" && cur.active_proxy_id.empty() &&
++      if (mode != "direct" && mode != "warp" && cur.active_proxy_id.empty() &&
+           !cur.proxy_list.empty()) {
+         ActivateSavedProxy(pp, cur.proxy_list.front().id);
+         cur = GetProxyPolicy(pp);
+       }
+-      if (mode != "direct" && cur.proxy_server.empty()) {
++      if (mode != "direct" && mode != "warp" && cur.proxy_server.empty()) {
+         Toast("Hãy thêm hoặc chọn một proxy trước");
+         PushState();
+         return;
+@@ -159,7 +183,7 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+       StartIpCheck(profile);
+       Toast(mode == "direct"
+                 ? "Đã chuyển sang Mạng gốc"
+-                : (mode == "auto_switch" ? "Đã bật Tự động chuyển"
++                : (mode == "auto_switch" ? "Đã bật Tự động"
+                                          : "Đã bật dùng Proxy"));
+       PushState();
+       return;
+@@ -201,6 +225,9 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+         return;
+       }
+       if (activate) {
++        if (IsWarpRunning()) {
++          StopWarp();
++        }
+         ApplyMainProfileProxyPolicy(profile);
+         StartIpCheck(profile);
+         Toast("Đã thêm và kích hoạt proxy");
+@@ -214,6 +241,9 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+     if (action == "activate_proxy") {
+       if (const auto* id = payload.FindString("id")) {
+         if (ActivateSavedProxy(pp, *id)) {
++          if (IsWarpRunning()) {
++            StopWarp();
++          }
+           ApplyMainProfileProxyPolicy(profile);
+           StartIpCheck(profile);
+           Toast("Đã chuyển sang proxy mới");
+@@ -323,6 +353,38 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+     }
+   }
+ 
++  void OnWarpStarted(const base::FilePath& profile_path, WarpStartResult res) {
++    Profile* profile = Profile::FromWebUI(web_ui());
++    if (!res.ok) {
++      if (IsJavascriptAllowed()) {
++        base::DictValue ev;
++        ev.Set("ok", false);
++        ev.Set("error", res.error);
++        CallJavascriptFunction("window.crbReceiveWarpResult",
++                               base::Value(std::move(ev)));
++      }
++      Toast(res.error.empty() ? "Không thể khởi động WARP" : res.error);
++      PushState();
++      return;
++    }
++    const ProxyPolicy cur = GetProxyPolicy(profile_path);
++    SaveProxyPolicy(profile_path, "warp", "", /*update_proxy=*/false,
++                    cur.direct_exceptions, cur.proxy_exceptions);
++    if (profile) {
++      ApplyMainProfileProxyPolicy(profile);
++      StartIpCheck(profile);
++    }
++    if (IsJavascriptAllowed()) {
++      base::DictValue ev;
++      ev.Set("ok", true);
++      ev.Set("port", res.port);
++      CallJavascriptFunction("window.crbReceiveWarpResult",
++                             base::Value(std::move(ev)));
++    }
++    Toast("Đã bật Cloudflare WARP");
++    PushState();
++  }
++
+   void ProbeSingleProxy(Profile* profile,
+                         const std::string& id,
+                         bool is_batch) {
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index aaf5dec60b..d92a512fb6 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -68,17 +68,21 @@ inline constexpr char kProxyHtml[] = R"HTML(<!doctype html>
+         </div>
+ 
+         <div class="quick-bar">
+-          <button type="button" id="btn-mode-direct" class="mode-quick-btn">
++          <button type="button" id="btn-mode-direct" class="mode-quick-btn direct-btn">
+             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>
+-            <span>Trực tiếp (Tắt)</span>
++            <span>Trực tiếp</span>
+           </button>
+-          <button type="button" id="btn-mode-auto" class="mode-quick-btn">
++          <button type="button" id="btn-mode-auto" class="mode-quick-btn auto-btn">
+             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.59 8.59 15.42 15.42"/><path d="M18 6v4h-4"/></svg>
+-            <span>Tự động chuyển</span>
++            <span>Tự động</span>
++          </button>
++          <button type="button" id="btn-mode-warp" class="mode-quick-btn warp-btn" title="Cloudflare WARP">
++            <svg id="warp-btn-ico" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
++            <span>WARP</span>
+           </button>
+           <button type="button" id="btn-toggle-add" class="blue-btn">
+-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+-            <span>Thêm Proxy</span>
++            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
++            <span>Proxy</span>
+           </button>
+         </div>
+ 
+@@ -229,6 +233,18 @@ inline constexpr char kProxyCss[] = R"CSS(
+   --purple-soft: #f5f3ff;
+   --purple-border: #ddd6fe;
+   --purple-text: #6d28d9;
++  --purple-solid: #7c3aed;
++  --purple-solid-hover: #6d28d9;
++  --warp: #f6821f;
++  --warp-hover: #ea580c;
++  --warp-soft: #fff7ed;
++  --warp-border: #fdba74;
++  --warp-text: #c2410c;
++  --slate-soft: #f1f5f9;
++  --slate-border: #cbd5e1;
++  --slate-text: #334155;
++  --slate-solid: #475569;
++  --slate-solid-hover: #334155;
+   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+   --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+   --shadow-md: 0 10px 26px rgba(15, 23, 42, 0.12);
+@@ -260,6 +276,18 @@ inline constexpr char kProxyCss[] = R"CSS(
+     --purple-soft: rgba(139, 92, 246, 0.14);
+     --purple-border: rgba(139, 92, 246, 0.35);
+     --purple-text: #c4b5fd;
++    --purple-solid: #7c3aed;
++    --purple-solid-hover: #8b5cf6;
++    --warp: #f6821f;
++    --warp-hover: #fb923c;
++    --warp-soft: rgba(246, 130, 31, 0.14);
++    --warp-border: rgba(246, 130, 31, 0.44);
++    --warp-text: #fdba74;
++    --slate-soft: rgba(148, 163, 184, 0.12);
++    --slate-border: rgba(148, 163, 184, 0.30);
++    --slate-text: #cbd5e1;
++    --slate-solid: #475569;
++    --slate-solid-hover: #64748b;
+     --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+     --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+     --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.52);
+@@ -291,6 +319,18 @@ inline constexpr char kProxyCss[] = R"CSS(
+   --purple-soft: rgba(139, 92, 246, 0.14);
+   --purple-border: rgba(139, 92, 246, 0.35);
+   --purple-text: #c4b5fd;
++  --purple-solid: #7c3aed;
++  --purple-solid-hover: #8b5cf6;
++  --warp: #f6821f;
++  --warp-hover: #fb923c;
++  --warp-soft: rgba(246, 130, 31, 0.14);
++  --warp-border: rgba(246, 130, 31, 0.44);
++  --warp-text: #fdba74;
++  --slate-soft: rgba(148, 163, 184, 0.12);
++  --slate-border: rgba(148, 163, 184, 0.30);
++  --slate-text: #cbd5e1;
++  --slate-solid: #475569;
++  --slate-solid-hover: #64748b;
+   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+   --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.52);
+@@ -320,6 +360,7 @@ body { display: flex; justify-content: center; align-items: flex-start; }
+ }
+ .brand-icon.proxy { background: #10b981; }
+ .brand-icon.auto_switch { background: #8b5cf6; }
++.brand-icon.warp { background: linear-gradient(135deg, #f6821f, #ea580c); }
+ .brand-icon.direct { background: #5c606a; }
+ .brand-name { font-family: var(--font-display); font-weight: 700; font-size: 14px; letter-spacing: -0.01em; line-height: 1.15; }
+ .brand-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+@@ -368,27 +409,48 @@ body { display: flex; justify-content: center; align-items: flex-start; }
+ }
+ .active-host-chip.direct { border-color: var(--border); background: var(--surface-subtle); color: var(--muted); }
+ .active-host-chip.auto_switch { border-color: var(--purple-border); background: var(--purple-soft); color: var(--purple-text); }
++.active-host-chip.warp { border-color: var(--warp-border); background: var(--warp-soft); color: var(--warp-text); }
+ 
+ /* Quick Bar */
+-.quick-bar { display: flex; align-items: center; gap: 6px; }
++.quick-bar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+ .mode-quick-btn {
+-  display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px;
+-  border: 1px solid var(--border-input); border-radius: 9px; background: var(--surface);
+-  color: var(--text-secondary); font-family: var(--font-ui); font-size: 12px; font-weight: 500;
+-  cursor: pointer; white-space: nowrap;
++  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
++  height: 33px; padding: 0 7px; border: 1px solid var(--border-input); border-radius: 9px;
++  background: var(--surface); color: var(--text-secondary); font-family: var(--font-ui);
++  font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
++  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+ }
+-.mode-quick-btn:hover { border-color: var(--border-hover); }
+-.mode-quick-btn.active.direct { border-color: #94a3b8; background: var(--surface-subtle); color: var(--text); font-weight: 600; }
+-.mode-quick-btn.active.auto_switch { border-color: var(--purple-border); background: var(--purple-soft); color: var(--purple-text); font-weight: 600; }
++.mode-quick-btn svg { flex-shrink: 0; }
++.mode-quick-btn:hover:not(:disabled) { transform: translateY(-1px); }
++.mode-quick-btn:active:not(:disabled) { transform: translateY(0); }
++.mode-quick-btn:disabled { opacity: 0.65; cursor: wait; }
++
++.mode-quick-btn.direct-btn { border-color: var(--slate-border); background: var(--slate-soft); color: var(--slate-text); }
++.mode-quick-btn.direct-btn:hover:not(:disabled) { border-color: var(--slate-solid); box-shadow: 0 3px 10px rgba(71, 85, 105, 0.16); }
++.mode-quick-btn.direct-btn.active.direct { border-color: var(--slate-solid); background: var(--slate-solid); color: #fff; box-shadow: 0 3px 10px rgba(71, 85, 105, 0.28); }
++.mode-quick-btn.direct-btn.active.direct:hover:not(:disabled) { background: var(--slate-solid-hover); }
++
++.mode-quick-btn.auto-btn { border-color: var(--purple-border); background: var(--purple-soft); color: var(--purple-text); }
++.mode-quick-btn.auto-btn:hover:not(:disabled) { border-color: var(--purple-solid); box-shadow: 0 3px 10px rgba(124, 58, 237, 0.18); }
++.mode-quick-btn.auto-btn.active.auto_switch { border-color: var(--purple-solid); background: var(--purple-solid); color: #fff; box-shadow: 0 3px 10px rgba(124, 58, 237, 0.32); }
++.mode-quick-btn.auto-btn.active.auto_switch:hover:not(:disabled) { background: var(--purple-solid-hover); }
++
++.mode-quick-btn.warp-btn { border-color: var(--warp-border); background: var(--warp-soft); color: var(--warp-text); }
++.mode-quick-btn.warp-btn:hover:not(:disabled) { border-color: var(--warp); box-shadow: 0 3px 10px rgba(246, 130, 31, 0.22); }
++.mode-quick-btn.warp-btn.active.warp { border-color: var(--warp-hover); background: linear-gradient(135deg, #f6821f, #ea580c); color: #fff; box-shadow: 0 3px 12px rgba(246, 130, 31, 0.36); }
++.mode-quick-btn.warp-btn.active.warp:hover:not(:disabled) { filter: brightness(1.04); }
+ 
+ .blue-btn {
+-  margin-left: auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+-  height: 32px; padding: 0 12px; border: none; border-radius: 9px;
++  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
++  height: 33px; padding: 0 9px; border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 9px;
+   background: var(--blue); color: #fff; font-family: var(--font-ui);
+   font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
++  box-shadow: 0 3px 10px rgba(29, 78, 216, 0.24);
++  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background 140ms ease, box-shadow 140ms ease;
+ }
+-.blue-btn:hover { background: var(--blue-hover); }
+-.blue-btn.sm { height: 32px; margin-left: 0; padding: 0 13px; }
++.blue-btn:hover { background: var(--blue-hover); transform: translateY(-1px); box-shadow: 0 4px 12px rgba(29, 78, 216, 0.32); }
++.blue-btn:active { transform: translateY(0); }
++.blue-btn.sm { height: 32px; padding: 0 13px; }
+ 
+ .primary-btn {
+   display: inline-flex; align-items: center; justify-content: center;
+@@ -534,6 +596,7 @@ select {
+ .status-pill.direct { color: var(--red-text); background: var(--red-soft); border-color: var(--red-border); }
+ .status-pill.proxy { color: var(--green-text); background: var(--green-soft); border-color: var(--green-border); }
+ .status-pill.auto_switch { color: var(--purple-text); background: var(--purple-soft); border-color: var(--purple-border); }
++.status-pill.warp { color: var(--warp-text); background: var(--warp-soft); border-color: var(--warp-border); }
+ 
+ /* Detail Modal */
+ .modal-overlay {
+@@ -699,7 +762,8 @@ body {
+ inline constexpr char kProxyJs[] = R"JS(
+ const DEFAULT_ID_EMOJI = { personal: "🔵", shop1: "🟢", shop2: "🔶", work: "⭐", private: "🔴" };
+ const LEGACY_ICON_MAP = { circle: "🔵", diamond: "🔷", shield: "🔵", star: "⭐", square: "🟣" };
+-const MODE_LABELS = { direct: "Mạng gốc", proxy: "Đang dùng proxy", auto_switch: "Tự động chuyển" };
++const MODE_LABELS = { direct: "Mạng gốc", proxy: "Đang dùng proxy", auto_switch: "Tự động", warp: "WARP" };
++let warpBusy = false;
+ 
+ let state = { containers: [], proxy_policy: { mode: "direct", active_proxy_id: "", proxy_list: [], direct_exceptions: [], proxy_exceptions: [] } };
+ let draftDirectEx = [];
+@@ -820,7 +884,7 @@ function copyText(text, label) {
+ function renderDetailModal(item) {
+   if (!item) return;
+   const pp = state.proxy_policy || {};
+-  const isActive = pp.mode !== "direct" && item.id === pp.active_proxy_id;
++  const isActive = pp.mode !== "direct" && pp.mode !== "warp" && item.id === pp.active_proxy_id;
+   const isChecking = checkingIds.has(item.id);
+   const st = isChecking ? "checking" : (item.status === "live" ? "live" : (item.status === "dead" ? "dead" : "unknown"));
+   const sc = (item.scheme || "http").toLowerCase();
+@@ -900,13 +964,13 @@ function renderProxyList() {
+     return hay.includes(q);
+   });
+   if (!filtered.length) {
+-    wrap.innerHTML = `<div class="px-empty">${list.length ? "Không tìm thấy proxy phù hợp." : "Chưa có proxy nào. Nhấn <b>+ Thêm Proxy</b> để bắt đầu."}</div>`;
++    wrap.innerHTML = `<div class="px-empty">${list.length ? "Không tìm thấy proxy phù hợp." : "Chưa có proxy nào. Nhấn <b>+ Proxy</b> để bắt đầu."}</div>`;
+     return;
+   }
+   const activeId = pp.active_proxy_id || "";
+   const mode = pp.mode || "direct";
+   for (const item of filtered) {
+-    const isActive = mode !== "direct" && item.id === activeId;
++    const isActive = mode !== "direct" && mode !== "warp" && item.id === activeId;
+     const isChecking = checkingIds.has(item.id);
+     const row = document.createElement("div");
+     row.className = "px-row" + (isActive ? " active" : "");
+@@ -986,7 +1050,8 @@ function render() {
+   draftDirectEx = [...(pp.direct_exceptions || [])];
+   draftProxyEx = [...(pp.proxy_exceptions || [])];
+ 
+-  const visualMode = (pp.mode !== "direct" && pp.proxy_configured) ? pp.mode : "direct";
++  const isWarpOn = pp.mode === "warp" && !!pp.warp_running;
++  const visualMode = isWarpOn ? "warp" : ((pp.mode !== "direct" && pp.mode !== "warp" && pp.proxy_configured) ? pp.mode : "direct");
+   document.getElementById("brand-icon").className = "brand-icon " + visualMode;
+   const pill = document.getElementById("header-status");
+   pill.className = "status-pill " + visualMode;
+@@ -997,7 +1062,10 @@ function render() {
+   const chip = document.getElementById("ip-active-chip");
+   const chipText = document.getElementById("ip-active-text");
+   chip.className = "active-host-chip " + visualMode;
+-  if (visualMode !== "direct" && activeItem) {
++  if (visualMode === "warp") {
++    sub.textContent = "Cloudflare WARP";
++    chipText.textContent = "Cloudflare WARP";
++  } else if (visualMode !== "direct" && activeItem) {
+     const hostPort = `${activeItem.host}:${activeItem.port}`;
+     sub.textContent = activeItem.label ? `${activeItem.label} · ${hostPort}` : hostPort;
+     chipText.textContent = hostPort;
+@@ -1009,8 +1077,13 @@ function render() {
+     chipText.textContent = "Mạng gốc";
+   }
+ 
+-  document.getElementById("btn-mode-direct").className = "mode-quick-btn" + (visualMode === "direct" ? " active direct" : "");
+-  document.getElementById("btn-mode-auto").className = "mode-quick-btn" + (visualMode === "auto_switch" ? " active auto_switch" : "");
++  document.getElementById("btn-mode-direct").className = "mode-quick-btn direct-btn" + (visualMode === "direct" ? " active direct" : "");
++  document.getElementById("btn-mode-auto").className = "mode-quick-btn auto-btn" + (visualMode === "auto_switch" ? " active auto_switch" : "");
++  const warpBtn = document.getElementById("btn-mode-warp");
++  warpBtn.className = "mode-quick-btn warp-btn" + (visualMode === "warp" ? " active warp" : "");
++  warpBtn.disabled = warpBusy;
++  const warpIco = document.getElementById("warp-btn-ico");
++  if (warpIco) warpIco.classList.toggle("spin", warpBusy);
+ 
+   renderProxyList();
+   renderExceptionChips();
+@@ -1036,6 +1109,14 @@ function render() {
+ }
+ 
+ window.crbReceiveProxyState = (next) => { state = next || state; render(); };
++window.crbReceiveWarpResult = (res) => {
++  warpBusy = false;
++  const warpBtn = document.getElementById("btn-mode-warp");
++  if (warpBtn) warpBtn.disabled = false;
++  const warpIco = document.getElementById("warp-btn-ico");
++  if (warpIco) warpIco.classList.remove("spin");
++  if (res && !res.ok && res.error) showToast(res.error);
++};
+ window.crbToast = (msg) => showToast(msg);
+ window.crbReceiveCopyFullProxy = (fullStr) => {
+   if (!fullStr) { showToast("Không lấy được chuỗi proxy"); return; }
+@@ -1144,6 +1225,18 @@ document.getElementById("btn-add-activate").onclick = () => submitAdd(true);
+ // Quick Mode Buttons
+ document.getElementById("btn-mode-direct").onclick = () => send("set_mode", { mode: "direct" });
+ document.getElementById("btn-mode-auto").onclick = () => send("set_mode", { mode: "auto_switch" });
++document.getElementById("btn-mode-warp").onclick = () => {
++  if (warpBusy) return;
++  const pp = state.proxy_policy || {};
++  const isOn = pp.mode === "warp" && !!pp.warp_running;
++  if (isOn) {
++    send("toggle_warp", { enable: false });
++    return;
++  }
++  warpBusy = true;
++  render();
++  send("toggle_warp", { enable: true });
++};
+ 
+ // Filter + Check All + Refresh IP
+ document.getElementById("px-filter").oninput = renderProxyList;
+diff --git a/chrome/browser/crb_containers/warp_manager.cc b/chrome/browser/crb_containers/warp_manager.cc
+new file mode 100644
+index 0000000000..877ad4f80c
+--- /dev/null
++++ b/chrome/browser/crb_containers/warp_manager.cc
+@@ -0,0 +1,688 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/crb_containers/warp_manager.h"
++
++#include "build/build_config.h"
++
++#if BUILDFLAG(IS_WIN)
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#endif
++
++#include <cstdint>
++#include <cstdlib>
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include "base/base64.h"
++#include "base/command_line.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/no_destructor.h"
++#include "base/path_service.h"
++#include "base/process/kill.h"
++#include "base/process/launch.h"
++#include "base/process/process.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/strings/stringprintf.h"
++#include "base/synchronization/lock.h"
++#include "base/task/thread_pool.h"
++#include "base/threading/platform_thread.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/browser/crb_containers/proxy_crypto_win.h"
++#include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/storage_partition.h"
++#include "net/http/http_request_headers.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/mojom/fetch_api.mojom.h"
++#include "third_party/boringssl/src/include/openssl/curve25519.h"
++#include "url/gurl.h"
++
++namespace crb_containers {
++
++namespace {
++
++constexpr int kDefaultWarpPort = 40009;
++constexpr char kWarpRegUrl[] = "https://api.cloudflareclient.com/v0a2158/reg";
++constexpr char kWarpCredsFile[] = "crb_warp.json";
++constexpr char kWarpTempDir[] = "crb_warp";
++constexpr char kWarpTempConf[] = "wireproxy.conf";
++
++struct WarpCreds {
++  std::string private_key_b64;
++  std::string peer_public_key;
++  std::string endpoint;
++  std::string v4;
++  std::string v6;
++
++  bool IsValid() const {
++    return !private_key_b64.empty() && !peer_public_key.empty() &&
++           !endpoint.empty() && !v4.empty();
++  }
++};
++
++struct WarpRuntime {
++  base::Lock lock;
++  base::Process process;
++  int port = 0;
++  base::FilePath active_conf_path;
++  bool atexit_registered = false;
++  std::unique_ptr<network::SimpleURLLoader> reg_loader;
++  std::vector<base::OnceCallback<void(WarpStartResult)>> pending_callbacks;
++  bool starting = false;
++};
++
++WarpRuntime& GetRuntime() {
++  static base::NoDestructor<WarpRuntime> instance;
++  return *instance;
++}
++
++base::FilePath GetWarpBinaryPath() {
++  base::FilePath exe_dir;
++  if (!base::PathService::Get(base::DIR_EXE, &exe_dir)) {
++    return base::FilePath();
++  }
++#if BUILDFLAG(IS_WIN)
++  return exe_dir.Append(FILE_PATH_LITERAL("warp"))
++      .Append(FILE_PATH_LITERAL("wireproxy.exe"));
++#else
++  return exe_dir.Append(FILE_PATH_LITERAL("warp"))
++      .Append(FILE_PATH_LITERAL("wireproxy"));
++#endif
++}
++
++std::string FormatUtcIso8601NoMs() {
++  base::Time::Exploded ex;
++  base::Time::Now().UTCExplode(&ex);
++  return base::StringPrintf("%04d-%02d-%02dT%02d:%02d:%02dZ", ex.year, ex.month,
++                            ex.day_of_month, ex.hour, ex.minute, ex.second);
++}
++
++std::optional<WarpCreds> LoadCachedCreds(const base::FilePath& profile_path) {
++  std::string content;
++  if (!base::ReadFileToString(profile_path.AppendASCII(kWarpCredsFile),
++                              &content)) {
++    return std::nullopt;
++  }
++  auto parsed = base::JSONReader::Read(content, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++  if (!parsed || !parsed->is_dict()) {
++    return std::nullopt;
++  }
++  const base::DictValue& d = parsed->GetDict();
++  const std::string* priv_dpapi = d.FindString("private_key_dpapi");
++  const std::string* peer_pub = d.FindString("peer_public_key");
++  const std::string* endpoint = d.FindString("endpoint");
++  const std::string* v4 = d.FindString("v4");
++  const std::string* v6 = d.FindString("v6");
++  if (!priv_dpapi || !peer_pub || !endpoint || !v4) {
++    return std::nullopt;
++  }
++  WarpCreds c;
++  c.private_key_b64 = DecryptSecretDpapi(*priv_dpapi);
++  c.peer_public_key = *peer_pub;
++  c.endpoint = *endpoint;
++  c.v4 = *v4;
++  c.v6 = v6 ? *v6 : "";
++  if (!c.IsValid()) {
++    return std::nullopt;
++  }
++  return c;
++}
++
++bool SaveCachedCreds(const base::FilePath& profile_path, const WarpCreds& c) {
++  if (!c.IsValid()) {
++    return false;
++  }
++  base::DictValue d;
++  d.Set("private_key_dpapi", EncryptSecretDpapi(c.private_key_b64));
++  d.Set("peer_public_key", c.peer_public_key);
++  d.Set("endpoint", c.endpoint);
++  d.Set("v4", c.v4);
++  d.Set("v6", c.v6);
++  std::string json;
++  if (!base::JSONWriter::Write(d, &json)) {
++    return false;
++  }
++  return base::WriteFile(profile_path.AppendASCII(kWarpCredsFile), json);
++}
++
++std::string NormalizeEndpoint(const std::string& raw) {
++  std::string ep = std::string(base::TrimWhitespaceASCII(raw, base::TRIM_ALL));
++  if (ep.empty()) {
++    return "engage.cloudflareclient.com:2408";
++  }
++  if (base::EndsWith(ep, ":0", base::CompareCase::SENSITIVE)) {
++    ep = ep.substr(0, ep.size() - 2) + ":2408";
++  }
++  return ep;
++}
++
++#if BUILDFLAG(IS_WIN)
++void EnsureWinsockInit() {
++  static const bool inited = []() {
++    WSADATA wsa;
++    return WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
++  }();
++  (void)inited;
++}
++
++int PickFreeLocalPort(int preferred) {
++  EnsureWinsockInit();
++  auto try_port = [](int p) -> int {
++    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
++    if (s == INVALID_SOCKET) {
++      return 0;
++    }
++    sockaddr_in addr = {};
++    addr.sin_family = AF_INET;
++    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++    addr.sin_port = htons(static_cast<u_short>(p));
++    int chosen = 0;
++    if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
++      int len = sizeof(addr);
++      if (getsockname(s, reinterpret_cast<sockaddr*>(&addr), &len) == 0) {
++        chosen = ntohs(addr.sin_port);
++      }
++    }
++    closesocket(s);
++    return chosen;
++  };
++  if (preferred > 0) {
++    int p = try_port(preferred);
++    if (p > 0) {
++      return p;
++    }
++  }
++  return try_port(0);
++}
++
++bool TryConnectLocal(int port) {
++  EnsureWinsockInit();
++  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
++  if (s == INVALID_SOCKET) {
++    return false;
++  }
++  sockaddr_in addr = {};
++  addr.sin_family = AF_INET;
++  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++  addr.sin_port = htons(static_cast<u_short>(port));
++  const int rc = connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
++  closesocket(s);
++  return rc == 0;
++}
++#else
++int PickFreeLocalPort(int preferred) {
++  return preferred > 0 ? preferred : kDefaultWarpPort;
++}
++bool TryConnectLocal(int port) {
++  return port > 0;
++}
++#endif
++
++void AtExitStopWarp() {
++  StopWarp();
++}
++
++void DrainCallbacks(WarpStartResult res) {
++  std::vector<base::OnceCallback<void(WarpStartResult)>> cbs;
++  {
++    auto& rt = GetRuntime();
++    base::AutoLock auto_lock(rt.lock);
++    rt.starting = false;
++    cbs.swap(rt.pending_callbacks);
++  }
++  for (auto& cb : cbs) {
++    if (cb) {
++      std::move(cb).Run(res);
++    }
++  }
++}
++
++struct SpawnOutcome {
++  bool ok = false;
++  int port = 0;
++  std::string error;
++};
++
++SpawnOutcome SpawnWireproxyOnWorker(const base::FilePath& profile_path,
++                                    const base::FilePath& binary_path,
++                                    const WarpCreds& creds) {
++  SpawnOutcome out;
++  if (binary_path.empty() || !base::PathExists(binary_path)) {
++    out.error = "Không tìm thấy thành phần WARP";
++    return out;
++  }
++
++  const int port = PickFreeLocalPort(kDefaultWarpPort);
++  if (port <= 0) {
++    out.error = "Không mở được cổng kết nối cục bộ cho WARP";
++    return out;
++  }
++
++  const base::FilePath conf_dir = profile_path.AppendASCII(kWarpTempDir);
++  if (!base::CreateDirectory(conf_dir)) {
++    out.error = "Không tạo được cấu hình tạm cho WARP";
++    return out;
++  }
++  const base::FilePath conf_path = conf_dir.AppendASCII(kWarpTempConf);
++
++  std::string addr_line = creds.v4 + "/32";
++  if (!creds.v6.empty()) {
++    addr_line += ", " + creds.v6 + "/128";
++  }
++
++  const std::string conf =
++      "[Interface]\n"
++      "PrivateKey = " + creds.private_key_b64 + "\n"
++      "Address = " + addr_line + "\n"
++      "DNS = 1.1.1.1\n"
++      "MTU = 1280\n"
++      "\n"
++      "[Peer]\n"
++      "PublicKey = " + creds.peer_public_key + "\n"
++      "Endpoint = " + creds.endpoint + "\n"
++      "AllowedIPs = 0.0.0.0/0, ::/0\n"
++      "KeepAlive = 25\n"
++      "\n"
++      "[Socks5]\n"
++      "BindAddress = 127.0.0.1:" + base::NumberToString(port) + "\n";
++
++  if (!base::WriteFile(conf_path, conf)) {
++    out.error = "Không ghi được cấu hình tạm cho WARP";
++    return out;
++  }
++
++  base::CommandLine cmd(binary_path);
++  cmd.AppendArg("-s");
++  cmd.AppendArg("-c");
++  cmd.AppendArgPath(conf_path);
++
++#if BUILDFLAG(IS_WIN)
++  // Spawn wireproxy detached from console with explicit NUL stdio handles so
++  // Go runtime inside a GUI parent process never blocks on invalid handles.
++  SECURITY_ATTRIBUTES sa = {};
++  sa.nLength = sizeof(sa);
++  sa.bInheritHandle = TRUE;
++  HANDLE nul_in = CreateFileW(L"NUL", GENERIC_READ,
++                              FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
++                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++  HANDLE nul_out = CreateFileW(L"NUL", GENERIC_WRITE,
++                               FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
++                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++
++  STARTUPINFOW si = {};
++  si.cb = sizeof(si);
++  si.dwFlags = STARTF_USESHOWWINDOW;
++  si.wShowWindow = SW_HIDE;
++  BOOL inherit_handles = FALSE;
++  if (nul_in != INVALID_HANDLE_VALUE && nul_out != INVALID_HANDLE_VALUE) {
++    si.dwFlags |= STARTF_USESTDHANDLES;
++    si.hStdInput = nul_in;
++    si.hStdOutput = nul_out;
++    si.hStdError = nul_out;
++    inherit_handles = TRUE;
++  }
++
++  std::wstring cmdline = cmd.GetCommandLineString();
++  std::wstring workdir = binary_path.DirName().value();
++  PROCESS_INFORMATION pi = {};
++  const DWORD flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
++  const BOOL ok_spawn = CreateProcessW(
++      nullptr, cmdline.data(), nullptr, nullptr, inherit_handles, flags,
++      nullptr, workdir.empty() ? nullptr : workdir.c_str(), &si, &pi);
++
++  if (nul_in != INVALID_HANDLE_VALUE) {
++    CloseHandle(nul_in);
++  }
++  if (nul_out != INVALID_HANDLE_VALUE) {
++    CloseHandle(nul_out);
++  }
++
++  base::Process proc;
++  if (ok_spawn) {
++    CloseHandle(pi.hThread);
++    proc = base::Process(pi.hProcess);
++  }
++#else
++  base::LaunchOptions opts;
++  opts.start_hidden = true;
++  opts.current_directory = binary_path.DirName();
++  base::Process proc = base::LaunchProcess(cmd, opts);
++#endif
++  if (!proc.IsValid()) {
++    base::DeleteFile(conf_path);
++    out.error = "Không thể khởi động WARP";
++    return out;
++  }
++
++  // Poll TCP loopback until SOCKS5 listener is ready (up to 6s).
++  bool ready = false;
++  for (int i = 0; i < 60; ++i) {
++    int exit_code = 0;
++    if (proc.WaitForExitWithTimeout(base::TimeDelta(), &exit_code)) {
++      base::DeleteFile(conf_path);
++      out.error = "WARP đã dừng bất thường";
++      return out;
++    }
++    if (TryConnectLocal(port)) {
++      ready = true;
++      break;
++    }
++    base::PlatformThread::Sleep(base::Milliseconds(100));
++  }
++
++  if (!ready) {
++    proc.Terminate(0, /*wait=*/false);
++    base::DeleteFile(conf_path);
++    out.error = "WARP phản hồi quá chậm, vui lòng thử lại";
++    return out;
++  }
++
++  // Save active runtime state (stop any prior instance first).
++  base::Process old_proc;
++  base::FilePath old_conf;
++  {
++    auto& rt = GetRuntime();
++    base::AutoLock auto_lock(rt.lock);
++    old_proc = std::move(rt.process);
++    old_conf = std::move(rt.active_conf_path);
++    rt.process = std::move(proc);
++    rt.port = port;
++    rt.active_conf_path = conf_path;
++    if (!rt.atexit_registered) {
++      rt.atexit_registered = true;
++      std::atexit(&AtExitStopWarp);
++    }
++  }
++  if (old_proc.IsValid()) {
++    old_proc.Terminate(0, /*wait=*/false);
++  }
++  if (!old_conf.empty() && old_conf != conf_path) {
++    base::DeleteFile(old_conf);
++  }
++
++  out.ok = true;
++  out.port = port;
++  return out;
++}
++
++void OnSpawnComplete(SpawnOutcome outcome) {
++  WarpStartResult res;
++  res.ok = outcome.ok;
++  res.port = outcome.port;
++  if (outcome.ok && outcome.port > 0) {
++    res.proxy_server =
++        "socks5://127.0.0.1:" + base::NumberToString(outcome.port);
++  } else {
++    res.error = outcome.error.empty() ? "Không thể khởi động WARP"
++                                      : outcome.error;
++  }
++  DrainCallbacks(std::move(res));
++}
++
++void LaunchWithCreds(const base::FilePath& profile_path,
++                     const WarpCreds& creds) {
++  const base::FilePath binary = GetWarpBinaryPath();
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++      base::BindOnce(&SpawnWireproxyOnWorker, profile_path, binary, creds),
++      base::BindOnce(&OnSpawnComplete));
++}
++
++void OnWarpRegistered(base::FilePath profile_path,
++                      std::string priv_b64,
++                      std::optional<std::string> body) {
++  {
++    auto& rt = GetRuntime();
++    base::AutoLock auto_lock(rt.lock);
++    rt.reg_loader.reset();
++  }
++  if (!body || body->empty()) {
++    WarpStartResult res;
++    res.error = "Không kết nối được máy chủ đăng ký WARP";
++    DrainCallbacks(std::move(res));
++    return;
++  }
++  auto parsed =
++      base::JSONReader::Read(*body, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++  if (!parsed || !parsed->is_dict()) {
++    WarpStartResult res;
++    res.error = "Phản hồi đăng ký WARP không hợp lệ";
++    DrainCallbacks(std::move(res));
++    return;
++  }
++  const base::DictValue* cfg = parsed->GetDict().FindDict("config");
++  const base::ListValue* peers = cfg ? cfg->FindList("peers") : nullptr;
++  const base::DictValue* peer0 =
++      (peers && !peers->empty() && (*peers)[0].is_dict())
++          ? &(*peers)[0].GetDict()
++          : nullptr;
++  const base::DictValue* ep_dict = peer0 ? peer0->FindDict("endpoint") : nullptr;
++  const base::DictValue* iface = cfg ? cfg->FindDict("interface") : nullptr;
++  const base::DictValue* addrs = iface ? iface->FindDict("addresses") : nullptr;
++
++  const std::string* peer_pub = peer0 ? peer0->FindString("public_key") : nullptr;
++  const std::string* ep_host = ep_dict ? ep_dict->FindString("host") : nullptr;
++  const std::string* v4 = addrs ? addrs->FindString("v4") : nullptr;
++  const std::string* v6 = addrs ? addrs->FindString("v6") : nullptr;
++
++  if (!peer_pub || !v4) {
++    WarpStartResult res;
++    res.error = "Thiếu cấu hình kết nối từ WARP";
++    DrainCallbacks(std::move(res));
++    return;
++  }
++
++  WarpCreds creds;
++  creds.private_key_b64 = std::move(priv_b64);
++  creds.peer_public_key = *peer_pub;
++  creds.endpoint = NormalizeEndpoint(ep_host ? *ep_host : "");
++  creds.v4 = *v4;
++  creds.v6 = v6 ? *v6 : "";
++
++  SaveCachedCreds(profile_path, creds);
++  LaunchWithCreds(profile_path, creds);
++}
++
++void RegisterNewWarpDevice(Profile* profile,
++                           const base::FilePath& profile_path) {
++  if (!profile || !profile->GetDefaultStoragePartition()) {
++    WarpStartResult res;
++    res.error = "Không khởi tạo được kết nối mạng";
++    DrainCallbacks(std::move(res));
++    return;
++  }
++
++  uint8_t pub_raw[32] = {};
++  uint8_t priv_raw[32] = {};
++  X25519_keypair(pub_raw, priv_raw);
++  const std::string pub_b64 = base::Base64Encode(pub_raw);
++  const std::string priv_b64 = base::Base64Encode(priv_raw);
++
++  base::DictValue payload;
++  payload.Set("key", pub_b64);
++  payload.Set("install_id", "");
++  payload.Set("fcm_token", "");
++  payload.Set("tos", FormatUtcIso8601NoMs());
++  payload.Set("model", "PC");
++  payload.Set("serial_number", "");
++  payload.Set("locale", "en_US");
++  payload.Set("warp_enabled", true);
++
++  std::string body;
++  base::JSONWriter::Write(payload, &body);
++
++  auto req = std::make_unique<network::ResourceRequest>();
++  req->url = GURL(kWarpRegUrl);
++  req->method = "POST";
++  req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++  req->headers.SetHeader(net::HttpRequestHeaders::kUserAgent, "okhttp/3.12.1");
++  req->headers.SetHeader("CF-Client-Version", "a-6.11-2223");
++
++  const net::NetworkTrafficAnnotationTag tag =
++      net::DefineNetworkTrafficAnnotation("crb_warp_register", R"(
++        semantics {
++          sender: "TL Browser WARP"
++          description: "Registers an anonymous device key with Cloudflare WARP when the user enables the WARP button."
++          trigger: "User explicitly clicks the WARP button in Proxy Manager."
++          data: "Randomly generated X25519 public key and timestamp."
++          destination: OTHER
++        }
++        policy {
++          cookies_allowed: NO
++          setting: "User-initiated button in chrome://tl-proxy/."
++          policy_exception_justification: "Only triggered on explicit user action."
++        })");
++
++  auto loader = network::SimpleURLLoader::Create(std::move(req), tag);
++  loader->AttachStringForUpload(body, "application/json; charset=UTF-8");
++  loader->SetTimeoutDuration(base::Seconds(12));
++
++  network::SimpleURLLoader* raw_loader = loader.get();
++  {
++    auto& rt = GetRuntime();
++    base::AutoLock auto_lock(rt.lock);
++    rt.reg_loader = std::move(loader);
++  }
++
++  raw_loader->DownloadToString(
++      profile->GetDefaultStoragePartition()
++          ->GetURLLoaderFactoryForBrowserProcess()
++          .get(),
++      base::BindOnce(&OnWarpRegistered, profile_path, priv_b64), 65536);
++}
++
++}  // namespace
++
++bool IsWarpBinaryAvailable() {
++  const base::FilePath binary = GetWarpBinaryPath();
++  return !binary.empty() && base::PathExists(binary);
++}
++
++bool IsWarpRunning() {
++  auto& rt = GetRuntime();
++  base::AutoLock auto_lock(rt.lock);
++  if (!rt.process.IsValid() || rt.port <= 0) {
++    return false;
++  }
++  int exit_code = 0;
++  if (rt.process.WaitForExitWithTimeout(base::TimeDelta(), &exit_code)) {
++    rt.process.Close();
++    rt.port = 0;
++    if (!rt.active_conf_path.empty()) {
++      base::DeleteFile(rt.active_conf_path);
++      rt.active_conf_path.clear();
++    }
++    return false;
++  }
++  return true;
++}
++
++int GetWarpPort() {
++  if (!IsWarpRunning()) {
++    return 0;
++  }
++  auto& rt = GetRuntime();
++  base::AutoLock auto_lock(rt.lock);
++  return rt.port;
++}
++
++std::string GetWarpProxyServer() {
++  const int port = GetWarpPort();
++  if (port <= 0) {
++    return std::string();
++  }
++  return "socks5://127.0.0.1:" + base::NumberToString(port);
++}
++
++void StartWarp(Profile* profile,
++               base::OnceCallback<void(WarpStartResult)> callback) {
++  if (!profile) {
++    WarpStartResult res;
++    res.error = "Không tìm thấy hồ sơ trình duyệt";
++    std::move(callback).Run(std::move(res));
++    return;
++  }
++
++  if (IsWarpRunning()) {
++    WarpStartResult res;
++    res.ok = true;
++    res.port = GetWarpPort();
++    res.proxy_server = GetWarpProxyServer();
++    std::move(callback).Run(std::move(res));
++    return;
++  }
++
++  if (!IsWarpBinaryAvailable()) {
++    WarpStartResult res;
++    res.error = "Không tìm thấy thành phần WARP";
++    std::move(callback).Run(std::move(res));
++    return;
++  }
++
++  {
++    auto& rt = GetRuntime();
++    base::AutoLock auto_lock(rt.lock);
++    rt.pending_callbacks.push_back(std::move(callback));
++    if (rt.starting) {
++      return;
++    }
++    rt.starting = true;
++  }
++
++  const base::FilePath profile_path = profile->GetPath();
++  if (auto cached = LoadCachedCreds(profile_path)) {
++    LaunchWithCreds(profile_path, *cached);
++    return;
++  }
++
++  RegisterNewWarpDevice(profile, profile_path);
++}
++
++void StopWarp() {
++  base::Process proc;
++  base::FilePath conf_path;
++  std::unique_ptr<network::SimpleURLLoader> loader;
++  std::vector<base::OnceCallback<void(WarpStartResult)>> cbs;
++  {
++    auto& rt = GetRuntime();
++    base::AutoLock auto_lock(rt.lock);
++    proc = std::move(rt.process);
++    conf_path = std::move(rt.active_conf_path);
++    loader = std::move(rt.reg_loader);
++    rt.port = 0;
++    rt.starting = false;
++    cbs.swap(rt.pending_callbacks);
++  }
++  loader.reset();
++  if (proc.IsValid()) {
++    proc.Terminate(0, /*wait=*/false);
++    proc.Close();
++  }
++  if (!conf_path.empty()) {
++    base::DeleteFile(conf_path);
++  }
++  for (auto& cb : cbs) {
++    if (cb) {
++      WarpStartResult res;
++      res.error = "Đã hủy bật WARP";
++      std::move(cb).Run(std::move(res));
++    }
++  }
++}
++
++}  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/warp_manager.h b/chrome/browser/crb_containers/warp_manager.h
+new file mode 100644
+index 0000000000..809cdc449f
+--- /dev/null
++++ b/chrome/browser/crb_containers/warp_manager.h
+@@ -0,0 +1,47 @@
++// Copyright 2026 CRBrowser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_WARP_MANAGER_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_WARP_MANAGER_H_
++
++#include <string>
++
++#include "base/functional/callback.h"
++
++class Profile;
++
++namespace crb_containers {
++
++struct WarpStartResult {
++  bool ok = false;
++  int port = 0;
++  std::string proxy_server;  // e.g. "socks5://127.0.0.1:40009"
++  std::string error;         // short user-facing message
++};
++
++// Returns true when the bundled WARP helper executable exists beside the
++// browser binary (<browser_dir>\warp\wireproxy.exe).
++bool IsWarpBinaryAvailable();
++
++// Returns true when the local WARP SOCKS5 helper process is running.
++bool IsWarpRunning();
++
++// Returns the active local loopback SOCKS5 port (0 when stopped).
++int GetWarpPort();
++
++// Returns "socks5://127.0.0.1:<port>" when running, else empty string.
++std::string GetWarpProxyServer();
++
++// Starts the built-in Cloudflare WARP SOCKS5 tunnel for |profile|.
++// Reuses cached DPAPI-encrypted device credentials when available; otherwise
++// registers a new device once. Calls |callback| on the UI thread.
++void StartWarp(Profile* profile,
++               base::OnceCallback<void(WarpStartResult)> callback);
++
++// Stops the running WARP helper process and removes the temporary config file.
++void StopWarp();
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_WARP_MANAGER_H_
+-- 
+2.55.0.windows.3
+

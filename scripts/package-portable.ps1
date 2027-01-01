@@ -99,6 +99,14 @@ if (Test-Path $mcpSrc) {
   Copy-Item $mcpSrc -Destination (Join-Path $mcpDstDir "server.mjs") -Force
 }
 
+# Bundle built-in Cloudflare WARP SOCKS5 helper (no separate 1.1.1.1 app or VPN driver).
+$warpSrc = Join-Path (Split-Path -Parent $PSScriptRoot) "tools\warp\wireproxy.exe"
+if (Test-Path $warpSrc) {
+  $warpDstDir = Join-Path $OutDir "warp"
+  New-Item -ItemType Directory -Path $warpDstDir -Force | Out-Null
+  Copy-Item $warpSrc -Destination (Join-Path $warpDstDir "wireproxy.exe") -Force
+}
+
 # Portable copy named TLBrowser.exe (chrome.exe kept alongside for subprocess compatibility).
 Copy-Item (Join-Path $ReleaseDir "chrome.exe") -Destination (Join-Path $OutDir "TLBrowser.exe") -Force
 $brandIco = Join-Path (Split-Path -Parent $PSScriptRoot) "assets\branding\tl-browser.ico"
