@@ -157,6 +157,49 @@ applyLang("vi", false);
 detectLanguageByIp();
 
 const header = document.getElementById("site-header");
-const onScroll = () => header.classList.toggle("scrolled", window.scrollY > 12);
+const progressBar = document.getElementById("scroll-progress");
+
+const onScroll = () => {
+  const y = window.scrollY;
+  header.classList.toggle("scrolled", y > 12);
+  if (progressBar) {
+    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    progressBar.style.transform = `scaleX(${Math.min(1, Math.max(0, y / max))})`;
+  }
+};
 window.addEventListener("scroll", onScroll, { passive: true });
 onScroll();
+
+// Smooth fade-in for lazy-loaded images (removes skeleton shimmer once ready)
+document.querySelectorAll(".media-shell img").forEach((img) => {
+  const markLoaded = () => {
+    img.classList.add("is-loaded");
+    const shell = img.closest(".media-shell");
+    if (shell) shell.classList.add("is-loaded");
+  };
+  if (img.complete) {
+    markLoaded();
+  } else {
+    img.addEventListener("load", markLoaded, { once: true });
+    img.addEventListener("error", markLoaded, { once: true });
+  }
+});
+
+// Smooth section reveal on scroll (honors prefers-reduced-motion)
+const revealEls = document.querySelectorAll(".reveal");
+if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || !("IntersectionObserver" in window)) {
+  revealEls.forEach((el) => el.classList.add("is-visible"));
+} else {
+  const io = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("is-visible");
+          io.unobserve(entry.target);
+        }
+      }
+    },
+    { threshold: 0.12, rootMargin: "0px 0px -40px 0px" }
+  );
+  revealEls.forEach((el) => io.observe(el));
+}

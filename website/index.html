@@ -8,10 +8,11 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
   <header class="site-header" id="site-header">
+    <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
     <div class="nav-inner">
       <a class="brand" href="#top">
         <img src="assets/branding/tl-browser-icon-64.png" alt="TL Browser" width="32" height="32">
@@ -55,39 +56,39 @@
           </p>
         </div>
       </div>
-      <div class="hero-stage">
-        <div class="stage-frame">
-          <img src="assets/screenshots/tl-browser-showcase.gif?v=3" alt="TL Browser giới thiệu các tính năng nổi bật" loading="eager">
+      <div class="hero-stage reveal is-visible">
+        <div class="stage-frame media-shell is-loaded">
+          <img src="assets/screenshots/tl-browser-showcase.gif?v=3" alt="TL Browser giới thiệu các tính năng nổi bật" width="960" height="540" loading="eager" fetchpriority="high" decoding="async" class="is-loaded">
         </div>
       </div>
     </section>
 
     <section class="band band-tint" id="features">
       <div class="container">
-        <div class="section-head">
+        <div class="section-head reveal">
           <h2 data-i18n="feat_title">Mọi công cụ cần thiết cho công việc hằng ngày</h2>
           <p data-i18n="feat_sub">Từ dùng nhiều tài khoản, đổi proxy đến theo dõi tốc độ tải trang, tất cả đều gọn gàng trong một trình duyệt duy nhất.</p>
         </div>
 
-        <div class="feature-split">
+        <div class="feature-split reveal">
           <div class="split-text">
             <h3 data-i18n="s1_title">Dùng nhiều tài khoản không bao giờ bị lẫn</h3>
             <p data-i18n="s1_body">Mỗi phiên giữ riêng hoàn toàn trạng thái đăng nhập của công việc, bán hàng hay cá nhân. Dễ dàng sắp xếp theo từng trang web, tự mở đúng phiên quen dùng và luôn hỏi xác nhận trước khi xóa.</p>
             <p class="meta-line" data-i18n="s1_meta">Tiện lợi cho làm việc đa tài khoản mỗi ngày</p>
           </div>
-          <div class="split-media">
-            <img src="assets/screenshots/sessions-light.png?v=3" alt="Quản lý phiên TL Browser" loading="lazy">
+          <div class="split-media media-shell">
+            <img src="assets/screenshots/sessions-light.png?v=3" alt="Quản lý phiên TL Browser" width="1254" height="1254" loading="lazy" decoding="async">
           </div>
         </div>
 
-        <div class="feature-split reverse">
+        <div class="feature-split reverse reveal">
           <div class="split-text">
             <h3 data-i18n="s2_title">Quản lý Proxy dễ dàng cho từng phiên</h3>
             <p data-i18n="s2_body">Lưu nhiều proxy trong một danh sách rõ ràng, dán nhanh một dòng là tự nhận diện. Lọc ngay proxy đang hoạt động hoặc lỗi, xem độ mượt và gán riêng cho từng phiên khi cần.</p>
             <p class="meta-line" data-i18n="s2_meta">Chuyển đổi linh hoạt chỉ trong vài giây</p>
           </div>
-          <div class="split-media">
-            <img src="assets/screenshots/proxy-dark.png?v=3" alt="Quản lý Proxy TL Browser" loading="lazy">
+          <div class="split-media media-shell media-dark">
+            <img src="assets/screenshots/proxy-dark.png?v=3" alt="Quản lý Proxy TL Browser" width="1254" height="1254" loading="lazy" decoding="async">
           </div>
         </div>
       </div>
@@ -95,33 +96,33 @@
 
     <section class="band" id="adblock">
       <div class="container">
-        <div class="section-head">
+        <div class="section-head reveal">
           <h2 data-i18n="ad_title">Lướt web sạch quảng cáo ngay từ lần mở đầu</h2>
           <p data-i18n="ad_sub">Quảng cáo, pop-up và theo dõi được chặn sẵn mặc định — đạt 100% (130 / 130 bị chặn) trong bài kiểm tra công khai.</p>
         </div>
-        <div class="wide-media">
-          <img src="assets/screenshots/adblock-test.png?v=3" alt="Kết quả chặn quảng cáo 100%" loading="lazy">
+        <div class="wide-media media-shell media-dark reveal">
+          <img src="assets/screenshots/adblock-test.png?v=3" alt="Kết quả chặn quảng cáo 100%" width="1536" height="1024" loading="lazy" decoding="async">
         </div>
       </div>
     </section>
 
     <section class="band band-tint" id="tools">
       <div class="container">
-        <div class="section-head">
+        <div class="section-head reveal">
           <h2 data-i18n="tools_title">Tiện ích nhanh ngay trên thanh địa chỉ</h2>
           <p data-i18n="tools_sub">Mọi thao tác hay dùng đều đặt ngay trong tầm tay, nhẹ nhàng và không làm ảnh hưởng trang web bạn đang xem.</p>
         </div>
         <div class="pair-grid">
-          <article class="pair-item">
-            <div class="pair-img">
-              <img src="assets/screenshots/load-speed-bubble.png?v=3" alt="Xem nhanh tốc độ tải trang" loading="lazy">
+          <article class="pair-item reveal">
+            <div class="pair-img media-shell">
+              <img src="assets/screenshots/load-speed-bubble.png?v=3" alt="Xem nhanh tốc độ tải trang" width="1536" height="1024" loading="lazy" decoding="async">
             </div>
             <h3 data-i18n="t1_title">Xem tốc độ tải trang tức thì</h3>
             <p data-i18n="t1_body">Huy hiệu màu nhỏ gọn cho biết trang tải nhanh, vừa hay chậm. Bấm vào để xem lại 5 lần tải gần nhất hoặc tải mới hoàn toàn chỉ với một chạm.</p>
           </article>
-          <article class="pair-item">
-            <div class="pair-img">
-              <img src="assets/screenshots/copy-cookies-menu.png?v=3" alt="Sao chép cookie trang đang xem" loading="lazy">
+          <article class="pair-item reveal" style="--reveal-delay: 80ms">
+            <div class="pair-img media-shell">
+              <img src="assets/screenshots/copy-cookies-menu.png?v=3" alt="Sao chép cookie trang đang xem" width="1536" height="1024" loading="lazy" decoding="async">
             </div>
             <h3 data-i18n="t2_title">Sao chép cookie chỉ bằng một chạm</h3>
             <p data-i18n="t2_body">Nằm gọn ngay trong mục cookie của trang đang mở, giúp sao chép nhanh cả cookie đăng nhập được bảo vệ khi cần chuyển hoặc lưu trữ.</p>
@@ -132,11 +133,11 @@
 
     <section class="band" id="showcase">
       <div class="container">
-        <div class="section-head">
+        <div class="section-head reveal">
           <h2 data-i18n="vid_title">Khám phá toàn bộ trải nghiệm trong 15 giây</h2>
           <p data-i18n="vid_sub">Trang chủ sáng tối hài hòa, tách biệt phiên làm việc, quản lý proxy, chặn quảng cáo 100% và đồng bộ gọn nhẹ giữa nhiều máy.</p>
         </div>
-        <div class="wide-media video-wrap">
+        <div class="wide-media video-wrap reveal">
           <video controls playsinline preload="metadata" poster="assets/screenshots/hero-mockup.png?v=3">
             <source src="assets/screenshots/tl-browser-demo.mp4?v=3" type="video/mp4">
           </video>
@@ -146,21 +147,21 @@
 
     <section class="band band-tint" id="sync">
       <div class="container">
-        <div class="section-head">
+        <div class="section-head reveal">
           <h2 data-i18n="sync_title">An tâm riêng tư, đồng bộ nhẹ nhàng mọi nơi</h2>
           <p data-i18n="sync_sub">Dữ liệu được bảo vệ bằng mật khẩu riêng trước khi đồng bộ qua Google Drive hoặc GitHub của bạn, tự hiển thị tên và ảnh đại diện ở màn chọn hồ sơ.</p>
         </div>
         <div class="pair-grid">
-          <article class="pair-item">
-            <div class="pair-img">
-              <img src="assets/screenshots/shield-dark.png?v=3" alt="Quyền riêng tư và tiện ích web" loading="lazy">
+          <article class="pair-item reveal">
+            <div class="pair-img media-shell media-dark">
+              <img src="assets/screenshots/shield-dark.png?v=3" alt="Quyền riêng tư và tiện ích web" width="1536" height="1024" loading="lazy" decoding="async">
             </div>
             <h3 data-i18n="p1_title">Tiện ích riêng tư cho thói quen mỗi ngày</h3>
             <p data-i18n="p1_body">Giảm theo dõi từ mạng xã hội, ngăn click ẩn, tùy chọn ẩn trạng thái đã xem hay bài gợi ý, và mở khóa bôi đen sao chép khi trang web chặn chuột phải.</p>
           </article>
-          <article class="pair-item">
-            <div class="pair-img">
-              <img src="assets/screenshots/sync-light.png?v=3" alt="Tài khoản và đồng bộ" loading="lazy">
+          <article class="pair-item reveal" style="--reveal-delay: 80ms">
+            <div class="pair-img media-shell">
+              <img src="assets/screenshots/sync-light.png?v=3" alt="Tài khoản và đồng bộ" width="1536" height="1024" loading="lazy" decoding="async">
             </div>
             <h3 data-i18n="p2_title">Mang trọn không gian làm việc sang máy mới</h3>
             <p data-i18n="p2_body">Tự động đồng bộ dấu trang, lối tắt trang chủ, thanh bên phải, danh sách phiên, proxy và cài đặt quen dùng chỉ trong vài giây.</p>
@@ -170,7 +171,7 @@
     </section>
 
     <section class="band band-final">
-      <div class="container final-inner">
+      <div class="container final-inner reveal">
         <img src="assets/branding/tl-browser-icon-128.png" alt="TL Browser" width="64" height="64">
         <h2 data-i18n="cta_title">Sẵn sàng trải nghiệm TL Browser?</h2>
         <p data-i18n="cta_sub">Bộ cài gọn nhẹ, cài đặt nhanh cho tài khoản Windows hiện tại mà không cần quyền quản trị.</p>
@@ -198,6 +199,6 @@
     </div>
   </footer>
 
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>
