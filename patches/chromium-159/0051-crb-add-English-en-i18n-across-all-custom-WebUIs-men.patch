@@ -1,0 +1,1538 @@
+From f7a9a5b7940b51aa67347b1141b565fbb0e15789 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 09:41:07 +0700
+Subject: [PATCH] crb: add English (en) i18n across all custom WebUIs, menu,
+ About and Credits
+
+---
+ chrome/app/settings_chromium_strings.grdp     | 242 ++++-----
+ chrome/browser/crb_containers/crb_i18n.h      | 466 ++++++++++++++++++
+ chrome/browser/crb_containers/downloads_ui.cc |   5 +-
+ .../browser/crb_containers/ext_manager_ui.cc  |   5 +-
+ .../browser/crb_containers/m5_cookies_ui.cc   |   6 +-
+ chrome/browser/crb_containers/m5_home_ui.cc   |   6 +-
+ chrome/browser/crb_containers/m5_shield_ui.cc |   5 +-
+ chrome/browser/crb_containers/m6_memory_ui.cc |   6 +-
+ chrome/browser/crb_containers/mcp_ui.cc       |   6 +-
+ chrome/browser/crb_containers/proxy_ui.cc     |   6 +-
+ chrome/browser/crb_containers/sessions_ui.cc  |   6 +-
+ chrome/browser/crb_containers/sidebar_ui.cc   |  11 +-
+ chrome/browser/crb_containers/sync_ui.cc      |  12 +-
+ .../settings/about_page/about_page.html.ts    |   8 +-
+ .../settings/about_page/about_page.ts         |   4 +
+ .../views/app_menu/action_app_menu_manager.cc |  47 +-
+ .../webui/about/resources/about_credits.js    |  30 ++
+ 17 files changed, 697 insertions(+), 174 deletions(-)
+ create mode 100644 chrome/browser/crb_containers/crb_i18n.h
+
+diff --git a/chrome/app/settings_chromium_strings.grdp b/chrome/app/settings_chromium_strings.grdp
+index 155e9b4e4d..ea2f6eac54 100644
+--- a/chrome/app/settings_chromium_strings.grdp
++++ b/chrome/app/settings_chromium_strings.grdp
+@@ -4,7 +4,7 @@
+   <!-- Shared across multiple page -->
+   <if expr="not is_chromeos">
+     <message name="IDS_RELAUNCH_CONFIRMATION_DIALOG_TITLE" desc="The title of the modal dialog that we show when users click on relaunch and they have open Incognito windows. The dialog serves to warn the users about losing their Incognito windows if they proceed with the relaunch.">
+-      Relaunch Chromium?
++      Relaunch TL Browser?
+     </message>
+   </if>
+   <!-- About Page -->
+@@ -19,25 +19,25 @@
+     </then>
+     <else>
+       <message name="IDS_SETTINGS_ABOUT_PROGRAM" desc="Menu title for the About Chromium page.">
+-        About Chromium
++        About TL Browser
+       </message>
+       <message name="IDS_SETTINGS_GET_HELP_USING_CHROME" desc="Text of the button which takes the user to the Chrome help page.">
+-        Get help with Chromium
++        Get help with TL Browser
+       </message>
+     </else>
+   </if>
+   <if expr="not is_chromeos">
+     <message name="IDS_SETTINGS_UPGRADE_UPDATING" desc="Status label: Updating Chromium">
+-      Updating Chromium
++      Updating TL Browser
+     </message>
+     <message name="IDS_SETTINGS_UPGRADE_UPDATING_PERCENT" desc="Status label: Updating Chromium (90%)">
+-      Updating Chromium (<ph name="PROGRESS_PERCENT">$1<ex>90%</ex></ph>)
++      Updating TL Browser (<ph name="PROGRESS_PERCENT">$1<ex>90%</ex></ph>)
+     </message>
+     <message name="IDS_SETTINGS_UPGRADE_SUCCESSFUL_RELAUNCH" desc="Status label: Successfully updated Chromium">
+-      Nearly up to date! Relaunch Chromium to finish updating.
++      Nearly up to date! Relaunch TL Browser to finish updating.
+     </message>
+     <message name="IDS_SETTINGS_UPGRADE_UP_TO_DATE" desc="Status label: Already up to date (Chromium)">
+-      Chromium is up to date
++      TL Browser is up to date
+     </message>
+   </if>
+   <if expr="is_chromeos">
+@@ -51,35 +51,35 @@
+ 
+   <!-- Autofill Page -->
+   <message name="IDS_SETTINGS_SIGNED_OUT_USER_LABEL" desc="Label which is shown at the top of the compromised password section if user is signed out.">
+-    To check if your passwords are safe from data breaches and other security issues, <ph name="BEGIN_LINK">&lt;a target='_blank' href='$1'&gt;</ph>sign in to Chromium<ph name="END_LINK">&lt;/a&gt;</ph>.
++    To check if your passwords are safe from data breaches and other security issues, <ph name="BEGIN_LINK">&lt;a target='_blank' href='$1'&gt;</ph>sign in to TL Browser<ph name="END_LINK">&lt;/a&gt;</ph>.
+   </message>
+ 
+   <!-- Autofill AI Page-->
+   <message name="IDS_SETTINGS_AUTOFILL_AI_WHEN_ON_USE_TO_FILL"  desc="Bullet 2 of 2 that appears beneath the “When on” title. “Later”: this is a two-step feature. 1) data is saved, 2) it becomes valuable to the user later when they want to fill in a form with similar data. “Chromium can ask”: the user has a choice, every time, whether their data is saved and also whether they want to autofill their saved info into forms.">
+-    Later, Chromium can ask if you want to use saved info to autofill forms for you
++    Later, TL Browser can ask if you want to use saved info to autofill forms for you
+   </message>
+   <!-- Default Browser Page -->
+   <if expr="not is_chromeos">
+     <message name="IDS_SETTINGS_DEFAULT_BROWSER_DEFAULT" desc="The text displayed when Chrome is the default browser">
+-      Chromium is your default browser
++      TL Browser is your default browser
+     </message>
+     <message name="IDS_SETTINGS_DEFAULT_BROWSER_DEFAULT_THANK_YOU" desc="The text displayed when Chromium is the default browser">
+-      Thanks for choosing Chromium as your default browser!
++      Thanks for choosing TL Browser as your default browser!
+     </message>
+     <message name="IDS_SETTINGS_DEFAULT_BROWSER_MAKE_DEFAULT" desc="Default browser checkbox label">
+-      Make Chromium the default browser
++      Make TL Browser the default browser
+     </message>
+     <message name="IDS_SETTINGS_DEFAULT_BROWSER_MAKE_DEFAULT_USER_VALUE" desc="The text displayed when Chromium is not the default browser. This string describes the effect (user benefit) of setting a browser as the default.">
+-      You can use Chromium anytime you click links in messages, documents, and other apps
++      You can use TL Browser anytime you click links in messages, documents, and other apps
+     </message>
+     <message name="IDS_SETTINGS_DEFAULT_BROWSER_MAKE_DEFAULT_AND_PIN" desc="The text of the button to make Chromium the default browser and pin it to the taskbar.">
+-      Make Chromium the default browser and pin to the taskbar
++      Make TL Browser the default browser and pin to the taskbar
+     </message>
+     <message name="IDS_SETTINGS_DEFAULT_BROWSER_MAKE_DEFAULT_AND_PIN_USER_VALUE" desc="The text of the button to make Chromium the default browser and pin it to the taskbar.">
+-      You can use Chromium anytime you click links in messages, documents, and other apps. It will also be pinned to your taskbar.
++      You can use TL Browser anytime you click links in messages, documents, and other apps. It will also be pinned to your taskbar.
+     </message>
+     <message name="IDS_SETTINGS_DEFAULT_BROWSER_ERROR" desc="The text displayed when Chrome cannot determine or set the default browser">
+-      Chromium cannot determine or set the default browser
++      TL Browser cannot determine or set the default browser
+     </message>
+     <if expr="_is_chrome_for_testing_branded">
+       <then>
+@@ -89,7 +89,7 @@
+       </then>
+       <else>
+         <message name="IDS_SETTINGS_DEFAULT_BROWSER_SECONDARY" desc="The text displayed when Chromium is installed in side-by-side mode, which does not support setting as the default browser.">
+-          This is a secondary installation of Chromium, and cannot be made your default browser.
++          This is a secondary installation of TL Browser, and cannot be made your default browser.
+         </message>
+       </else>
+     </if>
+@@ -97,346 +97,346 @@
+ 
+   <!-- Preloading Page-->
+   <message name="IDS_SETTINGS_PRELOAD_PAGES_STANDARD_PRELOADING_WHEN_ON_BULLET_TWO" desc="Bullet point in the standard preloading and when on column. Informs the user about what the standard preloading setting does.">
+-    Chromium preloads pages you're likely to visit, so that they load more quickly when you visit them
++    TL Browser preloads pages you're likely to visit, so that they load more quickly when you visit them
+   </message>
+   <message name="IDS_SETTINGS_PRELOAD_PAGES_EXTENDED_PRELOADING_WHEN_ON_BULLET_TWO" desc="Bullet point in the extended preloading and when on column. Informs the user about what the extended preloading setting does.">
+-    Chromium preloads even more pages that you're likely to visit, so that they load more quickly when you visit them
++    TL Browser preloads even more pages that you're likely to visit, so that they load more quickly when you visit them
+   </message>
+   <message name="IDS_SETTINGS_PRELOAD_PAGES_EXTENDED_PRELOADING_THINGS_TO_CONSIDER_BULLET_TWO" desc="Bullet point in the extended preloading and things to consider column. Informs the user about what the extended preloading setting does.">
+-    When a site asks to privately preload links on their page, Chromium uses Google servers. This hides your identity from the preloaded site, but Google learns what sites get preloaded.
++    When a site asks to privately preload links on their page, TL Browser uses Google servers. This hides your identity from the preloaded site, but Google learns what sites get preloaded.
+   </message>
+   <message name="IDS_SETTINGS_PRELOAD_PAGES_THINGS_TO_CONSIDER_BULLET_ONE" desc="Bullet point in the things to consider column. Informs the user about what the preloading setting does.">
+-    If you allow cookies, Chromium may use them when preloading
++    If you allow cookies, TL Browser may use them when preloading
+   </message>
+ 
+   <!-- Privacy Page -->
+   <message name="IDS_SETTINGS_SPELLING_PREF_DESC" desc="Description of using a web serviced to help resolve spelling errors. It is important to convey that what the user types will be sent to Google.">
+-    To fix spelling errors, Chromium sends the text you type in text fields to Google
++    To fix spelling errors, TL Browser sends the text you type in text fields to Google
+   </message>
+   <message name="IDS_SETTINGS_RESTART_TO_APPLY_CHANGES" desc="Description in the snackbar to restart Chrome and apply changes.">
+-    To apply your changes, relaunch Chromium
++    To apply your changes, relaunch TL Browser
+   </message>
+ 
+   <if expr="not is_chromeos">
+     <message name="IDS_SETTINGS_SIGNIN_ALLOWED" desc="The title of the preference to allow to sign-in to Chrome">
+-    Allow Chromium sign-in
++    Allow TL Browser sign-in
+     </message>
+     <message name="IDS_SETTINGS_SIGNIN_ALLOWED_DESC" desc="The description of the preference to allow to sign-in to Chrome">
+-    By turning this off, you can sign in to Google sites like Gmail without signing in to Chromium
++    By turning this off, you can sign in to Google sites like Gmail without signing in to TL Browser
+     </message>
+     <message name="IDS_SETTINGS_SIGNIN_ALLOWED_DESC_2" desc="The description of the preference to allow to sign-in to Chrome">
+-    Shows prompts to sign in to Chromium
++    Shows prompts to sign in to TL Browser
+     </message>
+   </if>
+ 
+   <!-- Site Settings -->
+   <message name="IDS_SETTINGS_SITE_SETTINGS_PDFS_BLOCKED" desc="Label for the disabled option of the pdfs content setting.">
+-    Open PDFs in Chromium
++    Open PDFs in TL Browser
+   </message>
+   <message name="IDS_SETTINGS_SITE_SITE_DETAILS_CAMERA_BLOCKED_BY_OS" desc="The description for the camera permission with a link to system settings.">
+-      To use your camera, give Chromium access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++      To use your camera, give TL Browser access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SITE_SITE_DETAILS_MICROPHONE_BLOCKED_BY_OS" desc="The description for the microphone permission with a link to system settings.">
+-      To use your microphone, give Chromium access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++      To use your microphone, give TL Browser access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SITE_SITE_DETAILS_LOCATION_BLOCKED_BY_OS" desc="The description for the location permission with a link to system settings.">
+-      To use your location, give Chromium access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++      To use your location, give TL Browser access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SITE_SETTINGS_CAMERA_BLOCKED_BY_OS" desc="Warning for camera content setting when the camera is disabled on OS level." translateable="false">
+-    To use your camera on these sites, give Chromium access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++    To use your camera on these sites, give TL Browser access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SITE_SETTINGS_LOCATION_BLOCKED_BY_OS" desc="Warning for location content setting when the camera is disabled on OS level." translateable="false">
+-    To use your location on these sites, give Chromium access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++    To use your location on these sites, give TL Browser access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SITE_SETTINGS_MIC_BLOCKED_BY_OS" desc="Warning for microphone content setting when the camera is disabled on OS level." translateable="false">
+-    To use your microphone on these sites, give Chromium access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++    To use your microphone on these sites, give TL Browser access in <ph name="BEGIN_LINK">&lt;a href="#" id="openSystemSettingsLink" &gt;</ph>system settings<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+ 
+     <!-- Site Settings - Site Data Page-->
+   <message name="IDS_SETTINGS_SITE_DATA_PAGE_CLEAR_ON_EXIT_WITH_EXCEPTION_RADIO_SUBLABEL" desc="A description of the benefit/cost of choosing 'Sites can save content on your device. In short, a site will remember your preferences, shopping cart content, etc. during this browser session. But once you close all open windows, and then visit the site again, it's as if you're coming to the site for the first time.">
+-    Sites will probably work as expected. You'll be signed out of most sites when you close all Chromium windows, except your Google Account if you're signed in to Chromium.
++    Sites will probably work as expected. You'll be signed out of most sites when you close all TL Browser windows, except your Google Account if you're signed in to TL Browser.
+   </message>
+   <message name="IDS_SETTINGS_SITE_DATA_PAGE_DELETE_ON_EXIT_EXCEPTIONS_SUB_HEADING" desc="2 of 3. A label within 'Customized behaviors' that allows for exceptions to the 'On-device site data' setting. This label and the list of sites that can appear beneath it is only relevant if the user has chosen to allow 'on-device site data' as the default value above.">
+-    Always delete site data from your device when you close Chromium
++    Always delete site data from your device when you close TL Browser
+   </message>
+ 
+   <!-- Privacy Guide -->
+   <message name="IDS_SETTINGS_PRIVACY_GUIDE_PROMO_BODY" desc="Body text of a card in the settings page that explains what the 'Privacy Guide' feature is.">
+-    Review key privacy and security controls in Chromium
++    Review key privacy and security controls in TL Browser
+   </message>
+   <message name="IDS_SETTINGS_PRIVACY_GUIDE_SAFE_BROWSING_CARD_STANDARD_PROTECTION_FEATURE_DESCRIPTION2" desc="A part of the feature description of the standard protection section of the safe browsing card in the 'Privacy Guide'.">
+-    Checks URLs with a list of unsafe sites stored in Chromium
++    Checks URLs with a list of unsafe sites stored in TL Browser
+   </message>
+   <message name="IDS_SETTINGS_PRIVACY_GUIDE_SAFE_BROWSING_CARD_STANDARD_PROTECTION_PRIVACY_DESCRIPTION1" desc="A part of the privacy description of the standard protection section of the safe browsing card in the 'Privacy Guide'.">
+-    If a site tries to steal your password, or when you download a harmful file, Chromium may also send URLs, including bits of page content, to Safe Browsing
++    If a site tries to steal your password, or when you download a harmful file, TL Browser may also send URLs, including bits of page content, to Safe Browsing
+   </message>
+   <message name="IDS_SETTINGS_PRIVACY_GUIDE_COMPLETION_CARD_WAA_SUB_LABEL" desc="Text of the Web and App Activity sublabel in the completion card of the 'Privacy Guide'.">
+-    Choose whether to include Chromium history for more personalized experiences in Google services
++    Choose whether to include TL Browser history for more personalized experiences in Google services
+   </message>
+   <message name="IDS_SETTINGS_PRIVACY_GUIDE_MSBB_FEATURE_DESCRIPTION3" desc="A part of the feature description of 'make searches and browsing better' in the 'Privacy Guide'.">
+-    If you also save your bookmarks in your Google Account, you can track product prices in Chromium and get notified when the price drops
++    If you also save your bookmarks in your Google Account, you can track product prices in TL Browser and get notified when the price drops
+   </message>
+   <message name="IDS_SETTINGS_PRIVACY_GUIDE_MSBB_PRIVACY_DESCRIPTION2" desc="A part of the privacy description of 'make searches and browsing better' in the 'Privacy Guide'.">
+-    If you also share Chromium usage reports, those reports include the URLs you visit
++    If you also share TL Browser usage reports, those reports include the URLs you visit
+   </message>
+ 
+ 
+   <!-- Safety check -->
+   <message name="IDS_SETTINGS_SAFETY_CHECK_UNUSED_SITE_PERMISSIONS_SETTING_SUBLABEL" desc="By default Chrome auto-revokes (disables) permissions (e.g. Camera, Location, etc.) for websites that were not visited for a while. This sublabel is for the toggle that allows users to switch off/on this functionality.">
+-    To protect your data, let Chromium remove permissions from sites you haven't visited recently. Doesn't stop notifications.
++    To protect your data, let TL Browser remove permissions from sites you haven't visited recently. Doesn't stop notifications.
+   </message>
+     <message name="IDS_SETTINGS_SAFETY_CHECK_UNUSED_SITE_PERMISSIONS_AND_NOTIFICATIONS_SETTING_SUBLABEL" desc="By default Chrome auto-revokes (disables) permissions (e.g. Camera, Location, etc.) for websites that were not visited for a while. This sublabel is for the toggle that allows users to switch off/on this functionality.">
+-    To protect your data, let Chromium remove permissions from sites you haven't visited recently.
++    To protect your data, let TL Browser remove permissions from sites you haven't visited recently.
+   </message>
+ 
+   <!-- Safe Browsing -->
+   <message name="IDS_SETTINGS_SAFEBROWSING_ENHANCED_BULLET_TWO" desc="Bullet point under the safe browsing enhanced protection mode">
+-    Keeps you safe on Chromium and may be used to improve your security in other Google apps when you are signed in
++    Keeps you safe on TL Browser and may be used to improve your security in other Google apps when you are signed in
+   </message>
+   <message name="IDS_SETTINGS_SAFEBROWSING_STANDARD_BULLET_TWO" desc="Bullet point under the safe browsing standard protection mode">
+-    Checks URLs with a list of unsafe sites stored in Chromium. If a site tries to steal your password, or when you download a harmful file, Chromium may also send URLs, including bits of page content, to Safe Browsing.
++    Checks URLs with a list of unsafe sites stored in TL Browser. If a site tries to steal your password, or when you download a harmful file, TL Browser may also send URLs, including bits of page content, to Safe Browsing.
+   </message>
+   <message name="IDS_SETTINGS_SAFEBROWSING_ENHANCED_WHEN_ON_BULLET_ONE" desc="Bullet point under the Safe Browsing enhanced protection mode section titled 'When on'">
+-    Warns you about dangerous sites, even ones Google didn't know about before, by analyzing more data from sites than standard protection. You can choose to skip Chromium warnings.
++    Warns you about dangerous sites, even ones Google didn't know about before, by analyzing more data from sites than standard protection. You can choose to skip TL Browser warnings.
+   </message>
+   <message name="IDS_SETTINGS_SAFEBROWSING_ENHANCED_LEARN_MORE_LABEL" desc="The text for a link to a help center article that gives more information about Safe Browsing.">
+-    Learn more about <ph name="BEGIN_LINK">&lt;a href="#" id="enhancedProtectionLearnMoreLink"&gt;</ph>how Chromium keeps your data private<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++    Learn more about <ph name="BEGIN_LINK">&lt;a href="#" id="enhancedProtectionLearnMoreLink"&gt;</ph>how TL Browser keeps your data private<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SECURE_DNS_DESCRIPTION" desc="Secondary, continued explanation of secure DNS in Privacy options">
+-    Make it harder for people with access to your internet traffic to see which sites you visit. Chromium uses a secure connection to look up a site's IP address in the DNS (Domain Name System).
++    Make it harder for people with access to your internet traffic to see which sites you visit. TL Browser uses a secure connection to look up a site's IP address in the DNS (Domain Name System).
+   </message>
+ 
+   <!-- People Page -->
+   <message name="IDS_SETTINGS_SYNC_DISCONNECT_DELETE_PROFILE_WARNING_WITH_COUNTS_SINGULAR" desc="Warning message displayed in the Sign out of Chrome dialog that indicates profile browsing data will be removed from the device.">
+-    This will delete 1 item from this device. To retrieve your data later, sign in to Chromium as <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>.
++    This will delete 1 item from this device. To retrieve your data later, sign in to TL Browser as <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>.
+   </message>
+   <message name="IDS_SETTINGS_SYNC_DISCONNECT_DELETE_PROFILE_WARNING_WITH_COUNTS_PLURAL" desc="Warning message displayed in the Sign out of Chrome dialog that indicates profile browsing data will be removed from the device.">
+-    This will delete <ph name="ITEMS_COUNT">$1<ex>66</ex></ph> items from this device. To retrieve your data later, sign in to Chromium as <ph name="USER_EMAIL">$2<ex>foo@example.com</ex></ph>.
++    This will delete <ph name="ITEMS_COUNT">$1<ex>66</ex></ph> items from this device. To retrieve your data later, sign in to TL Browser as <ph name="USER_EMAIL">$2<ex>foo@example.com</ex></ph>.
+   </message>
+   <message name="IDS_SETTINGS_SYNC_DISCONNECT_DELETE_PROFILE_WARNING_WITHOUT_COUNTS" desc="Warning message displayed in the Sign out of Chrome dialog that indicates profile browsing data will be removed from the device.">
+-    This will delete your browsing data from this device. To retrieve your data later, sign in to Chromium as <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>.
++    This will delete your browsing data from this device. To retrieve your data later, sign in to TL Browser as <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>.
+   </message>
+ <if expr="not is_chromeos">
+   <message name="IDS_SETTINGS_CUSTOMIZE_YOUR_CHROME_PROFILE" desc="Label of the link that takes you to the page to customize your chrome profile.">
+-    Customize your Chromium profile
++    Customize your TL Browser profile
+   </message>
+   <message name="IDS_SETTING_NAME_YOUR_PROFILE" desc="Title of the edit local profile name section on the manage profile page.">
+-    Name your Chromium profile
++    Name your TL Browser profile
+   </message>
+ </if>
+   <message name="IDS_SETTINGS_PEOPLE_SIGN_IN_PROMPT_SECONDARY_WITH_ACCOUNT" desc="The secondary text displayed to prompt users to enable sync for an account that is alredy present in Chromium.">
+-    Sync and personalize Chromium across your devices
++    Sync and personalize TL Browser across your devices
+   </message>
+   <message name="IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT" desc="The secondary text displayed to prompt users to enable sync for an account that is already present in Chromium.">
+-    To get your passwords and more on all your devices, sign in to Chromium
++    To get your passwords and more on all your devices, sign in to TL Browser
+   </message>
+   <message name="IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT_WITH_BOOKMARKS" desc="The secondary text displayed to prompt users to enable sync for an account that is already present in Chromium.">
+-    To get your passwords, bookmarks, and more on all your devices, sign in to Chromium
++    To get your passwords, bookmarks, and more on all your devices, sign in to TL Browser
+   </message>
+   <message name="IDS_SETTINGS_PEOPLE_ACCOUNT_AWARE_SIGNIN_ACCOUNT_ROW_TITLE" desc="The title of the avatar row shown to users who are signed in only to the web">
+-    Your Chromium
++    Your TL Browser
+   </message>
+ <if expr="is_chromeos">
+   <message name="IDS_SETTINGS_ACCOUNT_MANAGER_DESCRIPTION_V2" desc="Description of the Account Manager Settings page. Shown just below the title of the page.">
+-    You can manage your signed-in Google Accounts. Your Google Accounts are used for Chromium browser, Play Store, Gmail, and more. If you want to add an account for someone else, like a family member, add a new person to your <ph name="DEVICE_TYPE">$1<ex>Chromebook</ex></ph> instead. <ph name="LINK_BEGIN">&lt;a&gt;</ph>Learn more<ph name="LINK_END">&lt;/a&gt;</ph>
++    You can manage your signed-in Google Accounts. Your Google Accounts are used for TL Browser browser, Play Store, Gmail, and more. If you want to add an account for someone else, like a family member, add a new person to your <ph name="DEVICE_TYPE">$1<ex>Chromebook</ex></ph> instead. <ph name="LINK_BEGIN">&lt;a&gt;</ph>Learn more<ph name="LINK_END">&lt;/a&gt;</ph>
+   </message>
+ </if>
+   <message name="IDS_SETTINGS_SIGNIN_CHROME_SIGNIN_OPTIONS_TITLE" desc="Title of the settings that controls whether a user gets signed in to Chromium when signing in to Google Services.">
+-    Sign in to Chromium when you sign in to other Google services
++    Sign in to TL Browser when you sign in to other Google services
+   </message>
+   <message name="IDS_SETTINGS_SIGNIN_CHROME_SIGNIN_OPTIONS_DESC" desc="Description of the settings that controls whether a user gets signed in to Chromium when signing in to Google Services.">
+-    When signing into Google services like Gmail or Youtube with <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>, you can automatically sign in to Chromium with the same account
++    When signing into Google services like Gmail or Youtube with <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>, you can automatically sign in to TL Browser with the same account
+   </message>
+   <message name="IDS_SETTINGS_PEOPLE_SIGNIN_SECTION_SIGNED_OUT_TITLE" desc="The text displayed to prompt users to sign in to Chromium. Shown on top of the account card in the people settings page when the user is signed out.">
+-    Make Chromium your own
++    Make TL Browser your own
+   </message>
+ 
+   <!-- Sync Page / Account Settings Page -->
+   <message name="IDS_SETTINGS_SYNC_DATA_ENCRYPTED_TEXT" desc="Text alerting the user that synced data is encrypted.">
+-    For added security, Chromium will encrypt your data.
++    For added security, TL Browser will encrypt your data.
+   </message>
+   <message name="IDS_SETTINGS_SYNC_DISCONNECT_TITLE" desc="The title of the dialog to stop syncing and sign out.">
+-    Sign out of Chromium?
++    Sign out of TL Browser?
+   </message>
+   <message name="IDS_SETTINGS_SUGGEST_PREF_DESC" desc="The description of the checkbox to enable/disable sending omnibox input to the user's default search engine to get additional suggestions.">
+-    When you type in the address bar or search box, Chromium sends what you type to your default search engine to get better suggestions. This is off in Incognito.
++    When you type in the address bar or search box, TL Browser sends what you type to your default search engine to get better suggestions. This is off in Incognito.
+   </message>
+   <message name="IDS_SETTINGS_SEARCH_AGGREGATOR_PREF_DESC" desc="The description of the 'Show suggestions and results from your organization' checkbox, which enables/disables sending omnibox input to the user's organization's search aggregator to get additional suggestions. Note that this setting is controlled by enterprise policy and, while a checkbox is shown, it is always enabled and cannot be disabled.">
+-    When you type in the address bar or search box, Chromium sends what you type to your organization's search, AI, and agent tools to get suggestions.
++    When you type in the address bar or search box, TL Browser sends what you type to your organization's search, AI, and agent tools to get suggestions.
+   </message>
+   <message name="IDS_SETTINGS_PERSONALIZE_GOOGLE_SERVICES_DESC" desc="This is the subtitle of a setting that directs users to other settings where they can control how Chrome history can be used to personalize other Google services. This subtitle appears in Chrome's Advanced Sync settings, after the 'Control how browsing history is used with your other data across Google services' string. The 'Web &#38; App Activity' text should match the branded term in Glossary Manager: https://localization.google.com/glossary/termset?gid=27517723&#38;tsid=77d3b75.">
+-    To get personalization, include Chromium in Web &#38; App Activity
++    To get personalization, include TL Browser in Web &#38; App Activity
+   </message>
+   <message name="IDS_SETTINGS_PERSONALIZE_GOOGLE_SERVICES_DESC_WITH_LINKED_SERVICES" desc="This is the subtitle of a setting that directs users to other settings where they can control how Chrome history can be used to personalize other Google services. This subtitle appears in Chrome's Advanced Sync settings, after the 'Control how browsing history is used with your other data across Google services' string. The 'Web &#38; App Activity' text should match the branded term in Glossary Manager: https://localization.google.com/glossary/termset?gid=27517723&#38;tsid=77d3b75. The 'linked Google services' text should match the branded term in Glossary Manager: https://localization.google.com/glossary/termset?gid=27517723&#38;tsid=517bace2.">
+-    To get personalization and other features, include Chromium in Web &#38; App Activity and linked Google services
++    To get personalization and other features, include TL Browser in Web &#38; App Activity and linked Google services
+   </message>
+   <message name="IDS_SETTINGS_PERSONALIZE_GOOGLE_SERVICES_LINKED_SERVICES_DESC" desc="This is the subtitle of a setting that links to 'Linked Google services' in the Google Account's Data &#38; privacy settings. This subtitle appears in Chrome's Advanced Sync settings and is after the 'Linked Google services' string.">
+-    Link Chromium and other Google services for personalization and other purposes
++    Link TL Browser and other Google services for personalization and other purposes
+   </message>
+     <message name="IDS_SETTINGS_ERROR_PASSPHRASE_USER_ERROR_DESCRIPTION" desc="Subtitle of settings page that indicates user must re-enter their sync password.">
+-    To use and save Chromium data in your Google Account, enter your passphrase
++    To use and save TL Browser data in your Google Account, enter your passphrase
+   </message>
+   <message name="IDS_SETTINGS_ERROR_TRUSTED_VAULT_USER_ERROR_DESCRIPTION" desc="Error description of the sync/signin error header of the settings page.">
+-    To use and save Chromium data in your Google Account, verify it's you
++    To use and save TL Browser data in your Google Account, verify it's you
+   </message>
+     <message name="IDS_SETTINGS_ERROR_UPGRADE_CLIENT_USER_ERROR_DESCRIPTION" desc="Error message to resolve sync protocol error for out-of-date client.">
+-    To use and save Chromium data in your Google Account, update Chromium
++    To use and save TL Browser data in your Google Account, update TL Browser
+   </message>
+   <message name="IDS_SETTINGS_PENDING_STATE_DESCRIPTION" desc="Subtitle of settings page that indicates user is in pending state and should sign in.">
+-    Verify it's you to use and save Chromium data in your account, <ph name="ACCOUNT_EMAIL">$1<ex>elisa.beckett@gmail.com</ex></ph>
++    Verify it's you to use and save TL Browser data in your account, <ph name="ACCOUNT_EMAIL">$1<ex>elisa.beckett@gmail.com</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_ERROR_PASSPHRASE_USER_ERROR_DESCRIPTION_WITH_EMAIL" desc="Subtitle of settings page that indicates user must re-enter their sync password.">
+-    Enter your passphrase to use and save Chromium data in your account, <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>
++    Enter your passphrase to use and save TL Browser data in your account, <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>
+   </message>
+   <message name="IDS_SETTINGS_SIGN_OUT" desc="The text label of the Sign out of Chrome button in the settings page.">
+-    Sign out of Chromium
++    Sign out of TL Browser
+   </message>
+   <message name="IDS_SETTINGS_ACCOUNT_DATA_DASHBOARD" desc="This string is found in the Account settings page in Chromium settings to let a user manage the Chromium data that they've saved in their Google Account. It is important that it is consistent with the destination's title 'Chrome data in your account' (except using 'Chromium' instead of 'Chrome') (TC ID 2983573066282140756).">
+-    Chromium data in your account
++    TL Browser data in your account
+   </message>
+   <message name="IDS_SETTINGS_ENCRYPT_ACCOUNT_DATA_WITH_PASSPHRASE_LABEL" desc="Label for the radio button which, when selected, causes synced settings to be encrypted with a user-provided password.">
+-    Use your <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>own passphrase<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph> to encrypt all the Chromium data in your Google Account. Payment methods and addresses from Google Pay won’t be encrypted. Browsing history from Chromium won’t sync.
++    Use your <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>own passphrase<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph> to encrypt all the TL Browser data in your Google Account. Payment methods and addresses from Google Pay won’t be encrypted. Browsing history from TL Browser won’t sync.
+   </message>
+   <message name="IDS_SETTINGS_ENCRYPT_ACCOUNT_DATA_WITH_PASSPHRASE_EXPLANATION_TEXT" desc="Message shown when explicit passphrase is selected.">
+-    Only someone with your passphrase can read your encrypted data. The passphrase is not sent to or stored by Google. If you forget your passphrase or want to change this setting, you’ll need to <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>delete the Chromium data in your account<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>.
++    Only someone with your passphrase can read your encrypted data. The passphrase is not sent to or stored by Google. If you forget your passphrase or want to change this setting, you’ll need to <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>delete the TL Browser data in your account<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>.
+   </message>
+   <message name="IDS_SETTINGS_PASSPHRASE_RESET_HINT_ACCOUNT_DATA_ENCRYPTION" desc="Informs user how to change their encryption setting.">
+-    If you forgot your passphrase or want to change this setting, <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>delete the Chromium data in your account<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
++    If you forgot your passphrase or want to change this setting, <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>delete the TL Browser data in your account<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>
+   </message>
+ 
+   <!-- Performance Page -->
+   <message name="IDS_SETTINGS_PERFORMANCE_MEMORY_SAVER_MODE_SETTING_DESCRIPTION" desc="Description for the memory saver mode setting">
+-    Chromium frees up memory from inactive tabs. This gives active tabs and other apps more computer resources and keeps Chromium fast. Your inactive tabs automatically become active again when you go back to them. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" id="learn-more" aria-description="$2"&gt;</ph>Learn more about Memory Saver<ph name="END_LINK">&lt;/a&gt;</ph>
++    TL Browser frees up memory from inactive tabs. This gives active tabs and other apps more computer resources and keeps TL Browser fast. Your inactive tabs automatically become active again when you go back to them. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" id="learn-more" aria-description="$2"&gt;</ph>Learn more about Memory Saver<ph name="END_LINK">&lt;/a&gt;</ph>
+   </message>
+   <message name="IDS_SETTINGS_PERFORMANCE_BATTERY_SAVER_MODE_SETTING_DESCRIPTION" desc="Description for the energy saver mode setting">
+-    Chromium conserves battery power by limiting background activity and visual effects, such as smooth scrolling and video frame rates. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" id="learn-more" aria-description="$2"&gt;</ph>Learn more about Energy Saver<ph name="END_LINK">&lt;/a&gt;</ph>
++    TL Browser conserves battery power by limiting background activity and visual effects, such as smooth scrolling and video frame rates. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" id="learn-more" aria-description="$2"&gt;</ph>Learn more about Energy Saver<ph name="END_LINK">&lt;/a&gt;</ph>
+   </message>
+   <message name="IDS_SETTINGS_PERFORMANCE_PRELOAD_TOGGLE_SUMMARY" desc="Summary for the preload pages setting">
+-    Chromium preloads pages which makes browsing and searching faster. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" id="learn-more" aria-description="$2"&gt;</ph>Learn more about preload pages<ph name="END_LINK">&lt;/a&gt;</ph>
++    TL Browser preloads pages which makes browsing and searching faster. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" id="learn-more" aria-description="$2"&gt;</ph>Learn more about preload pages<ph name="END_LINK">&lt;/a&gt;</ph>
+   </message>
+ 
+   <!-- Languages Page -->
+   <if expr="is_win">
+     <message name="IDS_SETTINGS_LANGUAGES_IS_DISPLAYED_IN_THIS_LANGUAGE" desc="The label for a language that is currently used as the UI display language.">
+-      This language is used to display menus, settings, alerts, and other text in Chromium
++      This language is used to display menus, settings, alerts, and other text in TL Browser
+     </message>
+     <message name="IDS_SETTINGS_LANGUAGES_DISPLAY_IN_THIS_LANGUAGE" desc="The label used for a button that changes the UI language.">
+-      Display Chromium in this language
++      Display TL Browser in this language
+     </message>
+   </if>
+ 
+   <!-- System Page -->
+   <if expr="not is_chromeos">
+     <message name="IDS_SETTINGS_SYSTEM_BACKGROUND_APPS_LABEL" desc="Label for the checkbox to allow apps to run in the background, when Chrome is closed.">
+-      Continue running background apps when Chromium is closed
++      Continue running background apps when TL Browser is closed
+     </message>
+     <if expr="is_win">
+       <message name="IDS_SETTINGS_SYSTEM_ISOLATION_STATE_LABEL" desc="Label for the Enable process isolation toggle.">
+-        Isolate Chromium from other apps
++        Isolate TL Browser from other apps
+       </message>
+       <message name="IDS_SETTINGS_SYSTEM_ISOLATION_STATE_SUBLABEL" desc="Sublabel for the Enable process isolation toggle.">
+-        Protects Chromium's memory from other applications on your computer.
++        Protects TL Browser's memory from other applications on your computer.
+       </message>
+     </if>
+   </if>
+ 
+   <!-- Reset Page -->
+   <message name="IDS_SETTINGS_RESET_PROFILE_FEEDBACK" desc="Feedback label in the Reset Profile Settings dialog">
+-    Help make Chromium better by reporting the <ph name="BEGIN_LINK">&lt;a is="action-link" target="_blank"&gt;</ph>current settings<ph name="END_LINK">&lt;/a&gt;</ph>
++    Help make TL Browser better by reporting the <ph name="BEGIN_LINK">&lt;a is="action-link" target="_blank"&gt;</ph>current settings<ph name="END_LINK">&lt;/a&gt;</ph>
+   </message>
+ 
+   <!-- Safety Hub -->
+   <message name="IDS_SETTINGS_SAFETY_HUB_ENTRY_POINT_NOTHING_TO_DO" desc="This text describes what Safety Hub does (regularly checking whether Chromium settings are safe) and indicates whether the user should take action. This text is shown when Safety Hub has not identified any issues at this time. There is nothing to do for the user. As future checks of Safety Hub may identify issues, this state may change. This text is shown on a card in privacy settings next to a button that leads to Safety Hub.">
+-    Chromium regularly checks to make sure your browser has the safest settings. We'll let you know if anything needs your review.
++    TL Browser regularly checks to make sure your browser has the safest settings. We'll let you know if anything needs your review.
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_ENTRY_POINT_HEADER" desc="Title of a row in Chrome's privacy settings (chrome://settings/privacy) explaining that Chrome recommends for the user to take action to improve their safety. Next to this text there is a button labeled 'Go to SafetyHub' that will take users to a dedicated page where users can take action.">
+-    Chromium found some safety recommendations for your review
++    TL Browser found some safety recommendations for your review
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_EMPTY_STATE_MODULE_SUBHEADER" desc="The header of the 'Empty State Module' in the Safety Hub page. The 'Empty State Module' is visible if there is no safety recommendation.">
+-    Chromium will let you know if anything needs your review
++    TL Browser will let you know if anything needs your review
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_MODULE_UPPERCASE_NAME" desc="The entry point shown on the screenshot leads to Safety Check settings page (chrome://settings/safetyCheck) when at least on of the SC modules have recommendations. The subheader of the entry point lists the modules with recommendations. This string is the upper case version (i.e. version that comes first in the sentence) for the name of Chromium update module.">
+-    Chromium update
++    TL Browser update
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_MODULE_LOWERCASE_NAME" desc="The entry point shown on the screenshot leads to Safety Check settings page (chrome://settings/safetyCheck) when at least on of the SC modules have recommendations. The subheader of the entry point lists the modules with recommendations. This string is the lower case version (i.e. version that comes in the middle of the sentence) for the name of Chromium update module.">
+-    Chromium update
++    TL Browser update
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_PASSWORD_CHECK_SUBHEADER_NO_PASSWORDS" desc="This text explains that passwords saved in Chrome are automatically checked for issues (e.g. password is leaked or weak) by SafetyHub. However the user does not have any passwords stored in Chrome, therefore the feature does not operate. This text is shown as a subtitle of the passwords card of SafetyHub. It sits below the title 'No saved passwords'.">
+-    Chromium can check your passwords when you save them
++    TL Browser can check your passwords when you save them
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_USER_EDU_MODULE_HEADER" desc="The header of the 'User Education Module' in the Safety Hub page. The 'User Education Module' is visible if there is no safety recommendation and gives information about some Chrome features.">
+-    Learn how Chromium keeps you safe
++    Learn how TL Browser keeps you safe
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_USER_EDU_DATA_HEADER" desc="The header of the first item in the 'User Education Module' in the Safety Hub page. This item explains how Chrome's tools help user to keep their data safe.">
+-    Chromium's safety tools
++    TL Browser's safety tools
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_USER_EDU_DATA_SUBHEADER" desc="The subheader of the first item in the 'User Education Module' in the Safety Hub page. This item explains how Chrome's tools help user to keep their data safe.">
+-    With <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank"&gt;</ph>tools from Chromium<ph name="END_LINK">&lt;/a&gt;</ph>, you can browse safely and stay in control
++    With <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank"&gt;</ph>tools from TL Browser<ph name="END_LINK">&lt;/a&gt;</ph>, you can browse safely and stay in control
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_USER_EDU_INCOGNITO_HEADER" desc="The header of the second item in the 'User Education Module' in the Safety Hub page. This item explains Incognito mode.">
+-    Chromium Incognito
++    TL Browser Incognito
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_USER_EDU_SAFE_BROWSING_SUBHEADER" desc="The header of the second item in the 'User Education Module' in the Safety Hub page. This item explains Safe Browsing.">
+-    <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank"&gt;</ph>Chromium warns you<ph name="END_LINK">&lt;/a&gt;</ph> about unsafe sites and downloads
++    <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank"&gt;</ph>TL Browser warns you<ph name="END_LINK">&lt;/a&gt;</ph> about unsafe sites and downloads
+   </message>
+   <if expr="not is_chromeos">
+     <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_CARD_HEADER_RESTART" desc="Safety Hub settings page (chrome://settings/safetyHub) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This title of the card is shown when Chrome is not up to date but there is an update available and the user needs to restart their browser to finish the update. Shown above the subtitle 'Relaunch to finish update. Your tabs will reopen'.">
+-      Chromium is out of date
++      TL Browser is out of date
+     </message>
+     <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_CARD_HEADER_UPDATED" desc="Safety Hub settings page (chrome://settings/safetyHub) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This title of the card is shown when Chrome is up to date and the user does not need to take any action. Shown above the subtitle that is the Chrome version.">
+-      Chromium is up to date
++      TL Browser is up to date
+     </message>
+   </if>
+   <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_NAVIGATION_ARIA_LABEL" desc="Safety Check settings page (chrome://settings/safetyCheck) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This string is for the accesibility label for the card to call out where to navigation will happen (chrome://settings/help) if the card is clicked.">
+-    Go to About Chromium page
++    Go to About TL Browser page
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_RELAUNCH_ARIA_LABEL" desc="Safety Check settings page (chrome://settings/safetyCheck) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This string is for the accesibility label for the card to call out the click on card will result restarting the browser.">
+-    Relaunch Chromium
++    Relaunch TL Browser
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_UNUSED_SITE_PERMISSIONS_REMOVED_ONE_PERMISSION_LABEL" desc="'Revoked Permissions' shows the revoked permissions of unused websites. This text describes which permission was removed from an unused site and is shown if there is exactly one permission.">
+-    You haven't visited recently. Chromium removed <ph name="PERMISSION">$1<ex>location</ex></ph>.
++    You haven't visited recently. TL Browser removed <ph name="PERMISSION">$1<ex>location</ex></ph>.
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_UNUSED_SITE_PERMISSIONS_REMOVED_TWO_PERMISSIONS_LABEL" desc="'Revoked Permissions' shows the revoked permissions of unused websites. This text describes which permissions were removed from an unused site and is shown if there are exactly two permissions.">
+-    You haven't visited recently. Chromium removed <ph name="PERMISSION_1">$1<ex>location</ex></ph>, <ph name="PERMISSION_2">$2<ex>notifications</ex></ph>.
++    You haven't visited recently. TL Browser removed <ph name="PERMISSION_1">$1<ex>location</ex></ph>, <ph name="PERMISSION_2">$2<ex>notifications</ex></ph>.
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_UNUSED_SITE_PERMISSIONS_REMOVED_THREE_PERMISSIONS_LABEL" desc="'Revoked Permissions' shows the revoked permissions of unused websites. This text describes which permissions were removed from an unused site and is shown if there are exactly three permissions.">
+-    You haven't visited recently. Chromium removed <ph name="PERMISSION_1">$1<ex>location</ex></ph>, <ph name="PERMISSION_2">$2<ex>notifications</ex></ph>, <ph name="PERMISSION_3">$3<ex>camera</ex></ph>.
++    You haven't visited recently. TL Browser removed <ph name="PERMISSION_1">$1<ex>location</ex></ph>, <ph name="PERMISSION_2">$2<ex>notifications</ex></ph>, <ph name="PERMISSION_3">$3<ex>camera</ex></ph>.
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_UNUSED_SITE_PERMISSIONS_REMOVED_FOUR_OR_MORE_PERMISSIONS_LABEL" desc="'Revoked Permissions' shows the revoked permissions of unused websites. This text describes which permissions were removed from an unused site and is shown if there are four or more permissions. The number indicates the count of permisions that are not shown explicitly. The number is always two or larger.">
+-    You haven't visited recently. Chromium removed <ph name="PERMISSION_1">$1<ex>location</ex></ph>, <ph name="PERMISSION_2">$2<ex>notifications</ex></ph>, and <ph name="COUNT">$3<ex>2</ex></ph> more.
++    You haven't visited recently. TL Browser removed <ph name="PERMISSION_1">$1<ex>location</ex></ph>, <ph name="PERMISSION_2">$2<ex>notifications</ex></ph>, and <ph name="COUNT">$3<ex>2</ex></ph> more.
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_ABUSIVE_NOTIFICATION_PERMISSIONS_SETTING_SUBLABEL" desc="'Revoked Permissions' module shows the revoked permissions of websites. This text describes that abusive notification permissions were removed.">
+-    Dangerous site. Chromium removed notifications.
++    Dangerous site. TL Browser removed notifications.
+   </message>
+ 
+   <!-- Secure connections -->
+   <message name="IDS_SETTINGS_SECURE_CONNECTIONS_SECTION_DESCRIPTION" desc="Description for the Secure Connections section in Security settings, explaining the baseline behavior of the browser even if the 'Always use secure connections' toggle is disabled.">
+-    Chromium upgrades insecure connections to HTTPS automatically when possible
++    TL Browser upgrades insecure connections to HTTPS automatically when possible
+   </message>
+   <message name="IDS_SETTINGS_HTTPS_FIRST_MODE_SUBTITLE" desc="Subtitle for HTTPS-First Mode section in Security settings">
+-    Chromium will try to upgrade navigations to HTTPS
++    TL Browser will try to upgrade navigations to HTTPS
+   </message>
+   <message name="IDS_SETTINGS_HTTPS_FIRST_MODE_ENABLED_FULL_SUBLABEL" desc="Sublabel for radio button to fully enable HTTPS-First Mode">
+-    Chromium will warn you before loading any site using an insecure connection
++    TL Browser will warn you before loading any site using an insecure connection
+   </message>
+   <message name="IDS_SETTINGS_HTTPS_FIRST_MODE_ENABLED_INCOGNITO_SUBLABEL" desc="Sublabel for radio button to enable HTTPS-First Mode in Incognito">
+-    When browsing in Incognito mode, Chromium will warn you before loading a site using an insecure connection
++    When browsing in Incognito mode, TL Browser will warn you before loading a site using an insecure connection
+   </message>
+   <message name="IDS_SETTINGS_HTTPS_FIRST_MODE_DISABLED_SUBLABEL" desc="Sublabel for radio button to disable HTTPS-First Mode">
+-    When HTTPS isn't available, Chromium will use an insecure connection without warning you
++    When HTTPS isn't available, TL Browser will use an insecure connection without warning you
+   </message>
+   <!-- Skills Settings Page -->
+   <message name="IDS_SETTINGS_SKILLS_SETTING_LABEL" desc="Label for the Skills setting entry point in Settings > AI page.">
+-    Skills in Chromium
++    Skills in TL Browser
+   </message>
+   <message name="IDS_SETTINGS_SKILLS_TOGGLE_LABEL" desc="Label for the toggle button on the Skills settings subpage.">
+-    Enable Skills in Chromium
++    Enable Skills in TL Browser
+   </message>
+   <message name="IDS_SETTINGS_SYNC_SKILLS_SEPARATE_INFORMATION" desc="Info text on the Sync page explaining that skills are managed separately from sync.">
+-    AI innovations like skills are saved to your Google Account and managed separately from Chromium sync
++    AI innovations like skills are saved to your Google Account and managed separately from TL Browser sync
+   </message>
+   <message name="IDS_SETTINGS_SKILLS_WHEN_ON_BULLET_TWO" desc="Second bullet point under the 'When on' column in the Skills settings page.">
+-    Use them alongside other Gemini features in Chromium
++    Use them alongside other Gemini features in TL Browser
+   </message>
+   <!-- Dictation Settings Page -->
+   <!-- TODO(b/510738735): Make these translatable when finalized. -->
+@@ -444,25 +444,25 @@
+     Dictation
+   </message>
+   <message name="IDS_SETTINGS_DICTATION_SETTING_SUBLABEL" translateable="false" desc="Sublabel for the Dictation setting entry point in Settings > AI page.">
+-    Chromium uses your microphone to capture your voice and fill in text fields with cleaned up content
++    TL Browser uses your microphone to capture your voice and fill in text fields with cleaned up content
+   </message>
+   <message name="IDS_SETTINGS_DICTATION_SHORTCUT_SUBLABEL" translateable="false" desc="Sublabel for the keyboard shortcut setting in Dictation settings page.">
+     Open Dictation with a keyboard shortcut
+   </message>
+   <!-- Appearance Page -->
+   <message name="IDS_SETTINGS_SIDE_PANEL_ALIGNMENT_CONTEXTUAL_TASKS_IN_CHROME" desc="Label for configuring Google Search side panel alignment.">
+-    Google Search in Chromium
++    Google Search in TL Browser
+   </message>
+ 
+   <!-- On-device AI Settings Page -->
+   <message name="IDS_SETTINGS_SYSTEM_FEATURE_ON_DEVICE_AI_ENABLED_SUB_LABEL" desc="This string describes what turning off the toggle implies.">
+-    To power features like scam detection, Chromium can use AI models that run directly on your device. When this is off, these features might not work. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" aria-description="$2"&gt;</ph>Learn more about on-device AI<ph name="END_LINK">&lt;/a&gt;</ph>
++    To power features like scam detection, TL Browser can use AI models that run directly on your device. When this is off, these features might not work. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" aria-description="$2"&gt;</ph>Learn more about on-device AI<ph name="END_LINK">&lt;/a&gt;</ph>
+   </message>
+   <!-- TODO(crbug.com/573643364): Make these translatable when finalized. -->
+   <message name="IDS_SETTINGS_ON_DEVICE_AI_ROW_SUB_LABEL" translateable="false" desc="Sublabel for the On-device AI entry point row in Settings > AI page.">
+-    To power features like scam detection, Chromium can use AI models that run directly on your device
++    To power features like scam detection, TL Browser can use AI models that run directly on your device
+   </message>
+   <message name="IDS_SETTINGS_ON_DEVICE_AI_CAPABILITIES_LABEL" translateable="false" desc="Label for the global toggle in the On-device AI settings subpage.">
+-    On-device AI capabilities in Chromium
++    On-device AI capabilities in TL Browser
+   </message>
+ </grit-part>
+diff --git a/chrome/browser/crb_containers/crb_i18n.h b/chrome/browser/crb_containers/crb_i18n.h
+new file mode 100644
+index 0000000000..89eb2ed7b5
+--- /dev/null
++++ b/chrome/browser/crb_containers/crb_i18n.h
+@@ -0,0 +1,466 @@
++// Copyright 2026 TL Browser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CRB_CONTAINERS_CRB_I18N_H_
++#define CHROME_BROWSER_CRB_CONTAINERS_CRB_I18N_H_
++
++namespace crb_containers {
++
++// Lightweight client-side English (en) dictionary injected into CRBrowser WebUIs.
++// Exits immediately when the browser UI locale is Vietnamese (default).
++inline constexpr char kCrbEnI18nJs[] = R"JS(
++(() => {
++  const lang = (navigator.language || "").toLowerCase();
++  if (!lang.startsWith("en")) return;
++  document.documentElement.lang = "en";
++
++  const MAP = {
++    // Common
++    "Trang chủ": "Home",
++    "Quản lý phiên": "Session Manager",
++    "Quản lý Proxy": "Proxy Manager",
++    "Quản lý Cookie": "Cookie Manager",
++    "Quản lý Cookie theo phiên": "Per-Session Cookie Manager",
++    "Quản lý bộ nhớ": "Memory Manager",
++    "Quản lý bộ nhớ & tab": "Memory & Tab Manager",
++    "Quản lý tải xuống": "Download Manager",
++    "Tài khoản & Đồng bộ": "Account & Sync",
++    "Điều khiển & MCP": "Control & MCP",
++    "Quyền riêng tư": "Privacy",
++    "Quyền riêng tư & Tiện ích": "Privacy & Utilities",
++    "Thanh bên": "Sidebar",
++    "Thanh bên phải": "Right Sidebar",
++    "Tiện ích mở rộng": "Extensions",
++    "Đồng bộ": "Sync",
++    "Phiên": "Sessions",
++    "Cookie": "Cookies",
++    "Bộ nhớ": "Memory",
++    "Tải xuống": "Downloads",
++    "Tải xuống đa luồng": "Multi-thread Downloads",
++    "Lưu": "Save",
++    "Lưu thay đổi": "Save changes",
++    "Hủy": "Cancel",
++    "Đóng": "Close",
++    "Xóa": "Delete",
++    "Xóa hết": "Clear all",
++    "Gỡ": "Remove",
++    "Thêm": "Add",
++    "Làm mới": "Refresh",
++    "Sao chép": "Copy",
++    "Đã chép": "Copied",
++    "Áp dụng": "Apply",
++    "Mặc định": "Default",
++    "Tất cả": "All",
++    "Chi tiết": "Details",
++    "Thử lại": "Retry",
++    "Tìm": "Search",
++    "Hiện": "Show",
++    "Ẩn": "Hide",
++    "Lên": "Up",
++    "Xuống": "Down",
++    "Tùy chọn": "Options",
++    "Cài đặt": "Settings",
++    "Hoạt động": "Active",
++    "Đang tắt": "Off",
++    "Đang bật": "On",
++    "Lỗi": "Error",
++    "Lỗi kết nối": "Connection error",
++    "Hoàn tất": "Completed",
++    "Tạm dừng": "Paused",
++    "Đang tải": "Downloading",
++    "Đang tải...": "Loading...",
++    "Đang đo...": "Probing...",
++    "Đang chạy": "Running",
++    "Đã dừng": "Stopped",
++    "Chưa chạy": "Idle",
++    "Chưa đo": "Not checked",
++    "Chưa kiểm tra": "Not checked",
++    "Khác": "Other",
++    "Mở ↗": "Open ↗",
++    "Sửa ↗": "Edit ↗",
++    "Mở tab mới": "Open new tab",
++    "Mở thư mục": "Open folder",
++    "Mở tệp": "Open file",
++    "Tải lại": "Reload",
++    "Tải tiếp": "Resume",
++    "Tải trực tiếp": "Direct download",
++    "Tạm dừng / Lỗi": "Paused / Error",
++    "Tốc độ tổng": "Total speed",
++    "Tất cả tác vụ": "All tasks",
++    "Dấu trang": "Bookmarks",
++    "Quy tắc": "Rules",
++    "Kịch bản": "Workflows",
++    "Ngoại lệ": "Exceptions",
++    "Chính": "Main",
++    "Phiên chính": "Default profile",
++    "Đã ghim": "Pinned",
++    "Bỏ ghim": "Unpin",
++    "Ghim lên đầu": "Pin to top",
++    "luôn bật": "always on",
++    "Gỡ cài đặt": "Uninstall",
++    "Quyền & Chi tiết": "Permissions & Details",
++    "Mở quản lý tiện ích đầy đủ": "Open full extensions page",
++    "Mở trang quản lý tiện ích": "Open extensions page",
++    "Bật/tắt tất cả": "Toggle all",
++    "Tìm tiện ích...": "Search extensions...",
++    "Không tìm thấy tiện ích phù hợp.": "No matching extensions found.",
++
++    // Home
++    "Xin chào": "Welcome",
++    "Chào buổi sáng": "Good morning",
++    "Chào buổi trưa": "Good afternoon",
++    "Chào buổi chiều": "Good afternoon",
++    "Chào buổi tối": "Good evening",
++    "Tìm kiếm hoặc nhập địa chỉ web...": "Search or enter a web address...",
++    "Tìm kiếm trên Google hoặc nhập địa chỉ web...": "Search Google or enter a web address...",
++    "Lối tắt": "Shortcuts",
++    "Truy cập nhanh": "Quick access",
++    "Thêm lối tắt": "Add shortcut",
++    "Địa chỉ trang web": "Website URL",
++    "Tên hiển thị": "Display name",
++    "Bỏ trống để tự động lấy": "Leave blank to fetch automatically",
++    "Lưu lối tắt": "Save shortcut",
++    "Thông tin liên hệ": "Contact",
++
++    // Sessions
++    "Studio ↗": "Studio ↗",
++    "Danh sách phiên": "Session list",
++    "Chỉ web này": "This site only",
++    "+ Tạo phiên": "+ New session",
++    "Tìm phiên đăng nhập...": "Search sessions...",
++    "Ngày tạo": "Created date",
++    "Tên A-Z": "Name A-Z",
++    "Số tab": "Open tabs",
++    "Số tab đang mở": "Open tabs",
++    "Thứ tự": "Order",
++    "Tạo phiên": "Create session",
++    "Tạo phiên đăng nhập": "Create session",
++    "Chỉnh sửa phiên": "Edit session",
++    "Tên phiên": "Session name",
++    "Tên phiên đăng nhập": "Session name",
++    "Màu sắc": "Color",
++    "Ký hiệu tiêu đề tab ·": "Tab title icon ·",
++    "Chọn emoji khác": "Pick another emoji",
++    "Nhập / dán emoji bất kỳ (hoặc nhấn Win + .)": "Type or paste any emoji (or press Win + .)",
++    "Proxy riêng (tùy chọn)": "Dedicated proxy (optional)",
++    "Gỡ proxy": "Remove proxy",
++    "Sẽ gỡ proxy sau khi lưu thay đổi.": "Proxy will be removed when saved.",
++    "Phiên tạm": "Temporary session",
++    "Phiên tạm (tự xóa khi đóng hết tab)": "Temporary session (auto-delete when all tabs close)",
++    "Thông tin phiên": "Session info",
++    "Xóa phiên": "Delete session",
++    "Xóa dữ liệu phiên": "Clear session data",
++    "Không tìm thấy phiên phù hợp.": "No matching sessions found.",
++    "Tự động hóa phiên": "Session automation",
++    "Chạy chuỗi thao tác trực tiếp trên từng tab phiên.": "Run automated steps directly inside each session tab.",
++    "Mở Studio ↗": "Open Studio ↗",
++    "Mở Studio toàn màn hình": "Open full-screen Studio",
++    "+ Tạo": "+ Create",
++    "Tạo kịch bản nhanh": "Quick create workflow",
++    "Kịch bản mới": "New workflow",
++    "Tên kịch bản": "Workflow name",
++    "Tên kịch bản tự động...": "Workflow name...",
++    "URL mở đầu": "Start URL",
++    "Chạy trên phiên": "Run in session",
++    "Tạo & mở Studio": "Create & open Studio",
++    "Lưu kịch bản": "Save workflow",
++    "Danh sách kịch bản": "Workflows",
++    "Nhật ký chạy": "Run log",
++    "Chưa có kịch bản nào.": "No workflows yet.",
++    "▶ Chạy": "▶ Run",
++    "▶ Chạy kịch bản": "▶ Run workflow",
++    "■ Dừng": "■ Stop",
++    "Tự động chọn đúng phiên khi mở một tên miền hoặc hỏi trước khi mở.": "Automatically open matching domains in a session or ask before opening.",
++    "Tự mở vào phiên": "Auto-open in session",
++    "Luôn hỏi phiên": "Always ask",
++    "Thêm quy tắc": "Add rule",
++    "Phím tắt nhanh": "Keyboard shortcut",
++    "Hiện emoji trên tiêu đề tab": "Show emoji in tab title",
++    "Thêm emoji trước tiêu đề tab": "Prefix tab titles with emoji",
++    "Vạch màu trên tab": "Color accent on tab",
++    "Đánh dấu màu nhận diện từng tab phiên": "Highlight session tabs with color bar",
++    "Chip nhận diện trên thanh địa chỉ": "Identity chip in address bar",
++    "Hiện tên hồ sơ, phiên và proxy bên trái URL": "Show profile, session and proxy left of URL",
++    "Khôi phục phiên khi mở lại": "Restore sessions on startup",
++    "Giữ lại các tab phiên đã mở": "Keep previously open session tabs",
++    "Chế độ nghiêm ngặt": "Strict isolation",
++    "Tách chặt điều hướng giữa các phiên": "Strictly isolate navigation between sessions",
++    "Sửa & Proxy": "Edit & Proxy",
++    "Thông tin & xóa dữ liệu": "Info & clear data",
++    "Loại phiên": "Session type",
++    "Lâu dài": "Persistent",
++    "Đổi ngôn ngữ": "Switch language",
++
++    // Proxy
++    "Kết nối trực tiếp": "Direct connection",
++    "Mạng gốc": "Direct",
++    "IP công khai": "Public IP",
++    "IP công khai:": "Public IP:",
++    "Làm mới IP": "Refresh IP",
++    "Đang kết nối:": "Status:",
++    "Trực tiếp (Tắt)": "Direct (Off)",
++    "Tự động chuyển": "Auto-switch",
++    "+ Thêm Proxy": "+ Add Proxy",
++    "Thêm Proxy": "Add Proxy",
++    "Thêm máy chủ Proxy": "Add Proxy Server",
++    "Dán nhanh: ip:port:user:pass hoặc user:pass@host:port": "Quick paste: ip:port:user:pass or user:pass@host:port",
++    "Giao thức": "Protocol",
++    "Địa chỉ máy chủ / IP": "Host / IP address",
++    "Cổng": "Port",
++    "Nhãn (tùy chọn)": "Label (optional)",
++    "Nhãn": "Label",
++    "Tài khoản": "Username",
++    "Mật khẩu": "Password",
++    "Thêm vào danh sách": "Add to list",
++    "Thêm & Kích hoạt": "Add & Activate",
++    "Lọc theo nhãn, máy chủ hoặc trạng thái...": "Filter by label, host or status...",
++    "Kiểm tra tất cả": "Check all",
++    "Kiểm tra": "Check",
++    "Kiểm tra lại": "Recheck",
++    "Kích hoạt": "Activate",
++    "Máy chủ": "Server",
++    "Trạng thái dùng": "Usage status",
++    "Đang kích hoạt": "Active",
++    "Dự phòng": "Standby",
++    "Vùng & Độ trễ": "Region & Latency",
++    "Sao chép đầy đủ chuỗi proxy": "Copy full proxy string",
++    "Sao chép IP": "Copy IP",
++    "Sao chép máy chủ": "Copy host",
++    "Luôn dùng mạng gốc": "Always direct",
++    "Áp dụng cho toàn bộ trình duyệt và mọi phiên.": "Applies to the whole browser and all sessions.",
++    "Luôn dùng proxy": "Always use proxy",
++    "Lưu danh sách ngoại lệ": "Save exception list",
++    "Chưa có ngoại lệ nào.": "No exceptions yet.",
++    "Mỗi phiên đăng nhập dùng tối đa 1 proxy riêng.": "Each session can use up to 1 dedicated proxy.",
++    "Chưa có proxy nào. Nhấn + Thêm Proxy để bắt đầu.": "No proxies yet. Click + Add Proxy to get started.",
++    "Không tìm thấy proxy phù hợp.": "No matching proxies found.",
++    "Đang dùng proxy": "Using proxy",
++    "✓ Đang dùng": "✓ Active",
++    "Hãy nhập địa chỉ và cổng proxy hợp lệ": "Please enter a valid host and port",
++    "Định dạng proxy không hợp lệ": "Invalid proxy format",
++    "Không lấy được chuỗi proxy": "Could not retrieve proxy string",
++
++    // Cookies
++    "Gom nhóm theo nền tảng, gộp trùng và sao chép chuỗi cookie nhanh": "Group by platform, deduplicate and copy cookie headers fast",
++    "Tìm nền tảng hoặc tên cookie...": "Search platform or cookie name...",
++    "Dán nhanh chuỗi Cookie": "Quick paste Cookie header",
++    "Tự tách cặp key=value; key2=value2 và gộp trùng tên": "Auto-parses key=value pairs and deduplicates keys",
++    "Tên miền (vd: example.com)": "Domain (e.g. example.com)",
++    "Nền tảng": "Platforms",
++    "Cookie duy nhất": "Unique cookies",
++    "Bản trùng đã gộp": "Merged duplicates",
++    "Chưa có cookie nào trong phiên này.": "No cookies in this session.",
++    "Bấm để mở rộng / thu gọn": "Click to expand / collapse",
++
++    // Shield / Privacy
++    "Chống theo dõi, bảo mật mạng xã hội và tiện ích duyệt web": "Anti-tracking, social privacy and browsing utilities",
++    "Bảo vệ & Chống theo dõi": "Protection & Anti-Tracking",
++    "Chặn Facebook Pixel": "Block Facebook Pixel",
++    "Ngăn mã theo dõi hành vi từ Facebook trên web ngoài": "Stop Facebook tracking scripts on third-party sites",
++    "Gửi tín hiệu riêng tư (GPC / DNT)": "Send privacy signals (GPC / DNT)",
++    "Yêu cầu trang web không bán hoặc chia sẻ dữ liệu": "Ask sites not to sell or share your data",
++    "Chặn Clickjacking": "Block Clickjacking",
++    "Vô hiệu hóa khung ẩn cố chiếm cú nhấp chuột": "Disable invisible frames trying to hijack clicks",
++    "Quyền riêng tư mạng xã hội": "Social Privacy",
++    "Chặn \"đã xem\" Messenger & Facebook": "Block \"seen\" on Messenger & Facebook",
++    "Ẩn trạng thái đã đọc tin nhắn": "Hide message read receipts",
++    "Chặn \"đang nhập...\" trong chat": "Block \"typing...\" indicator",
++    "Ẩn dấu hiệu khi đang gõ tin nhắn": "Hide typing indicator in chats",
++    "Ẩn bài \"Đề xuất cho bạn\"": "Hide \"Suggested for you\" posts",
++    "Giữ bảng tin Facebook gọn gàng hơn": "Keep your Facebook feed cleaner",
++    "Chặn \"đã xem\" Story Instagram": "Block Instagram Story \"seen\"",
++    "Xem Story kín đáo hơn": "View Stories privately",
++    "Tiện ích duyệt web": "Browsing Utilities",
++    "Mở khóa chuột phải & sao chép": "Unlock right-click & copy",
++    "Cho phép bôi đen, copy trên trang khóa thao tác": "Allow text selection and copy on locked pages",
++    "Định dạng JSON tự động": "Auto-format JSON",
++    "Tô màu và căn lề dễ đọc khi mở tệp hoặc dữ liệu JSON": "Syntax highlight and pretty-print JSON responses",
++    "Chặn tên miền riêng": "Custom blocked domains",
++    "Chặn": "Block",
++    "Chưa có tên miền nào.": "No domains added.",
++
++    // Memory
++    "Ngủ đông tab nhàn rỗi an toàn, bảo vệ dữ liệu chưa lưu": "Safely hibernate idle tabs while protecting unsaved work",
++    "Tổng tab": "Total tabs",
++    "Đang ngủ đông": "Sleeping",
++    "Đang bảo vệ": "Protected",
++    "Có thể ngủ": "Eligible",
++    "Ngủ đông các tab an toàn": "Hibernate safe tabs",
++    "Ngủ đông": "Sleep",
++    "Đánh thức": "Wake",
++    "Giữ thức": "Keep awake",
++    "Bỏ giữ thức": "Release lock",
++    "Trang hệ thống": "System page",
++    "Đang xem": "Active tab",
++    "Có bản nháp chưa lưu": "Unsaved draft",
++    "Có âm thanh": "Playing audio",
++    "Đang quay/chia sẻ": "Recording / sharing",
++    "Giữ thức thủ công": "Manually kept awake",
++
++    // MCP
++    "Bật điều khiển bên ngoài": "Enable external control",
++    "Cho phép kết nối tự động từ công cụ bên ngoài": "Allow automated connections from external tools",
++    "Toàn quyền mọi phiên": "Full control across all sessions",
++    "Cho phép điều khiển toàn bộ tab, mạng, cookie và phiên": "Allow full control over tabs, network, cookies and sessions",
++    "Che thông tin nhạy cảm trong nhật ký": "Mask sensitive data in logs",
++    "Cổng": "Port",
++    "Đã xử lý": "Processed",
++    "Đã chặn": "Blocked",
++    "Quyền theo từng phiên": "Per-session permissions",
++    "Cấu hình kết nối": "Connection config",
++    "Xem cấu hình": "Show config",
++    "Ẩn cấu hình": "Hide config",
++    "Nhật ký gần đây": "Recent activity",
++    "Chưa có hoạt động nào.": "No recent activity.",
++    "Đã sao chép cấu hình": "Config copied",
++    "Đang chạy · Theo phiên": "Running · Scoped",
++    "Đang chạy · Toàn quyền": "Running · Full control",
++
++    // Downloads
++    "Tự động tối ưu số luồng tải, gộp toàn bộ lịch sử và nối tiếp khi gián đoạn": "Auto-optimized multi-thread downloads, full history and seamless resume",
++    "Thêm tác vụ tải mới": "New download task",
++    "Tự động chia tối đa 16 luồng và tải tiếp đúng vị trí khi gián đoạn": "Up to 16 parallel connections with byte-range resume",
++    "Dán liên kết tải (http/https)...": "Paste download URL (http/https)...",
++    "Tên tệp (tùy chọn)": "Filename (optional)",
++    "Tải ngay": "Download",
++    "Chưa có tác vụ tải nào. Dán liên kết ở trên hoặc bấm tải từ trình phát video.": "No downloads yet. Paste a link above or download from the video player.",
++    "Đang tải âm thanh": "Downloading audio",
++    "Chuẩn bị âm thanh...": "Preparing audio...",
++    "Đang ghép hình & tiếng...": "Merging audio & video...",
++    "Đang hoàn tất...": "Finalizing...",
++
++    // Sync
++    "Đồng bộ dữ liệu và tiện ích an toàn bằng mật khẩu riêng": "Safely sync data and extensions with your own passphrase",
++    "Đăng nhập & Đồng bộ": "Sign in & Sync",
++    "Nhập mật khẩu bảo vệ dữ liệu, sau đó chọn 1 phương thức đồng bộ.": "Enter your encryption passphrase, then choose a sync provider.",
++    "1. Mật khẩu bảo vệ dữ liệu (tối thiểu 6 ký tự)": "1. Encryption passphrase (min 6 characters)",
++    "Nhập mật khẩu để mã hóa dữ liệu trước khi đăng nhập": "Enter passphrase to encrypt data before signing in",
++    "Nhập mật khẩu (tối thiểu 6 ký tự)": "Enter passphrase (min 6 characters)",
++    "Mật khẩu bảo vệ dữ liệu": "Encryption passphrase",
++    "Đã lưu mật khẩu (nhập mới để đổi)": "Passphrase saved (enter new to change)",
++    "Đã lưu mật khẩu — sẵn sàng tự đồng bộ mỗi ngày.": "Passphrase saved — ready for daily auto-sync.",
++    "Nhập mật khẩu để bảo vệ dữ liệu đồng bộ.": "Enter a passphrase to protect your sync data.",
++    "2. Chọn tài khoản đồng bộ": "2. Choose sync account",
++    "Đăng nhập một chạm bằng tài khoản Google.": "One-click sign in with your Google account.",
++    "Đăng nhập trực tiếp bằng tài khoản GitHub.": "Direct sign in with your GitHub account.",
++    "Tài khoản đồng bộ": "Sync account",
++    "Đã đăng nhập": "Signed in",
++    "Lưu mật khẩu": "Save passphrase",
++    "Kéo về & đồng bộ ngay": "Pull & sync now",
++    "Sao lưu ngay": "Backup now",
++    "Đăng xuất": "Sign out",
++    "Tự đồng bộ lần mở đầu mỗi ngày": "Auto-sync on first launch each day",
++    "Tiện ích cửa hàng": "Store extensions",
++    "Dữ liệu được đồng bộ": "Synced data",
++    "Cài đặt & Quyền riêng tư": "Settings & Privacy",
++    "Phiên, Quy tắc & Proxy": "Sessions, Rules & Proxy",
++    "Tiện ích sẽ đồng bộ từ cửa hàng": "Extensions to sync from Store",
++    "Chưa có tiện ích nào cài từ Chrome Web Store.": "No Chrome Web Store extensions installed yet.",
++    "Nhập mã xác nhận này trên trang GitHub vừa mở:": "Enter this code on the GitHub page that just opened:",
++    "Sao chép mã": "Copy code",
++    "Mở trang GitHub": "Open GitHub",
++    "Đang kết nối tới GitHub...": "Connecting to GitHub...",
++    "Đang chờ bạn xác nhận đăng nhập trên GitHub...": "Waiting for GitHub authorization...",
++    "Đang mở trang đăng nhập Google...": "Opening Google sign-in...",
++    "Đang sao lưu...": "Backing up...",
++    "Đang kéo dữ liệu và đồng bộ...": "Pulling data & syncing...",
++    "Đã đăng nhập GitHub thành công.": "Signed in to GitHub successfully.",
++    "Đã đăng nhập Google Drive thành công.": "Signed in to Google Drive successfully.",
++    "Đã hủy đăng nhập GitHub.": "GitHub sign-in canceled.",
++    "Đã đăng xuất tài khoản đồng bộ.": "Signed out of sync account.",
++    "Đã lưu mật khẩu mã hóa trên máy này.": "Passphrase saved locally.",
++    "Đã giữ bản trên máy này vì mới hơn bản trên tài khoản đồng bộ.": "Kept local data because it is newer than the remote backup.",
++    "Đã sao chép mã xác nhận": "Verification code copied",
++    "Vui lòng nhập mật khẩu bảo vệ dữ liệu (tối thiểu 6 ký tự) trước khi đăng nhập.": "Please enter an encryption passphrase (min 6 characters) before signing in.",
++    "Vui lòng nhập mật khẩu mã hóa (tối thiểu 6 ký tự).": "Please enter an encryption passphrase (min 6 characters).",
++    "Thao tác không thành công.": "Operation failed.",
++
++    // Sidebar
++    "Thêm trang web vào thanh bên": "Add website to sidebar",
++    "Nhập vào URL (vd: web.whatsapp.com)": "Enter URL (e.g. web.whatsapp.com)",
++    "Gợi ý nhanh": "Quick picks",
++    "Trò chuyện & AI": "Chat & AI",
++    "Google Dịch": "Google Translate",
++    "Trang đã ghim": "Pinned sites",
++    "Máy tính": "Desktop",
++    "Di động": "Mobile",
++    "Tùy chọn thanh bên": "Sidebar options",
++    "Hiển thị thanh bên": "Show sidebar",
++    "Luôn ghim cửa sổ thanh bên": "Always pin sidebar panel",
++    "Trang mới thêm mặc định mở ở bản di động.": "Newly added sites open in mobile view by default.",
++    "Đã thêm vào thanh bên": "Added to sidebar",
++  };
++
++  const DAYS_EN = {
++    "Chủ Nhật": "Sunday", "Thứ Hai": "Monday", "Thứ Ba": "Tuesday",
++    "Thứ Tư": "Wednesday", "Thứ Năm": "Thursday", "Thứ Sáu": "Friday", "Thứ Bảy": "Saturday"
++  };
++
++  function translateText(raw) {
++    if (!raw || typeof raw !== "string") return raw;
++    const t = raw.trim();
++    if (!t) return raw;
++    if (MAP[t]) return raw.replace(t, MAP[t]);
++    // Dynamic patterns
++    let m;
++    if ((m = t.match(/^Đang bật (\d+\/\d+)$/))) return raw.replace(t, "Enabled " + m[1]);
++    if ((m = t.match(/^(\d+) đang bật trên (\d+) tiện ích$/))) return raw.replace(t, m[1] + " of " + m[2] + " enabled");
++    if ((m = t.match(/^(\d+) cookie$/))) return raw.replace(t, m[1] + (m[1] === "1" ? " cookie" : " cookies"));
++    if ((m = t.match(/^Đã gộp (\d+) bản trùng$/))) return raw.replace(t, "Merged " + m[1] + " duplicates");
++    if ((m = t.match(/^(\d+) luồng$/))) return raw.replace(t, m[1] + " threads");
++    if ((m = t.match(/^(\d+) bước$/))) return raw.replace(t, m[1] + (m[1] === "1" ? " step" : " steps"));
++    if ((m = t.match(/^(\d+) phiên$/))) return raw.replace(t, m[1] + (m[1] === "1" ? " session" : " sessions"));
++    if ((m = t.match(/^Đã thêm (.+)$/))) return raw.replace(t, "Added " + m[1]);
++    if ((m = t.match(/^Đã sao chép (.+)$/))) return raw.replace(t, "Copied " + m[1]);
++    if ((m = t.match(/^Xóa lối tắt (.+)$/))) return raw.replace(t, "Delete shortcut " + m[1]);
++    if ((m = t.match(/^(Chủ Nhật|Thứ Hai|Thứ Ba|Thứ Tư|Thứ Năm|Thứ Sáu|Thứ Bảy),\s*(\d{2}\/\d{2}\/\d{4})$/))) {
++      return raw.replace(t, DAYS_EN[m[1]] + ", " + m[2]);
++    }
++    if ((m = t.match(/^(.*)\s*•\s*còn\s+(.+)$/))) return raw.replace(t, m[1] + " • " + m[2] + " left");
++    return raw;
++  }
++
++  let busy = false;
++  function walk(root) {
++    if (busy || !root) return;
++    busy = true;
++    try {
++      const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
++      let n;
++      while ((n = tw.nextNode())) {
++        const p = n.parentElement;
++        if (!p || p.tagName === "SCRIPT" || p.tagName === "STYLE" || p.tagName === "PRE" || p.tagName === "CODE") continue;
++        const next = translateText(n.nodeValue);
++        if (next !== n.nodeValue) n.nodeValue = next;
++      }
++      if (root.querySelectorAll) {
++        for (const el of root.querySelectorAll("[placeholder],[title],[aria-label]")) {
++          for (const attr of ["placeholder", "title", "aria-label"]) {
++            const v = el.getAttribute(attr);
++            if (!v) continue;
++            const nv = translateText(v);
++            if (nv !== v) el.setAttribute(attr, nv);
++          }
++        }
++      }
++      const nt = translateText(document.title);
++      if (nt !== document.title) document.title = nt;
++    } finally {
++      busy = false;
++    }
++  }
++
++  const run = () => {
++    walk(document.body);
++    const mo = new MutationObserver(() => walk(document.body));
++    mo.observe(document.body, { childList: true, subtree: true, characterData: true });
++  };
++  if (document.body) run();
++  else document.addEventListener("DOMContentLoaded", run, { once: true });
++})();
++)JS";
++
++}  // namespace crb_containers
++
++#endif  // CHROME_BROWSER_CRB_CONTAINERS_CRB_I18N_H_
+diff --git a/chrome/browser/crb_containers/downloads_ui.cc b/chrome/browser/crb_containers/downloads_ui.cc
+index 0ec561bef3..a50c8ecff9 100644
+--- a/chrome/browser/crb_containers/downloads_ui.cc
++++ b/chrome/browser/crb_containers/downloads_ui.cc
+@@ -18,6 +18,7 @@
+ #include "base/timer/timer.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/crb_i18n.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/crb_containers/multi_downloader.h"
+@@ -329,8 +330,8 @@ void HandleDownloadsResource(const std::string& path,
+     return;
+   }
+   if (clean == "app.js") {
+-    std::move(cb).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
+-        base::as_byte_span(std::string_view(kDownloadsJs))));
++    std::move(cb).Run(base::MakeRefCounted<base::RefCountedString>(
++        std::string(kDownloadsJs) + "\n" + kCrbEnI18nJs));
+     return;
+   }
+   std::move(cb).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
+diff --git a/chrome/browser/crb_containers/ext_manager_ui.cc b/chrome/browser/crb_containers/ext_manager_ui.cc
+index 109e50bcf0..0c1088b707 100644
+--- a/chrome/browser/crb_containers/ext_manager_ui.cc
++++ b/chrome/browser/crb_containers/ext_manager_ui.cc
+@@ -21,6 +21,7 @@
+ #include "base/values.h"
+ #include "ui/base/window_open_disposition.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/crb_i18n.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -299,8 +300,8 @@ void HandleExtMgrResource(const std::string& path,
+     return;
+   }
+   if (clean == "app.js") {
+-    std::move(callback).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
+-        base::as_byte_span(std::string_view(kExtMgrJs))));
++    std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(
++        std::string(kExtMgrJs) + "\n" + kCrbEnI18nJs));
+     return;
+   }
+   std::move(callback).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
+diff --git a/chrome/browser/crb_containers/m5_cookies_ui.cc b/chrome/browser/crb_containers/m5_cookies_ui.cc
+index 16e53e5a97..40b8e9af24 100644
+--- a/chrome/browser/crb_containers/m5_cookies_ui.cc
++++ b/chrome/browser/crb_containers/m5_cookies_ui.cc
+@@ -31,6 +31,7 @@
+ #include "base/time/time.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/crb_i18n.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+@@ -552,9 +553,8 @@ void HandleCookiesResource(const std::string& path,
+     return;
+   }
+   if (clean == "app.js") {
+-    std::move(callback).Run(
+-        base::MakeRefCounted<base::RefCountedStaticMemory>(
+-            base::as_byte_span(std::string_view(kCookiesJs))));
++    std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(
++        std::string(kCookiesJs) + "\n" + kCrbEnI18nJs));
+     return;
+   }
+   std::move(callback).Run(
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index 2c1c009060..326e762e82 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -24,6 +24,7 @@
+ #include "base/task/thread_pool.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/crb_i18n.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -701,9 +702,8 @@ void HandleHomeResource(const std::string& path,
+     return;
+   }
+   if (clean == "app.js") {
+-    std::move(callback).Run(
+-        base::MakeRefCounted<base::RefCountedStaticMemory>(
+-            base::as_byte_span(std::string_view(kHomeJs))));
++    std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(
++        std::string(kHomeJs) + "\n" + kCrbEnI18nJs));
+     return;
+   }
+   if (clean == "tl-logo.png") {
+diff --git a/chrome/browser/crb_containers/m5_shield_ui.cc b/chrome/browser/crb_containers/m5_shield_ui.cc
+index ccdf1a7897..b106a84d0b 100644
+--- a/chrome/browser/crb_containers/m5_shield_ui.cc
++++ b/chrome/browser/crb_containers/m5_shield_ui.cc
+@@ -14,6 +14,7 @@
+ #include "base/memory/ref_counted_memory.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/crb_i18n.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -291,8 +292,8 @@ void HandleShieldResource(const std::string& path,
+     return;
+   }
+   if (clean == "app.js") {
+-    std::move(callback).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
+-        base::as_byte_span(std::string_view(kShieldJs))));
++    std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(
++        std::string(kShieldJs) + "\n" + kCrbEnI18nJs));
+     return;
+   }
+   std::move(callback).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
+diff --git a/chrome/browser/crb_containers/m6_memory_ui.cc b/chrome/browser/crb_containers/m6_memory_ui.cc
+index 8132d5c872..26c4579dd2 100644
+--- a/chrome/browser/crb_containers/m6_memory_ui.cc
++++ b/chrome/browser/crb_containers/m6_memory_ui.cc
+@@ -17,6 +17,7 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/crb_i18n.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/container_tab_data.h"
+@@ -280,9 +281,8 @@ void HandleMemoryResource(const std::string& path,
+     return;
+   }
+   if (clean == "app.js") {
+-    std::move(callback).Run(
+-        base::MakeRefCounted<base::RefCountedStaticMemory>(
+-            base::as_byte_span(std::string_view(kMemoryJs))));
++    std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(
++        std::string(kMemoryJs) + "\n" + kCrbEnI18nJs));
+     return;
+   }
+   std::move(callback).Run(
+diff --git a/chrome/browser/crb_containers/mcp_ui.cc b/chrome/browser/crb_containers/mcp_ui.cc
+index d8c8e4455f..533dfd65c2 100644
+--- a/chrome/browser/crb_containers/mcp_ui.cc
++++ b/chrome/browser/crb_containers/mcp_ui.cc
+@@ -15,6 +15,7 @@
+ #include "base/memory/ref_counted_memory.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
++#include "chrome/browser/crb_containers/crb_i18n.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/crb_containers/mcp_bridge.h"
+@@ -44,9 +45,8 @@ void HandleMcpResource(const std::string& path,
+     return;
+   }
+   if (clean == "app.js") {
+-    std::move(callback).Run(
+-        base::MakeRefCounted<base::RefCountedStaticMemory>(
+-            base::as_byte_span(std::string_view(kMcpJs))));
++    std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(
++        std::string(kMcpJs) + "\n" + kCrbEnI18nJs));
+     return;
+   }
+   std::move(callback).Run(
+diff --git a/chrome/browser/crb_containers/proxy_ui.cc b/chrome/browser/crb_containers/proxy_ui.cc
+index 70d0bfc881..d9d095d172 100644
+--- a/chrome/browser/crb_containers/proxy_ui.cc
++++ b/chrome/browser/crb_containers/proxy_ui.cc
+@@ -20,6 +20,7 @@
+ #include "base/time/time.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
++#include "chrome/browser/crb_containers/crb_i18n.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/proxy_auth_bridge.h"
+ #include "chrome/browser/crb_containers/proxy_crypto_win.h"
+@@ -57,9 +58,8 @@ void HandleProxyResource(
+     return;
+   }
+   if (clean == "app.js") {
+-    std::move(callback).Run(
+-        base::MakeRefCounted<base::RefCountedStaticMemory>(
+-            base::as_byte_span(std::string_view(kProxyJs))));
++    std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(
++        std::string(kProxyJs) + "\n" + kCrbEnI18nJs));
+     return;
+   }
+   std::move(callback).Run(
+diff --git a/chrome/browser/crb_containers/sessions_ui.cc b/chrome/browser/crb_containers/sessions_ui.cc
+index 3428f0dc1a..069f6a4c1a 100644
+--- a/chrome/browser/crb_containers/sessions_ui.cc
++++ b/chrome/browser/crb_containers/sessions_ui.cc
+@@ -16,6 +16,7 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/values.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
++#include "chrome/browser/crb_containers/crb_i18n.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/container_tab_data.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+@@ -55,9 +56,8 @@ void HandleResourceRequest(
+     return;
+   }
+   if (clean == "app.js") {
+-    std::move(callback).Run(
+-        base::MakeRefCounted<base::RefCountedStaticMemory>(
+-            base::as_byte_span(std::string_view(kSessionsJs))));
++    std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(
++        std::string(kSessionsJs) + "\n" + kCrbEnI18nJs));
+     return;
+   }
+   std::move(callback).Run(
+diff --git a/chrome/browser/crb_containers/sidebar_ui.cc b/chrome/browser/crb_containers/sidebar_ui.cc
+index e1d298179e..76c7fdbb95 100644
+--- a/chrome/browser/crb_containers/sidebar_ui.cc
++++ b/chrome/browser/crb_containers/sidebar_ui.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/crb_containers/sidebar_ui.h"
++#include "chrome/browser/crb_containers/crb_i18n.h"
+ 
+ #include <memory>
+ #include <string>
+@@ -318,12 +319,12 @@ std::string_view StripQuery(std::string_view path) {
+ void HandleSidebarResource(const std::string& path,
+                            content::WebUIDataSource::GotDataCallback callback) {
+   const std::string_view clean = StripQuery(path);
+-  const char* body = kSidebarHtml;
+-  if (clean == "styles.css") {
+-    body = kSidebarCss;
+-  } else if (clean == "app.js") {
+-    body = kSidebarJs;
++  if (clean == "app.js") {
++    std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(
++        std::string(kSidebarJs) + "\n" + kCrbEnI18nJs));
++    return;
+   }
++  const char* body = (clean == "styles.css") ? kSidebarCss : kSidebarHtml;
+   std::move(callback).Run(
+       base::MakeRefCounted<base::RefCountedStaticMemory>(
+           base::as_byte_span(std::string_view(body))));
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index f07594d794..e95a9cf4e0 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -21,6 +21,7 @@
+ #include "base/values.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+ #include "chrome/browser/crb_containers/brand_config.h"
++#include "chrome/browser/crb_containers/crb_i18n.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/github_gist_sync.h"
+@@ -642,12 +643,19 @@ document.getElementById("btn-signout").onclick = () => {
+ };
+ send("get_state");
+ </script>
++<script src="i18n.js"></script>
+ </body>
+ </html>
+ )HTML";
+ 
+-void HandleSyncResource(const std::string& /*path*/,
++void HandleSyncResource(const std::string& path,
+                         content::WebUIDataSource::GotDataCallback callback) {
++  if (StripQuery(path) == "i18n.js") {
++    std::move(callback).Run(
++        base::MakeRefCounted<base::RefCountedStaticMemory>(
++            base::as_byte_span(std::string_view(kCrbEnI18nJs))));
++    return;
++  }
+   std::move(callback).Run(
+       base::MakeRefCounted<base::RefCountedStaticMemory>(
+           base::as_byte_span(std::string_view(kSyncHtml))));
+@@ -656,7 +664,7 @@ void HandleSyncResource(const std::string& /*path*/,
+ bool ShouldHandleSync(const std::string& path) {
+   const std::string_view clean = StripQuery(path);
+   return clean.empty() || clean == "index.html" || clean == "styles.css" ||
+-         clean == "app.js";
++         clean == "app.js" || clean == "i18n.js";
+ }
+ 
+ SyncOptions ParseOptions(const base::DictValue* d) {
+diff --git a/chrome/browser/resources/settings/about_page/about_page.html.ts b/chrome/browser/resources/settings/about_page/about_page.html.ts
+index 4dc9d6df85..ca653c1768 100644
+--- a/chrome/browser/resources/settings/about_page/about_page.html.ts
++++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
+@@ -85,13 +85,13 @@ export function getHtml(this: SettingsAboutPageElement) {
+   ` : ''}
+ </if>
+   <cr-link-row class="hr" id="help" @click="${this.onHelpClick_}"
+-      label="Trang chủ &amp; Hỗ trợ (theloi.io.vn)" external>
++      label="${this.isEnLocale_() ? 'Homepage & Support (theloi.io.vn)' : 'Trang chủ & Hỗ trợ (theloi.io.vn)'}" external>
+   </cr-link-row>
+   <cr-link-row class="hr" id="authorDev" @click="${this.onAuthorDevClick_}"
+-      label="Dự án &amp; Kỹ thuật (theloi.dev)" external>
++      label="${this.isEnLocale_() ? 'Projects & Engineering (theloi.dev)' : 'Dự án & Kỹ thuật (theloi.dev)'}" external>
+   </cr-link-row>
+   <cr-link-row class="hr" id="authorFb" @click="${this.onAuthorFbClick_}"
+-      label="Liên hệ Facebook (Nguyễn Thế Lợi)" external>
++      label="${this.isEnLocale_() ? 'Contact on Facebook (Nguyen The Loi)' : 'Liên hệ Facebook (Nguyễn Thế Lợi)'}" external>
+   </cr-link-row>
+ <if expr="_google_chrome">
+   <cr-link-row class="hr" id="reportIssue" @click="${this.onReportIssueClick_}"
+@@ -114,7 +114,7 @@ export function getHtml(this: SettingsAboutPageElement) {
+   <div class="info-sections">
+     <div class="info-section">
+       <div class="secondary">$i18n{aboutProductTitle}</div>
+-      <div class="secondary">Phát triển bởi Nguyễn Thế Lợi — theloi.io.vn · theloi.dev</div>
++      <div class="secondary">${this.isEnLocale_() ? 'Developed by Nguyen The Loi — theloi.io.vn · theloi.dev' : 'Phát triển bởi Nguyễn Thế Lợi — theloi.io.vn · theloi.dev'}</div>
+       <div class="secondary">$i18n{aboutProductCopyright}</div>
+     </div>
+ 
+diff --git a/chrome/browser/resources/settings/about_page/about_page.ts b/chrome/browser/resources/settings/about_page/about_page.ts
+index 2ef13f02fb..7d51b5537f 100644
+--- a/chrome/browser/resources/settings/about_page/about_page.ts
++++ b/chrome/browser/resources/settings/about_page/about_page.ts
+@@ -224,6 +224,10 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+     event.stopPropagation();
+   }
+ 
++  protected isEnLocale_(): boolean {
++    return (navigator.language || '').toLowerCase().startsWith('en');
++  }
++
+   protected onHelpClick_() {
+     window.open('https://theloi.io.vn/', '_blank', 'noopener,noreferrer');
+   }
+diff --git a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+index 8dc20c3138..3834d05dc3 100644
+--- a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
++++ b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+@@ -723,11 +723,15 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+         std::optional<std::u16string> chip_text;
+         const auto crb_active =
+             crb_containers::GetActiveSyncIdentity(profile->GetPath());
++        const bool crb_en =
++            g_browser_process &&
++            base::StartsWith(g_browser_process->GetApplicationLocale(), "en",
++                             base::CompareCase::INSENSITIVE_ASCII);
+         if (crb_active.connected) {
+           if (!crb_active.display_name.empty()) {
+             profile_name = base::UTF8ToUTF16(crb_active.display_name);
+           }
+-          chip_text = u"Đã đăng nhập";
++          chip_text = crb_en ? u"Signed in" : u"Đã đăng nhập";
+         } else if (!profile->IsOffTheRecord() && !profile->IsGuestSession() &&
+                    !profile->IsEnterpriseIsolatedModeProfile() &&
+                    profile->GetPrefs()->GetBoolean(prefs::kSigninAllowed)) {
+@@ -797,18 +801,21 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+           const auto active_row =
+               crb_containers::GetActiveSyncIdentity(profile->GetPath());
+           section.AddActionItem(make_crb_item(
+-              active_row.connected ? base::UTF8ToUTF16(active_row.status_label)
+-                                   : u"Đăng nhập && Đồng bộ",
++              active_row.connected
++                  ? base::UTF8ToUTF16(active_row.status_label)
++                  : (crb_en ? u"Sign in && Sync" : u"Đăng nhập && Đồng bộ"),
+               "chrome://crb-sync/",
+               features::IsRoundedIconsEnabled()
+                   ? vector_icons::kCloudUploadIcon
+                   : vector_icons::kSaveCloudOldIcon));
+           section.AddActionItem(make_crb_item(
+-              u"Trang chủ", "chrome://crb-home/", vector_icons::kHomeIcon));
++              crb_en ? u"Home" : u"Trang chủ", "chrome://crb-home/",
++              vector_icons::kHomeIcon));
+ 
+           auto tools_item =
+               actions::ActionItem::Builder()
+-                  .SetText(u"Công cụ && Tùy chỉnh")
++                  .SetText(crb_en ? u"Tools && Customize"
++                                  : u"Công cụ && Tùy chỉnh")
+                   .SetImage(ui::ImageModel::FromVectorIcon(
+                       vector_icons::kSettingsIcon, ui::kColorMenuIcon, 20))
+                   .SetEnabled(true)
+@@ -849,24 +856,28 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+                              DisplayType::kRow);
+             tools_item->AddChild(std::move(sub));
+           };
+-          add_tool(u"Đồng bộ && Sao lưu", "chrome://crb-sync/",
++          add_tool(crb_en ? u"Sync && Backup" : u"Đồng bộ && Sao lưu",
++                   "chrome://crb-sync/",
+                    features::IsRoundedIconsEnabled()
+                        ? vector_icons::kCloudUploadIcon
+                        : vector_icons::kSaveCloudOldIcon);
+-          add_tool(u"Quản lý phiên", "chrome://crb-sessions/",
++          add_tool(crb_en ? u"Session Manager" : u"Quản lý phiên",
++                   "chrome://crb-sessions/",
+                    vector_icons::kAccountCircleIcon, 416, 600);
+-          add_tool(u"Quản lý Proxy", "chrome://crb-proxy/", kGlobeIcon, 440,
+-                   610);
+-          add_tool(u"Quản lý Cookie", "chrome://crb-cookies/",
+-                   vector_icons::kCookieIcon, 820, 560);
+-          add_tool(u"Quyền riêng tư && Tiện ích", "chrome://crb-shield/",
+-                   kPrivacyTipIcon, 620, 405);
+-          add_tool(u"Quản lý bộ nhớ", "chrome://crb-memory/", kSpeedIcon, 780,
+-                   540);
+-          add_tool(u"Thanh bên", "chrome://crb-sidebar/",
++          add_tool(crb_en ? u"Proxy Manager" : u"Quản lý Proxy",
++                   "chrome://crb-proxy/", kGlobeIcon, 440, 610);
++          add_tool(crb_en ? u"Cookie Manager" : u"Quản lý Cookie",
++                   "chrome://crb-cookies/", vector_icons::kCookieIcon, 820,
++                   560);
++          add_tool(crb_en ? u"Privacy && Utilities"
++                          : u"Quyền riêng tư && Tiện ích",
++                   "chrome://crb-shield/", kPrivacyTipIcon, 620, 405);
++          add_tool(crb_en ? u"Memory Manager" : u"Quản lý bộ nhớ",
++                   "chrome://crb-memory/", kSpeedIcon, 780, 540);
++          add_tool(crb_en ? u"Sidebar" : u"Thanh bên", "chrome://crb-sidebar/",
+                    kDockToRightIcon, 520, 560);
+-          add_tool(u"Điều khiển && MCP", "chrome://crb-mcp/",
+-                   vector_icons::kCodeIcon, 560, 540);
++          add_tool(crb_en ? u"Control && MCP" : u"Điều khiển && MCP",
++                   "chrome://crb-mcp/", vector_icons::kCodeIcon, 560, 540);
+           section.AddActionItem(std::move(tools_item));
+           section.AddDivider(ui::MenuSeparatorType::MENU_ITEM_SEPARATOR);
+         }
+diff --git a/components/webui/about/resources/about_credits.js b/components/webui/about/resources/about_credits.js
+index b6f085434c..0faa0238e6 100644
+--- a/components/webui/about/resources/about_credits.js
++++ b/components/webui/about/resources/about_credits.js
+@@ -15,6 +15,36 @@ document.addEventListener('DOMContentLoaded', function() {
+     return false;
+   };
+ 
++  if ((navigator.language || '').toLowerCase().startsWith('en')) {
++    document.documentElement.lang = 'en';
++    document.title = 'About & Credits — TL Browser';
++    const map = {
++      'Phát triển bởi Nguyễn Thế Lợi · Thông tin liên hệ & ghi nhận mã nguồn mở':
++          'Developed by Nguyen The Loi · Contact & Open-Source Credits',
++      'In trang': 'Print page',
++      'Thông tin & Liên hệ': 'Information & Contact',
++      'Trang chủ & Hỗ trợ': 'Homepage & Support',
++      'Dự án & Kỹ thuật': 'Projects & Engineering',
++      'Ghi nhận mã nguồn mở': 'Open-Source Credits',
++      'Nền tảng trình duyệt cốt lõi · Giấy phép BSD':
++          'Core browser platform · BSD License',
++      'Bộ thực thi JavaScript & WebAssembly · Giấy phép BSD':
++          'JavaScript & WebAssembly engine · BSD License',
++      'Nhân hiển thị web (layout tests từ webkit.org) · Giấy phép BSD / LGPL':
++          'Rendering engine (layout tests from webkit.org) · BSD / LGPL',
++      'Đồ họa 2D, bảo mật TLS và đa ngôn ngữ · Giấy phép mã nguồn mở':
++          '2D graphics, TLS security and i18n · Open-source licenses',
++    };
++    const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
++    let n;
++    while ((n = tw.nextNode())) {
++      const t = n.nodeValue.trim();
++      if (map[t]) {
++        n.nodeValue = n.nodeValue.replace(t, map[t]);
++      }
++    }
++  }
++
+   document.addEventListener('keypress', function(e) {
+     // Make the license show/hide toggle when the Enter is pressed.
+     if (e.keyCode === 0x0d && e.target.tagName === 'LABEL') {
+-- 
+2.55.0.windows.3
+
