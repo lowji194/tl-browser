@@ -1,0 +1,106 @@
+From 19e8b37fdf9af423bee2f0f4542bf2165c838962 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 09:27:02 +0700
+Subject: [PATCH] crb: add author contact links to About page and Home footer
+
+---
+ chrome/browser/crb_containers/m5_home_ui.cc   | 25 +++++++++++++++++++
+ .../settings/about_page/about_page.html.ts    |  9 ++++++-
+ .../settings/about_page/about_page.ts         | 11 +++++++-
+ 3 files changed, 43 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index 3daef65d19..2c1c009060 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -122,6 +122,15 @@ inline constexpr char kHomeHtml[] = R"HTML(<!doctype html>
+         </a>
+       </nav>
+     </section>
++    <footer class="home-footer" aria-label="Thông tin liên hệ">
++      <span>TL Browser</span>
++      <span aria-hidden="true">·</span>
++      <a href="https://theloi.io.vn/" target="_blank" rel="noopener noreferrer">theloi.io.vn</a>
++      <span aria-hidden="true">·</span>
++      <a href="http://theloi.dev/" target="_blank" rel="noopener noreferrer">theloi.dev</a>
++      <span aria-hidden="true">·</span>
++      <a href="https://www.facebook.com/lowji194/" target="_blank" rel="noopener noreferrer">Facebook</a>
++    </footer>
+   </main>
+ 
+   <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+@@ -545,6 +554,22 @@ body {
+   font-size: 12.5px; line-height: 1; cursor: pointer;
+ }
+ .save-btn:hover { background: #065f46; }
++.home-footer {
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  flex-wrap: wrap;
++  gap: 8px;
++  font-size: 12px;
++  color: var(--home-muted);
++  margin-top: 2px;
++}
++.home-footer a {
++  color: var(--home-text-2);
++  text-decoration: none;
++  font-weight: 500;
++}
++.home-footer a:hover { color: var(--home-accent-text); text-decoration: underline; }
+ .hidden { display: none !important; }
+ @media (max-width: 600px) {
+   body { padding: 20px 12px 28px; }
+diff --git a/chrome/browser/resources/settings/about_page/about_page.html.ts b/chrome/browser/resources/settings/about_page/about_page.html.ts
+index f736b23b36..4dc9d6df85 100644
+--- a/chrome/browser/resources/settings/about_page/about_page.html.ts
++++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
+@@ -85,7 +85,13 @@ export function getHtml(this: SettingsAboutPageElement) {
+   ` : ''}
+ </if>
+   <cr-link-row class="hr" id="help" @click="${this.onHelpClick_}"
+-      label="$i18n{aboutGetHelpUsingChrome}" external>
++      label="Trang chủ &amp; Hỗ trợ (theloi.io.vn)" external>
++  </cr-link-row>
++  <cr-link-row class="hr" id="authorDev" @click="${this.onAuthorDevClick_}"
++      label="Dự án &amp; Kỹ thuật (theloi.dev)" external>
++  </cr-link-row>
++  <cr-link-row class="hr" id="authorFb" @click="${this.onAuthorFbClick_}"
++      label="Liên hệ Facebook (Nguyễn Thế Lợi)" external>
+   </cr-link-row>
+ <if expr="_google_chrome">
+   <cr-link-row class="hr" id="reportIssue" @click="${this.onReportIssueClick_}"
+@@ -108,6 +114,7 @@ export function getHtml(this: SettingsAboutPageElement) {
+   <div class="info-sections">
+     <div class="info-section">
+       <div class="secondary">$i18n{aboutProductTitle}</div>
++      <div class="secondary">Phát triển bởi Nguyễn Thế Lợi — theloi.io.vn · theloi.dev</div>
+       <div class="secondary">$i18n{aboutProductCopyright}</div>
+     </div>
+ 
+diff --git a/chrome/browser/resources/settings/about_page/about_page.ts b/chrome/browser/resources/settings/about_page/about_page.ts
+index 0390827104..2ef13f02fb 100644
+--- a/chrome/browser/resources/settings/about_page/about_page.ts
++++ b/chrome/browser/resources/settings/about_page/about_page.ts
+@@ -225,7 +225,16 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+   }
+ 
+   protected onHelpClick_() {
+-    this.aboutBrowserProxy_.openHelpPage();
++    window.open('https://theloi.io.vn/', '_blank', 'noopener,noreferrer');
++  }
++
++  protected onAuthorDevClick_() {
++    window.open('http://theloi.dev/', '_blank', 'noopener,noreferrer');
++  }
++
++  protected onAuthorFbClick_() {
++    window.open(
++        'https://www.facebook.com/lowji194/', '_blank', 'noopener,noreferrer');
+   }
+ 
+   protected onRelaunchClick_() {
+-- 
+2.55.0.windows.3
+
