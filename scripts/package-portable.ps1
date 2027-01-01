@@ -74,7 +74,7 @@ if (Test-Path $localesSrc) {
   }
 }
 
-foreach ($dirName in @("MEIPreload", "PrivacySandboxAttestationsPreloaded", "crb_extensions")) {
+foreach ($dirName in @("MEIPreload", "PrivacySandboxAttestationsPreloaded", "tl_extensions")) {
   $srcDir = Join-Path $ReleaseDir $dirName
   if (Test-Path $srcDir) {
     Copy-Item $srcDir -Destination (Join-Path $OutDir $dirName) -Recurse -Force

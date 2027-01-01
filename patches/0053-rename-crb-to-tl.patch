@@ -1,0 +1,554 @@
+From 305dbe738fafe8ea6fdc8c06d41692c1beddf95c Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 10:01:28 +0700
+Subject: [PATCH] crb: rename chrome://crb-* to chrome://tl-*, crb_extensions
+ to tl_extensions, CRBrowser user strings to TL Browser
+
+---
+ .../browser/crb_containers/container_opener.h  |  2 +-
+ .../crb_containers/container_toolbar_button.h  |  2 +-
+ chrome/browser/crb_containers/downloads_ui.h   |  4 ++--
+ chrome/browser/crb_containers/ext_manager_ui.h |  4 ++--
+ .../browser/crb_containers/github_gist_sync.cc |  8 ++++----
+ chrome/browser/crb_containers/m5_cookies_ui.h  |  4 ++--
+ chrome/browser/crb_containers/m5_home_ui.cc    | 16 ++++++++--------
+ chrome/browser/crb_containers/m5_home_ui.h     |  4 ++--
+ chrome/browser/crb_containers/m5_shield_ui.h   |  4 ++--
+ chrome/browser/crb_containers/m6_memory_ui.h   |  4 ++--
+ chrome/browser/crb_containers/mcp_bridge.cc    |  6 +++---
+ chrome/browser/crb_containers/mcp_ui.h         |  4 ++--
+ .../crb_containers/proxy_toolbar_button.h      |  2 +-
+ chrome/browser/crb_containers/proxy_ui.cc      |  2 +-
+ chrome/browser/crb_containers/proxy_ui.h       |  4 ++--
+ chrome/browser/crb_containers/sessions_ui.cc   |  2 +-
+ chrome/browser/crb_containers/sessions_ui.h    |  4 ++--
+ chrome/browser/crb_containers/sidebar_ui.h     |  2 +-
+ chrome/browser/crb_containers/sidebar_view.cc  |  2 +-
+ chrome/browser/crb_containers/sync_ui.h        |  2 +-
+ chrome/browser/extensions/component_loader.cc  |  2 +-
+ .../resources/downloads/manager.html.ts        |  2 +-
+ chrome/browser/search/search.cc                |  2 +-
+ chrome/browser/ui/toolbar/app_menu_model.cc    | 16 ++++++++--------
+ .../views/app_menu/action_app_menu_manager.cc  | 18 +++++++++---------
+ .../ui/views/location_bar/location_bar_view.cc |  2 +-
+ .../ui/views/profiles/profile_menu_view.cc     |  4 ++--
+ 27 files changed, 64 insertions(+), 64 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/container_opener.h b/chrome/browser/crb_containers/container_opener.h
+index 6f0c90fabd..e07c193345 100644
+--- a/chrome/browser/crb_containers/container_opener.h
++++ b/chrome/browser/crb_containers/container_opener.h
+@@ -45,7 +45,7 @@ void ClearContainerData(Profile* profile,
+                         const std::string& container_id,
+                         base::OnceClosure done_callback);
+ 
+-// Builds full JSON snapshot for chrome://crb-sessions/ (never leaks secrets).
++// Builds full JSON snapshot for chrome://tl-sessions/ (never leaks secrets).
+ base::DictValue BuildDashboardState(BrowserWindowInterface* browser);
+ 
+ // Applies the saved main-profile proxy policy (direct / fixed proxy with
+diff --git a/chrome/browser/crb_containers/container_toolbar_button.h b/chrome/browser/crb_containers/container_toolbar_button.h
+index 7da51248bd..0a4ff27c04 100644
+--- a/chrome/browser/crb_containers/container_toolbar_button.h
++++ b/chrome/browser/crb_containers/container_toolbar_button.h
+@@ -51,7 +51,7 @@ class SessionsBubbleController {
+ 
+ // Circular/pill badge button in the toolbar (right next to the profile button)
+ // showing the active tab's container badge (e.g. "P", "S1", "S2", "W", "I").
+-// Clicking opens the rich chrome://crb-sessions/ WebUI bubble panel
++// Clicking opens the rich chrome://tl-sessions/ WebUI bubble panel
+ // (Phiên / Kịch bản / Cài đặt — no cloud sync/backup).
+ class ContainerToolbarButton : public views::LabelButton,
+                                public TabStripModelObserver,
+diff --git a/chrome/browser/crb_containers/downloads_ui.h b/chrome/browser/crb_containers/downloads_ui.h
+index fc79fcf6ef..39de2b2294 100644
+--- a/chrome/browser/crb_containers/downloads_ui.h
++++ b/chrome/browser/crb_containers/downloads_ui.h
+@@ -14,8 +14,8 @@
+ 
+ namespace crb_containers {
+ 
+-inline constexpr char kDownloadsHost[] = "crb-downloads";
+-inline constexpr char kDownloadsUrl[] = "chrome://crb-downloads/";
++inline constexpr char kDownloadsHost[] = "tl-downloads";
++inline constexpr char kDownloadsUrl[] = "chrome://tl-downloads/";
+ inline constexpr char kNativeDownloadsHost[] = "downloads";
+ 
+ class CrbDownloadsUI : public content::WebUIController {
+diff --git a/chrome/browser/crb_containers/ext_manager_ui.h b/chrome/browser/crb_containers/ext_manager_ui.h
+index 7a10a012a9..c0a77ea35a 100644
+--- a/chrome/browser/crb_containers/ext_manager_ui.h
++++ b/chrome/browser/crb_containers/ext_manager_ui.h
+@@ -18,8 +18,8 @@ class Widget;
+ 
+ namespace crb_containers {
+ 
+-inline constexpr char kExtManagerHost[] = "crb-ext-manager";
+-inline constexpr char kExtManagerUrl[] = "chrome://crb-ext-manager/";
++inline constexpr char kExtManagerHost[] = "tl-ext-manager";
++inline constexpr char kExtManagerUrl[] = "chrome://tl-ext-manager/";
+ 
+ class CrbExtManagerUI;
+ 
+diff --git a/chrome/browser/crb_containers/github_gist_sync.cc b/chrome/browser/crb_containers/github_gist_sync.cc
+index 66295b3a15..13564f0dba 100644
+--- a/chrome/browser/crb_containers/github_gist_sync.cc
++++ b/chrome/browser/crb_containers/github_gist_sync.cc
+@@ -55,7 +55,7 @@ namespace crb_containers {
+ namespace {
+ 
+ constexpr char kGistFileName[] = "crbrowser-sync.crbsync";
+-constexpr char kGistDescription[] = "CRBrowser Encrypted Sync Backup";
++constexpr char kGistDescription[] = "TL Browser Encrypted Sync Backup";
+ constexpr char kGitHubTestBaseSwitch[] = "crb-github-test-base";
+ constexpr size_t kMaxGistBytes = 32 * 1024 * 1024;
+ constexpr size_t kMaxAvatarBytes = 2 * 1024 * 1024;
+@@ -266,7 +266,7 @@ void ApplyGitHubHeaders(network::ResourceRequest* req,
+   req->credentials_mode = network::mojom::CredentialsMode::kOmit;
+   req->headers.SetHeader("Authorization", "Bearer " + token);
+   req->headers.SetHeader("Accept", "application/vnd.github+json");
+-  req->headers.SetHeader("User-Agent", "CRBrowser-Sync");
++  req->headers.SetHeader("User-Agent", "TLBrowser-Sync");
+   req->headers.SetHeader("X-GitHub-Api-Version", "2022-11-28");
+ }
+ 
+@@ -446,7 +446,7 @@ class GitHubDeviceFlow : public base::RefCounted<GitHubDeviceFlow> {
+     req->method = "POST";
+     req->credentials_mode = network::mojom::CredentialsMode::kOmit;
+     req->headers.SetHeader("Accept", "application/json");
+-    req->headers.SetHeader("User-Agent", "CRBrowser-Sync");
++    req->headers.SetHeader("User-Agent", "TLBrowser-Sync");
+     loader_ = network::SimpleURLLoader::Create(std::move(req),
+                                                MISSING_TRAFFIC_ANNOTATION);
+     const std::string body =
+@@ -550,7 +550,7 @@ class GitHubDeviceFlow : public base::RefCounted<GitHubDeviceFlow> {
+     req->method = "POST";
+     req->credentials_mode = network::mojom::CredentialsMode::kOmit;
+     req->headers.SetHeader("Accept", "application/json");
+-    req->headers.SetHeader("User-Agent", "CRBrowser-Sync");
++    req->headers.SetHeader("User-Agent", "TLBrowser-Sync");
+     loader_ = network::SimpleURLLoader::Create(std::move(req),
+                                                MISSING_TRAFFIC_ANNOTATION);
+     const std::string body =
+diff --git a/chrome/browser/crb_containers/m5_cookies_ui.h b/chrome/browser/crb_containers/m5_cookies_ui.h
+index 748162055d..714416e78e 100644
+--- a/chrome/browser/crb_containers/m5_cookies_ui.h
++++ b/chrome/browser/crb_containers/m5_cookies_ui.h
+@@ -11,8 +11,8 @@
+ 
+ namespace crb_containers {
+ 
+-inline constexpr char kCookiesHost[] = "crb-cookies";
+-inline constexpr char kCookiesUrl[] = "chrome://crb-cookies/";
++inline constexpr char kCookiesHost[] = "tl-cookies";
++inline constexpr char kCookiesUrl[] = "chrome://tl-cookies/";
+ 
+ class CrbCookiesUI;
+ 
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index 91e2b53c97..dcae6ece07 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -85,15 +85,15 @@ inline constexpr char kHomeHtml[] = R"HTML(<!doctype html>
+     <section class="tools-wrap" aria-label="Truy cập nhanh">
+       <div class="tools-head">Truy cập nhanh</div>
+       <nav class="tools-grid">
+-        <a class="tool-card t-blue" href="chrome://crb-sessions/">
++        <a class="tool-card t-blue" href="chrome://tl-sessions/">
+           <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="3"/><path d="M8 20h8"/><path d="M7 9h4"/><path d="M7 13h10"/></svg></span>
+           <span class="t-label">Phiên</span>
+         </a>
+-        <a class="tool-card t-sky" href="chrome://crb-proxy/">
++        <a class="tool-card t-sky" href="chrome://tl-proxy/">
+           <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg></span>
+           <span class="t-label">Proxy</span>
+         </a>
+-        <a class="tool-card t-amber" href="chrome://crb-cookies/">
++        <a class="tool-card t-amber" href="chrome://tl-cookies/">
+           <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><circle cx="8.5" cy="10.5" r="1"/><circle cx="13.5" cy="14.5" r="1"/></svg></span>
+           <span class="t-label">Cookie</span>
+         </a>
+@@ -101,23 +101,23 @@ inline constexpr char kHomeHtml[] = R"HTML(<!doctype html>
+           <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>
+           <span class="t-label">Tải xuống</span>
+         </a>
+-        <a class="tool-card t-emerald" href="chrome://crb-shield/">
++        <a class="tool-card t-emerald" href="chrome://tl-shield/">
+           <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg></span>
+           <span class="t-label">Quyền riêng tư</span>
+         </a>
+-        <a class="tool-card t-indigo" href="chrome://crb-memory/">
++        <a class="tool-card t-indigo" href="chrome://tl-memory/">
+           <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></span>
+           <span class="t-label">Bộ nhớ</span>
+         </a>
+-        <a class="tool-card t-teal" href="chrome://crb-sync/">
++        <a class="tool-card t-teal" href="chrome://tl-sync/">
+           <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg></span>
+           <span class="t-label">Đồng bộ</span>
+         </a>
+-        <a class="tool-card t-violet" href="chrome://crb-sidebar/">
++        <a class="tool-card t-violet" href="chrome://tl-sidebar/">
+           <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M15 3v18"/></svg></span>
+           <span class="t-label">Thanh bên</span>
+         </a>
+-        <a class="tool-card t-slate" href="chrome://crb-mcp/">
++        <a class="tool-card t-slate" href="chrome://tl-mcp/">
+           <span class="t-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
+           <span class="t-label">MCP</span>
+         </a>
+diff --git a/chrome/browser/crb_containers/m5_home_ui.h b/chrome/browser/crb_containers/m5_home_ui.h
+index de1353564c..93894a286d 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.h
++++ b/chrome/browser/crb_containers/m5_home_ui.h
+@@ -11,8 +11,8 @@
+ 
+ namespace crb_containers {
+ 
+-inline constexpr char kHomeHost[] = "crb-home";
+-inline constexpr char kHomeUrl[] = "chrome://crb-home/";
++inline constexpr char kHomeHost[] = "tl-home";
++inline constexpr char kHomeUrl[] = "chrome://tl-home/";
+ 
+ class CrbHomeUI;
+ 
+diff --git a/chrome/browser/crb_containers/m5_shield_ui.h b/chrome/browser/crb_containers/m5_shield_ui.h
+index f9d0e76d75..6a3e1dee91 100644
+--- a/chrome/browser/crb_containers/m5_shield_ui.h
++++ b/chrome/browser/crb_containers/m5_shield_ui.h
+@@ -11,8 +11,8 @@
+ 
+ namespace crb_containers {
+ 
+-inline constexpr char kShieldHost[] = "crb-shield";
+-inline constexpr char kShieldUrl[] = "chrome://crb-shield/";
++inline constexpr char kShieldHost[] = "tl-shield";
++inline constexpr char kShieldUrl[] = "chrome://tl-shield/";
+ 
+ class CrbShieldUI;
+ 
+diff --git a/chrome/browser/crb_containers/m6_memory_ui.h b/chrome/browser/crb_containers/m6_memory_ui.h
+index 42411268da..345029b893 100644
+--- a/chrome/browser/crb_containers/m6_memory_ui.h
++++ b/chrome/browser/crb_containers/m6_memory_ui.h
+@@ -11,8 +11,8 @@
+ 
+ namespace crb_containers {
+ 
+-inline constexpr char kMemoryHost[] = "crb-memory";
+-inline constexpr char kMemoryUrl[] = "chrome://crb-memory/";
++inline constexpr char kMemoryHost[] = "tl-memory";
++inline constexpr char kMemoryUrl[] = "chrome://tl-memory/";
+ 
+ class CrbMemoryUI;
+ 
+diff --git a/chrome/browser/crb_containers/mcp_bridge.cc b/chrome/browser/crb_containers/mcp_bridge.cc
+index 4c885f7224..5174d145f8 100644
+--- a/chrome/browser/crb_containers/mcp_bridge.cc
++++ b/chrome/browser/crb_containers/mcp_bridge.cc
+@@ -725,7 +725,7 @@ void ExecuteToolOnUiThread(const std::string& tool,
+       RecordAudit(tool, "-", false, "PERMISSION_DENIED");
+       reply->Complete(MakeError(
+           "PERMISSION_DENIED",
+-          "Cần bật Toàn quyền trong chrome://crb-mcp/ để thực hiện thao tác này."));
++          "Cần bật Toàn quyền trong chrome://tl-mcp/ để thực hiện thao tác này."));
+       return;
+     }
+     if (tool == "create_profile") {
+@@ -1595,11 +1595,11 @@ void MaybeStartMcpBridgeOnStartup(Profile* profile,
+   if (!profile) return;
+   McpConfig cfg = GetMcpConfig(profile->GetPath());
+   bool changed = false;
+-  if (command_line.HasSwitch("crb-mcp-enable")) {
++  if (command_line.HasSwitch("tl-mcp-enable")) {
+     cfg.enabled = true;
+     changed = true;
+   }
+-  if (command_line.HasSwitch("crb-mcp-full-control")) {
++  if (command_line.HasSwitch("tl-mcp-full-control")) {
+     cfg.enabled = true;
+     cfg.full_control = true;
+     changed = true;
+diff --git a/chrome/browser/crb_containers/mcp_ui.h b/chrome/browser/crb_containers/mcp_ui.h
+index 0d494d7374..75ecd2ae6e 100644
+--- a/chrome/browser/crb_containers/mcp_ui.h
++++ b/chrome/browser/crb_containers/mcp_ui.h
+@@ -11,8 +11,8 @@
+ 
+ namespace crb_containers {
+ 
+-inline constexpr char kMcpHost[] = "crb-mcp";
+-inline constexpr char kMcpUrl[] = "chrome://crb-mcp/";
++inline constexpr char kMcpHost[] = "tl-mcp";
++inline constexpr char kMcpUrl[] = "chrome://tl-mcp/";
+ 
+ class CrbMcpUI;
+ 
+diff --git a/chrome/browser/crb_containers/proxy_toolbar_button.h b/chrome/browser/crb_containers/proxy_toolbar_button.h
+index c33f40a660..d6400ff14c 100644
+--- a/chrome/browser/crb_containers/proxy_toolbar_button.h
++++ b/chrome/browser/crb_containers/proxy_toolbar_button.h
+@@ -15,7 +15,7 @@ class BrowserWindowInterface;
+ 
+ namespace crb_containers {
+ 
+-// Dedicated toolbar button for Proxy Manager (chrome://crb-proxy/),
++// Dedicated toolbar button for Proxy Manager (chrome://tl-proxy/),
+ // completely separate from the Session Manager popup.
+ // Ring color follows ProxyFlow's 3-state indicator:
+ //   Red    = Direct (Off)
+diff --git a/chrome/browser/crb_containers/proxy_ui.cc b/chrome/browser/crb_containers/proxy_ui.cc
+index d9d095d172..977d38a094 100644
+--- a/chrome/browser/crb_containers/proxy_ui.cc
++++ b/chrome/browser/crb_containers/proxy_ui.cc
+@@ -394,7 +394,7 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+           semantics {
+             sender: "Proxy Manager"
+             description: "Checks the active public IP address, country, and latency."
+-            trigger: "User opens chrome://crb-proxy/, switches proxy, or clicks Refresh IP."
++            trigger: "User opens chrome://tl-proxy/, switches proxy, or clicks Refresh IP."
+             data: "None."
+             destination: OTHER
+           }
+diff --git a/chrome/browser/crb_containers/proxy_ui.h b/chrome/browser/crb_containers/proxy_ui.h
+index 755f33df93..7b3d6112bb 100644
+--- a/chrome/browser/crb_containers/proxy_ui.h
++++ b/chrome/browser/crb_containers/proxy_ui.h
+@@ -11,8 +11,8 @@
+ 
+ namespace crb_containers {
+ 
+-inline constexpr char kProxyHost[] = "crb-proxy";
+-inline constexpr char kProxyUrl[] = "chrome://crb-proxy/";
++inline constexpr char kProxyHost[] = "tl-proxy";
++inline constexpr char kProxyUrl[] = "chrome://tl-proxy/";
+ 
+ class CrbProxyUI;
+ 
+diff --git a/chrome/browser/crb_containers/sessions_ui.cc b/chrome/browser/crb_containers/sessions_ui.cc
+index 069f6a4c1a..5769f82a74 100644
+--- a/chrome/browser/crb_containers/sessions_ui.cc
++++ b/chrome/browser/crb_containers/sessions_ui.cc
+@@ -355,7 +355,7 @@ class SessionsMessageHandler : public content::WebUIMessageHandler,
+         browser->GetTabStripModel()->AppendWebContents(std::move(wc),
+                                                        /*foreground=*/true);
+         content::NavigationController::LoadURLParams load_params{
+-            GURL("chrome://crb-mcp/")};
++            GURL("chrome://tl-mcp/")};
+         load_params.transition_type = ui::PAGE_TRANSITION_TYPED;
+         raw->GetController().LoadURLWithParams(load_params);
+       }
+diff --git a/chrome/browser/crb_containers/sessions_ui.h b/chrome/browser/crb_containers/sessions_ui.h
+index 0dde6679e7..e3066e4411 100644
+--- a/chrome/browser/crb_containers/sessions_ui.h
++++ b/chrome/browser/crb_containers/sessions_ui.h
+@@ -11,8 +11,8 @@
+ 
+ namespace crb_containers {
+ 
+-inline constexpr char kSessionsHost[] = "crb-sessions";
+-inline constexpr char kSessionsUrl[] = "chrome://crb-sessions/";
++inline constexpr char kSessionsHost[] = "tl-sessions";
++inline constexpr char kSessionsUrl[] = "chrome://tl-sessions/";
+ 
+ class CrbSessionsUI;
+ 
+diff --git a/chrome/browser/crb_containers/sidebar_ui.h b/chrome/browser/crb_containers/sidebar_ui.h
+index 2146f2f0e6..167d5f7748 100644
+--- a/chrome/browser/crb_containers/sidebar_ui.h
++++ b/chrome/browser/crb_containers/sidebar_ui.h
+@@ -11,7 +11,7 @@
+ 
+ namespace crb_containers {
+ 
+-inline constexpr char kSidebarHost[] = "crb-sidebar";
++inline constexpr char kSidebarHost[] = "tl-sidebar";
+ 
+ class CrbSidebarUI : public content::WebUIController {
+  public:
+diff --git a/chrome/browser/crb_containers/sidebar_view.cc b/chrome/browser/crb_containers/sidebar_view.cc
+index e051ea5037..c0d8e8552f 100644
+--- a/chrome/browser/crb_containers/sidebar_view.cc
++++ b/chrome/browser/crb_containers/sidebar_view.cc
+@@ -977,7 +977,7 @@ void CrbSidebarHostView::EnsureActiveContents() {
+   }
+   const std::string key = is_settings ? "__settings__" : site->id;
+   const std::string target_url =
+-      is_settings ? "chrome://crb-sidebar/" : site->url;
++      is_settings ? "chrome://tl-sidebar/" : site->url;
+   const bool desktop_ua = is_settings ? true : site->desktop_ua;
+   const base::FilePath pp = browser_->GetProfile()->GetPath();
+ 
+diff --git a/chrome/browser/crb_containers/sync_ui.h b/chrome/browser/crb_containers/sync_ui.h
+index ab0ab9be8c..9f9186db48 100644
+--- a/chrome/browser/crb_containers/sync_ui.h
++++ b/chrome/browser/crb_containers/sync_ui.h
+@@ -11,7 +11,7 @@
+ 
+ namespace crb_containers {
+ 
+-inline constexpr char kSyncHost[] = "crb-sync";
++inline constexpr char kSyncHost[] = "tl-sync";
+ 
+ class CrbSyncUI;
+ 
+diff --git a/chrome/browser/extensions/component_loader.cc b/chrome/browser/extensions/component_loader.cc
+index 36beecdf00..276070064b 100644
+--- a/chrome/browser/extensions/component_loader.cc
++++ b/chrome/browser/extensions/component_loader.cc
+@@ -833,7 +833,7 @@ void ComponentLoader::AddDefaultComponentExtensionsWithBackgroundPages(
+           const char* kCrbBuiltins[] = {"streamflow", "smart_pip", "ubol"};
+           for (const char* name : kCrbBuiltins) {
+             base::FilePath ext_dir =
+-                exe_dir.AppendASCII("crb_extensions").AppendASCII(name);
++                exe_dir.AppendASCII("tl_extensions").AppendASCII(name);
+             std::string manifest_json;
+             if (base::ReadFileToString(ext_dir.AppendASCII("manifest.json"),
+                                        &manifest_json) &&
+diff --git a/chrome/browser/resources/downloads/manager.html.ts b/chrome/browser/resources/downloads/manager.html.ts
+index 35c83e8675..077c6fdd37 100644
+--- a/chrome/browser/resources/downloads/manager.html.ts
++++ b/chrome/browser/resources/downloads/manager.html.ts
+@@ -30,7 +30,7 @@ export function getHtml(this: DownloadsManagerElement) {
+       <strong>Tăng tốc tải xuống đa luồng</strong>
+       <span>Chia tới 16 luồng, tạm dừng và tải tiếp đúng vị trí khi gián đoạn</span>
+     </div>
+-    <a class="crb-dl-btn" href="chrome://crb-downloads/">Mở trình tải đa luồng</a>
++    <a class="crb-dl-btn" href="chrome://tl-downloads/">Mở trình tải đa luồng</a>
+   </div>
+   <cr-infinite-list id="downloadsList" .items="${this.items_}" role="grid"
+       aria-rowcount="${this.items_.length}" ?hidden="${!this.hasDownloads_}"
+diff --git a/chrome/browser/search/search.cc b/chrome/browser/search/search.cc
+index 2bb8d222ae..6a4d29e903 100644
+--- a/chrome/browser/search/search.cc
++++ b/chrome/browser/search/search.cc
+@@ -468,7 +468,7 @@ bool HandleNewTabURLRewrite(GURL* url,
+ 
+   Profile* profile = Profile::FromBrowserContext(browser_context);
+   if (profile && !profile->IsOffTheRecord()) {
+-    *url = GURL("chrome://crb-home/");
++    *url = GURL("chrome://tl-home/");
+     return true;
+   }
+   NewTabURLDetails details(NewTabURLDetails::ForProfile(profile));
+diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
+index 6ffdd449f1..cca559d84e 100644
+--- a/chrome/browser/ui/toolbar/app_menu_model.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model.cc
+@@ -1298,21 +1298,21 @@ constexpr int kCrbCmdMcp = 59908;
+ const char* UrlForCrbCommand(int command_id) {
+   switch (command_id) {
+     case kCrbCmdHome:
+-      return "chrome://crb-home/";
++      return "chrome://tl-home/";
+     case kCrbCmdSync:
+-      return "chrome://crb-sync/";
++      return "chrome://tl-sync/";
+     case kCrbCmdSessions:
+-      return "chrome://crb-sessions/";
++      return "chrome://tl-sessions/";
+     case kCrbCmdProxy:
+-      return "chrome://crb-proxy/";
++      return "chrome://tl-proxy/";
+     case kCrbCmdCookies:
+-      return "chrome://crb-cookies/";
++      return "chrome://tl-cookies/";
+     case kCrbCmdShield:
+-      return "chrome://crb-shield/";
++      return "chrome://tl-shield/";
+     case kCrbCmdMemory:
+-      return "chrome://crb-memory/";
++      return "chrome://tl-memory/";
+     case kCrbCmdMcp:
+-      return "chrome://crb-mcp/";
++      return "chrome://tl-mcp/";
+     default:
+       return nullptr;
+   }
+diff --git a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+index 5767c3fa7f..f32521e27f 100644
+--- a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
++++ b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+@@ -804,12 +804,12 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+               active_row.connected
+                   ? base::UTF8ToUTF16(active_row.status_label)
+                   : (crb_en ? u"Sign in && Sync" : u"Đăng nhập && Đồng bộ"),
+-              "chrome://crb-sync/",
++              "chrome://tl-sync/",
+               features::IsRoundedIconsEnabled()
+                   ? vector_icons::kCloudUploadIcon
+                   : vector_icons::kSaveCloudOldIcon));
+           section.AddActionItem(make_crb_item(
+-              crb_en ? u"Home" : u"Trang chủ", "chrome://crb-home/",
++              crb_en ? u"Home" : u"Trang chủ", "chrome://tl-home/",
+               vector_icons::kHomeIcon));
+ 
+           auto tools_item =
+@@ -857,22 +857,22 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+             tools_item->AddChild(std::move(sub));
+           };
+           add_tool(crb_en ? u"Session Manager" : u"Quản lý phiên",
+-                   "chrome://crb-sessions/",
++                   "chrome://tl-sessions/",
+                    vector_icons::kAccountCircleIcon, 416, 600);
+           add_tool(crb_en ? u"Proxy Manager" : u"Quản lý Proxy",
+-                   "chrome://crb-proxy/", kGlobeIcon, 440, 610);
++                   "chrome://tl-proxy/", kGlobeIcon, 440, 610);
+           add_tool(crb_en ? u"Cookie Manager" : u"Quản lý Cookie",
+-                   "chrome://crb-cookies/", vector_icons::kCookieIcon, 820,
++                   "chrome://tl-cookies/", vector_icons::kCookieIcon, 820,
+                    560);
+           add_tool(crb_en ? u"Privacy && Utilities"
+                           : u"Quyền riêng tư && Tiện ích",
+-                   "chrome://crb-shield/", kPrivacyTipIcon, 620, 405);
++                   "chrome://tl-shield/", kPrivacyTipIcon, 620, 405);
+           add_tool(crb_en ? u"Memory Manager" : u"Quản lý bộ nhớ",
+-                   "chrome://crb-memory/", kSpeedIcon, 780, 540);
+-          add_tool(crb_en ? u"Sidebar" : u"Thanh bên", "chrome://crb-sidebar/",
++                   "chrome://tl-memory/", kSpeedIcon, 780, 540);
++          add_tool(crb_en ? u"Sidebar" : u"Thanh bên", "chrome://tl-sidebar/",
+                    kDockToRightIcon, 520, 560);
+           add_tool(crb_en ? u"Control && MCP" : u"Điều khiển && MCP",
+-                   "chrome://crb-mcp/", vector_icons::kCodeIcon, 560, 540);
++                   "chrome://tl-mcp/", vector_icons::kCodeIcon, 560, 540);
+           section.AddActionItem(std::move(tools_item));
+           section.AddDivider(ui::MenuSeparatorType::MENU_ITEM_SEPARATOR);
+         }
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 34fa27d263..74d7a6a824 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -306,7 +306,7 @@ class CrbOmniboxIconButton : public views::Button {
+     }
+     if (kind_ == Kind::kPrivacyShield) {
+       crb_containers::ShowCrbToolBubble(
+-          this, browser_, GURL("chrome://crb-shield/"), 620, 405);
++          this, browser_, GURL("chrome://tl-shield/"), 620, 405);
+       return;
+     }
+     auto* registry = extensions::ExtensionRegistry::Get(profile_);
+diff --git a/chrome/browser/ui/views/profiles/profile_menu_view.cc b/chrome/browser/ui/views/profiles/profile_menu_view.cc
+index c56580ae06..8102dbc5aa 100644
+--- a/chrome/browser/ui/views/profiles/profile_menu_view.cc
++++ b/chrome/browser/ui/views/profiles/profile_menu_view.cc
+@@ -1206,7 +1206,7 @@ void ProfileMenuView::BuildFeatureButtons() {
+                          : u"Đăng nhập & Đồng bộ",
+         base::BindRepeating(
+             [](BrowserWindowInterface* b) {
+-              ShowSingletonTab(b, GURL("chrome://crb-sync/"));
++              ShowSingletonTab(b, GURL("chrome://tl-sync/"));
+             },
+             &browser()),
+         features::IsRoundedIconsEnabled() ? vector_icons::kCloudUploadIcon
+@@ -1215,7 +1215,7 @@ void ProfileMenuView::BuildFeatureButtons() {
+         u"Mở Trang chủ",
+         base::BindRepeating(
+             [](BrowserWindowInterface* b) {
+-              ShowSingletonTab(b, GURL("chrome://crb-home/"));
++              ShowSingletonTab(b, GURL("chrome://tl-home/"));
+             },
+             &browser()),
+         vector_icons::kHomeIcon);
+-- 
+2.55.0.windows.3
+

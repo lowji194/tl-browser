@@ -8,7 +8,7 @@ $busy = Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object
   $_.ExecutablePath -like 'D:\cr\src*' -or $_.ExecutablePath -like '*cr-browser*'
 }
 if ($busy) {
-  throw "Vui lòng đóng cửa sổ CRBrowser trước khi khôi phục cấu hình."
+  throw "Vui lòng đóng cửa sổ TL Browser trước khi khôi phục cấu hình."
 }
 
 $lsOrig = Join-Path $BackupDir "Local State.orig"

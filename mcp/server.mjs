@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// CRBrowser MCP Stdio Server (zero dependencies, JSON-RPC 2.0 over stdio)
+// TL Browser MCP Stdio Server (zero dependencies, JSON-RPC 2.0 over stdio)
 // Bridges Codex / Antigravity / Claude Desktop to the authenticated loopback
 // control bridge inside the running Chromium binary.
 
@@ -448,7 +448,7 @@ rl.on("line", async (line) => {
         result: {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "crbrowser-mcp", version: "1.0.0" },
+          serverInfo: { name: "tlbrowser-mcp", version: "1.0.0" },
         },
       });
       return;

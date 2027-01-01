@@ -9,7 +9,7 @@ $busy = Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object
   $_.ExecutablePath -like 'D:\cr\src*' -or $_.ExecutablePath -like '*cr-browser*'
 }
 if ($busy) {
-  throw "Vui lòng đóng cửa sổ CRBrowser trước khi áp dụng cấu hình."
+  throw "Vui lòng đóng cửa sổ TL Browser trước khi áp dụng cấu hình."
 }
 
 New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
