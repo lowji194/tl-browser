@@ -68,6 +68,13 @@ foreach ($dirName in @("locales", "MEIPreload", "PrivacySandboxAttestationsPrelo
   }
 }
 
+# Portable copy named TLBrowser.exe (chrome.exe kept alongside for subprocess compatibility).
+Copy-Item (Join-Path $ReleaseDir "chrome.exe") -Destination (Join-Path $OutDir "TLBrowser.exe") -Force
+$brandIco = "C:\Users\Admin\.gemini\antigravity\scratch\cr-browser\assets\branding\tl-browser.ico"
+if (Test-Path $brandIco) {
+  Copy-Item $brandIco -Destination (Join-Path $OutDir "tl-browser.ico") -Force
+}
+
 # Portable launcher strictly bound to its own local user-data folder.
 $launcher = @'
 @echo off
@@ -75,7 +82,7 @@ setlocal
 set "APP_DIR=%~dp0"
 set "DATA_DIR=%APP_DIR%user-data"
 if not exist "%DATA_DIR%" mkdir "%DATA_DIR%"
-start "" "%APP_DIR%chrome.exe" --user-data-dir="%DATA_DIR%" --no-first-run --no-default-browser-check --no-pings --disk-cache-size=536870912 %*
+start "" "%APP_DIR%TLBrowser.exe" --user-data-dir="%DATA_DIR%" --no-first-run --no-default-browser-check --no-pings --disk-cache-size=536870912 %*
 '@
 Set-Content -Path (Join-Path $OutDir "run-portable.cmd") -Value $launcher -Encoding ASCII
 
