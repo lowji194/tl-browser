@@ -3,6 +3,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>TLBrowserSetup</AssemblyName>
@@ -11,11 +12,14 @@
     <Version>1.0.0</Version>
     <Product>TL Browser Installer</Product>
     <Company>TL Browser — Nguyễn Lợi</Company>
-    <Description>TL Browser Online/Offline Bootstrap Installer for Windows x64</Description>
+    <Description>Trình cài đặt TL Browser cho Windows</Description>
     <Copyright>Copyright © 2027 Nguyễn Lợi (theloi.io.vn)</Copyright>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>false</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\assets\branding\tl-browser-icon-256.png" LogicalName="tl-logo.png" />
+  </ItemGroup>
 </Project>

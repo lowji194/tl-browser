@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.IO.Compression;
 using System.Net.Http.Headers;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Win32;
 
@@ -59,6 +62,19 @@ internal static class Program
             return 0;
         }
 
+        bool previewUi = args.Any(a => string.Equals(a, "--preview-ui", StringComparison.OrdinalIgnoreCase));
+        if (previewUi)
+        {
+            Application.Run(new SetupForm(null, launchAfter: false, previewOnly: true));
+            return 0;
+        }
+        bool previewUpdate = args.Any(a => string.Equals(a, "--preview-update", StringComparison.OrdinalIgnoreCase));
+        if (previewUpdate)
+        {
+            Application.Run(new UpdateForm(0, "", "", "v1.1.0", launchAfter: false, previewOnly: true));
+            return 0;
+        }
+
         Application.Run(new SetupForm(localZip, launchAfter: !noLaunch));
         return 0;
     }
@@ -103,7 +119,7 @@ internal static class Program
         if (!silent)
         {
             var ans = MessageBox.Show(
-                "Bạn có chắc muốn gỡ cài đặt TL Browser?\n\nDữ liệu hồ sơ cá nhân trong AppData sẽ được giữ nguyên an toàn.",
+                "Bạn có chắc muốn gỡ cài đặt TL Browser?\n\nDữ liệu cá nhân của bạn sẽ được giữ nguyên an toàn.",
                 "Gỡ cài đặt TL Browser",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);
@@ -172,21 +188,21 @@ internal sealed class InstallerEngine : IDisposable
             string? offlineZip = FindOfflinePackage(explicitZip);
             if (offlineZip != null)
             {
-                status?.Report("Đang chuẩn bị gói cài đặt cục bộ...");
+                status?.Report("Đang chuẩn bị cài đặt...");
                 progress?.Report(25);
                 zipPath = offlineZip;
             }
             else
             {
-                status?.Report("Đang kiểm tra phiên bản TL Browser mới nhất...");
-                progress?.Report(5);
+                status?.Report("Đang kiểm tra phiên bản mới nhất...");
+                progress?.Report(6);
                 string downloadUrl = await ResolveDownloadUrlAsync(ct);
 
-                status?.Report("Đang tải xuống TL Browser...");
+                status?.Report("Đang tải TL Browser...");
                 await DownloadWithProgressAsync(downloadUrl, zipPath, progress, status, ct);
             }
 
-            status?.Report("Đang giải nén vào máy tính...");
+            status?.Report("Đang chuẩn bị dữ liệu trên máy...");
             progress?.Report(78);
 
             string staging = Path.Combine(tempDir, "extracted");
@@ -205,10 +221,10 @@ internal sealed class InstallerEngine : IDisposable
 
             if (!File.Exists(Path.Combine(sourceRoot, Program.AppExeName)))
             {
-                throw new InvalidDataException($"Gói cài đặt thiếu tệp {Program.AppExeName}.");
+                throw new InvalidDataException("Gói cài đặt chưa đầy đủ. Vui lòng thử tải lại.");
             }
 
-            status?.Report("Đang cài đặt TL Browser...");
+            status?.Report("Đang hoàn tất cài đặt...");
             progress?.Report(88);
             string installDir = Program.InstallDir;
             Directory.CreateDirectory(installDir);
@@ -222,7 +238,7 @@ internal sealed class InstallerEngine : IDisposable
                 try { File.Copy(selfExe, installedSetup, overwrite: true); } catch { }
             }
 
-            status?.Report("Đang tạo lối tắt Desktop & Start Menu...");
+            status?.Report("Đang tạo lối tắt...");
             progress?.Report(95);
             string targetExe = Path.Combine(installDir, Program.AppExeName);
             string icoPath = Path.Combine(installDir, "tl-browser.ico");
@@ -237,7 +253,7 @@ internal sealed class InstallerEngine : IDisposable
             RegisterUninstaller(installDir, targetExe, installedSetup);
 
             progress?.Report(100);
-            status?.Report("Cài đặt hoàn tất! Đang mở TL Browser...");
+            status?.Report("Hoàn tất! Đang mở TL Browser...");
 
             if (launchAfter && File.Exists(targetExe))
             {
@@ -294,8 +310,7 @@ internal sealed class InstallerEngine : IDisposable
             // Fall back to predictable latest-download URL below
         }
         throw new InvalidOperationException(
-            $"Chưa tìm thấy gói phát hành {Program.PortableZipName} trên GitHub Releases.\n" +
-            $"Bạn có thể đặt {Program.PortableZipName} cạnh TLBrowserSetup.exe để cài offline.");
+            "Hiện chưa tải được gói cài đặt TL Browser.\nVui lòng kiểm tra kết nối mạng và thử lại sau.");
     }
 
     private async Task DownloadWithProgressAsync(
@@ -314,20 +329,30 @@ internal sealed class InstallerEngine : IDisposable
         byte[] buffer = new byte[81920];
         long readTotal = 0;
         int read;
+        var sw = Stopwatch.StartNew();
+        long lastReportMs = 0;
         while ((read = await src.ReadAsync(buffer, ct)) > 0)
         {
             await dst.WriteAsync(buffer.AsMemory(0, read), ct);
             readTotal += read;
+            long nowMs = sw.ElapsedMilliseconds;
+            if (nowMs - lastReportMs < 80 && (!total.HasValue || readTotal < total.Value))
+            {
+                continue;
+            }
+            lastReportMs = nowMs;
+            double secs = Math.Max(0.2, sw.Elapsed.TotalSeconds);
+            double mbPerSec = (readTotal / 1048576.0) / secs;
             if (total.HasValue && total.Value > 0)
             {
                 double pct = (double)readTotal / total.Value;
                 int bar = 10 + (int)(pct * 65);
                 progress?.Report(Math.Min(75, bar));
-                status?.Report($"Đang tải xuống TL Browser... {readTotal / 1048576.0:0.0} / {total.Value / 1048576.0:0.0} MB");
+                status?.Report($"Đang tải TL Browser...|{readTotal / 1048576.0:0.0} / {total.Value / 1048576.0:0.0} MB · {mbPerSec:0.0} MB/s");
             }
             else
             {
-                status?.Report($"Đang tải xuống TL Browser... {readTotal / 1048576.0:0.0} MB");
+                status?.Report($"Đang tải TL Browser...|{readTotal / 1048576.0:0.0} MB · {mbPerSec:0.0} MB/s");
             }
         }
     }
@@ -356,7 +381,7 @@ internal sealed class InstallerEngine : IDisposable
         shortcut.TargetPath = targetExe;
         shortcut.WorkingDirectory = workDir;
         shortcut.IconLocation = $"{iconPath},0";
-        shortcut.Description = "TL Browser — Fast, Private, Multi-Session Browser";
+        shortcut.Description = "TL Browser — Trình duyệt nhanh gọn và riêng tư";
         shortcut.Save();
     }
 
@@ -377,104 +402,514 @@ internal sealed class InstallerEngine : IDisposable
     }
 }
 
+internal static class NativeWin
+{
+    public const int WM_NCLBUTTONDOWN = 0xA1;
+    public const int HTCAPTION = 0x2;
+    public const int CS_DROPSHADOW = 0x00020000;
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWCP_ROUND = 2;
+
+    [DllImport("user32.dll")]
+    public static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    public static extern nint SendMessage(nint hWnd, int msg, int wParam, int lParam);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
+
+    public static void EnableRoundedCorners(nint handle)
+    {
+        try
+        {
+            int pref = DWMWCP_ROUND;
+            DwmSetWindowAttribute(handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+        }
+        catch { }
+    }
+
+    public static void BeginDrag(nint handle)
+    {
+        ReleaseCapture();
+        SendMessage(handle, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+    }
+}
+
+internal static class BrandAssets
+{
+    public static Bitmap? LoadLogo()
+    {
+        try
+        {
+            using Stream? stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("tl-logo.png");
+            if (stream != null)
+            {
+                using var temp = Image.FromStream(stream);
+                return new Bitmap(temp);
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    public static GraphicsPath BuildRoundPath(RectangleF rect, float radius)
+    {
+        float d = Math.Min(radius * 2, Math.Min(rect.Width, rect.Height));
+        var path = new GraphicsPath();
+        path.AddArc(rect.X, rect.Y, d, d, 180, 90);
+        path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+        path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+        path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    public static void DrawRoundedRect(Graphics g, RectangleF rect, float radius, Brush brush)
+    {
+        using var path = BuildRoundPath(rect, radius);
+        g.FillPath(brush, path);
+    }
+
+    public static void DrawRoundedBorder(Graphics g, RectangleF rect, float radius, Pen pen)
+    {
+        using var path = BuildRoundPath(rect, radius);
+        g.DrawPath(pen, path);
+    }
+
+    public static void DrawCrispLogo(Graphics g, Image? logo, Rectangle dest)
+    {
+        if (logo == null) return;
+        var prevInterp = g.InterpolationMode;
+        var prevSmooth = g.SmoothingMode;
+        var prevOffset = g.PixelOffsetMode;
+        var prevComp = g.CompositingQuality;
+
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.CompositingQuality = CompositingQuality.HighQuality;
+        g.DrawImage(logo, dest);
+
+        g.InterpolationMode = prevInterp;
+        g.SmoothingMode = prevSmooth;
+        g.PixelOffsetMode = prevOffset;
+        g.CompositingQuality = prevComp;
+    }
+
+    public static void DrawAmbientHero(Graphics g, int width, int heroHeight)
+    {
+        using (var white = new SolidBrush(Color.White))
+        {
+            g.FillRectangle(white, 0, 0, width, heroHeight);
+        }
+
+        // Soft sapphire radial glow
+        using (var gp = new GraphicsPath())
+        {
+            gp.AddEllipse(width / 2f - 180f, -95f, 360f, 260f);
+            using var pgb = new PathGradientBrush(gp)
+            {
+                CenterColor = Color.FromArgb(30, 37, 99, 235),
+                SurroundColors = new[] { Color.FromArgb(0, 255, 255, 255) }
+            };
+            g.FillPath(pgb, gp);
+        }
+
+        // Soft cyan accent glow
+        using (var gp2 = new GraphicsPath())
+        {
+            gp2.AddEllipse(width / 2f - 40f, -65f, 260f, 200f);
+            using var pgb2 = new PathGradientBrush(gp2)
+            {
+                CenterColor = Color.FromArgb(24, 6, 182, 212),
+                SurroundColors = new[] { Color.FromArgb(0, 255, 255, 255) }
+            };
+            g.FillPath(pgb2, gp2);
+        }
+    }
+
+    public static void DrawLogoTile(Graphics g, Image? logo, Icon? fallback, Rectangle tileRect)
+    {
+        // Soft smooth layered elevation shadow
+        for (int i = 6; i >= 1; i--)
+        {
+            var sh = new RectangleF(
+                tileRect.X - i * 0.8f,
+                tileRect.Y + i * 1.4f,
+                tileRect.Width + i * 1.6f,
+                tileRect.Height + i * 1.0f);
+            using var shBrush = new SolidBrush(Color.FromArgb(4 + (7 - i), 30, 58, 138));
+            DrawRoundedRect(g, sh, 18f, shBrush);
+        }
+
+        using var tileBrush = new SolidBrush(Color.White);
+        DrawRoundedRect(g, tileRect, 16f, tileBrush);
+        using var borderPen = new Pen(Color.FromArgb(20, 15, 23, 42), 1f);
+        DrawRoundedBorder(g, tileRect, 16f, borderPen);
+
+        int pad = Math.Max(8, tileRect.Width / 8);
+        var logoRect = new Rectangle(tileRect.X + pad, tileRect.Y + pad, tileRect.Width - pad * 2, tileRect.Height - pad * 2);
+        if (logo != null)
+        {
+            DrawCrispLogo(g, logo, logoRect);
+        }
+        else if (fallback != null)
+        {
+            g.DrawIcon(fallback, logoRect);
+        }
+    }
+
+    public static void SplitStatus(string raw, out string title, out string detail)
+    {
+        int idx = raw.IndexOf('|');
+        if (idx >= 0)
+        {
+            title = raw[..idx];
+            detail = raw[(idx + 1)..];
+        }
+        else
+        {
+            title = raw;
+            detail = "";
+        }
+    }
+}
+
+internal sealed class ChromeIconButton : Control
+{
+    private readonly bool _isClose;
+    private bool _hovered;
+    private bool _pressed;
+
+    public ChromeIconButton(bool isClose)
+    {
+        _isClose = isClose;
+        SetStyle(ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.UserPaint |
+                 ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.SupportsTransparentBackColor, true);
+        Size = new Size(30, 28);
+        Cursor = Cursors.Hand;
+        BackColor = Color.Transparent;
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hovered = false; _pressed = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { _pressed = true; Invalidate(); } base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { _pressed = false; Invalidate(); base.OnMouseUp(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+        if (_hovered)
+        {
+            Color bg = _isClose
+                ? (_pressed ? Color.FromArgb(220, 38, 38) : Color.FromArgb(239, 68, 68))
+                : (_pressed ? Color.FromArgb(203, 213, 225) : Color.FromArgb(226, 232, 240));
+            using var brush = new SolidBrush(bg);
+            BrandAssets.DrawRoundedRect(g, new RectangleF(1, 1, Width - 2, Height - 2), 8f, brush);
+        }
+
+        Color fg = (_hovered && _isClose) ? Color.White : Color.FromArgb(100, 116, 139);
+        using var pen = new Pen(fg, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        float cx = Width / 2f;
+        float cy = Height / 2f;
+        if (_isClose)
+        {
+            g.DrawLine(pen, cx - 4.2f, cy - 4.2f, cx + 4.2f, cy + 4.2f);
+            g.DrawLine(pen, cx + 4.2f, cy - 4.2f, cx - 4.2f, cy + 4.2f);
+        }
+        else
+        {
+            g.DrawLine(pen, cx - 4.5f, cy, cx + 4.5f, cy);
+        }
+    }
+}
+
+internal sealed class BrandProgressBar : Control
+{
+    private int _value;
+    private float _shimmerOffset = -0.35f;
+    private readonly System.Windows.Forms.Timer _animTimer;
+
+    public BrandProgressBar()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.UserPaint |
+                 ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.ResizeRedraw, true);
+        Height = 8;
+        _animTimer = new System.Windows.Forms.Timer { Interval = 28 };
+        _animTimer.Tick += (_, _) =>
+        {
+            _shimmerOffset += 0.024f;
+            if (_shimmerOffset > 1.35f) _shimmerOffset = -0.35f;
+            Invalidate();
+        };
+    }
+
+    public bool AnimateShimmer
+    {
+        set
+        {
+            if (value) _animTimer.Start();
+            else _animTimer.Stop();
+        }
+    }
+
+    public int Value
+    {
+        get => _value;
+        set
+        {
+            int next = Math.Clamp(value, 0, 100);
+            if (_value != next)
+            {
+                _value = next;
+                Invalidate();
+            }
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _animTimer.Dispose();
+        base.Dispose(disposing);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+        using var bg = new SolidBrush(Parent?.BackColor ?? Color.FromArgb(248, 250, 252));
+        g.FillRectangle(bg, ClientRectangle);
+
+        var trackRect = new RectangleF(0, 0, Width, Height);
+        float radius = Height / 2f;
+        using var trackBrush = new SolidBrush(Color.FromArgb(226, 232, 240));
+        BrandAssets.DrawRoundedRect(g, trackRect, radius, trackBrush);
+
+        if (_value <= 0) return;
+
+        float fillWidth = Math.Max(Height, Width * (_value / 100f));
+        fillWidth = Math.Min(Width, fillWidth);
+        var fillRect = new RectangleF(0, 0, fillWidth, Height);
+        using var clipPath = BrandAssets.BuildRoundPath(fillRect, radius);
+        using (var fillBrush = new LinearGradientBrush(
+            trackRect,
+            Color.FromArgb(29, 78, 216),
+            Color.FromArgb(6, 182, 212),
+            LinearGradientMode.Horizontal))
+        {
+            g.FillPath(fillBrush, clipPath);
+        }
+
+        if (_value < 100)
+        {
+            g.SetClip(clipPath);
+            float sx = _shimmerOffset * fillWidth;
+            float sw = Math.Max(46f, fillWidth * 0.32f);
+            var sheenRect = new RectangleF(sx - sw / 2f, 0, sw, Height);
+            using var sheen = new LinearGradientBrush(
+                sheenRect,
+                Color.FromArgb(0, 255, 255, 255),
+                Color.FromArgb(0, 255, 255, 255),
+                LinearGradientMode.Horizontal);
+            sheen.InterpolationColors = new ColorBlend
+            {
+                Positions = new[] { 0f, 0.5f, 1f },
+                Colors = new[]
+                {
+                    Color.FromArgb(0, 255, 255, 255),
+                    Color.FromArgb(115, 255, 255, 255),
+                    Color.FromArgb(0, 255, 255, 255)
+                }
+            };
+            g.FillRectangle(sheen, sheenRect);
+            g.ResetClip();
+        }
+    }
+}
+
 internal sealed class SetupForm : Form
 {
     private readonly string? _localZip;
     private readonly bool _launchAfter;
+    private readonly Bitmap? _logo;
     private readonly Label _statusLabel;
-    private readonly Label _subLabel;
-    private readonly ProgressBar _bar;
+    private readonly Label _detailLabel;
+    private readonly Label _pctLabel;
+    private readonly BrandProgressBar _bar;
     private readonly CancellationTokenSource _cts = new();
 
-    public SetupForm(string? localZip, bool launchAfter)
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+            cp.ClassStyle |= NativeWin.CS_DROPSHADOW;
+            return cp;
+        }
+    }
+
+    public SetupForm(string? localZip, bool launchAfter, bool previewOnly = false)
     {
         _localZip = localZip;
         _launchAfter = launchAfter;
+        _logo = BrandAssets.LoadLogo();
 
         Text = "Cài đặt TL Browser";
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = true;
+        FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(460, 212);
-        BackColor = Color.FromArgb(247, 250, 255);
+        ClientSize = new Size(496, 294);
+        BackColor = Color.FromArgb(248, 250, 252);
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+        DoubleBuffered = true;
         try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { }
+
+        const int heroH = 178;
+
+        var minBtn = new ChromeIconButton(false) { Location = new Point(ClientSize.Width - 72, 12) };
+        minBtn.Click += (_, _) => WindowState = FormWindowState.Minimized;
+        Controls.Add(minBtn);
+
+        var closeBtn = new ChromeIconButton(true) { Location = new Point(ClientSize.Width - 40, 12) };
+        closeBtn.Click += (_, _) => { _cts.Cancel(); Close(); };
+        Controls.Add(closeBtn);
 
         var title = new Label
         {
             Text = "TL Browser",
-            Font = new Font("Segoe UI", 17f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 20f, FontStyle.Bold),
             ForeColor = Color.FromArgb(15, 23, 42),
-            AutoSize = true,
-            Location = new Point(78, 28)
+            TextAlign = ContentAlignment.MiddleCenter,
+            BackColor = Color.Transparent,
+            Location = new Point(24, 102),
+            Size = new Size(ClientSize.Width - 48, 36)
         };
         Controls.Add(title);
 
         var tagline = new Label
         {
-            Text = "Đa phiên · Proxy · Chặn quảng cáo 100% · Đồng bộ E2EE",
-            Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
+            Text = "Nhanh gọn, riêng tư và đồng bộ dễ dàng",
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
             ForeColor = Color.FromArgb(71, 85, 105),
-            AutoSize = true,
-            Location = new Point(80, 60)
+            TextAlign = ContentAlignment.MiddleCenter,
+            BackColor = Color.Transparent,
+            Location = new Point(24, 138),
+            Size = new Size(ClientSize.Width - 48, 24)
         };
         Controls.Add(tagline);
 
         _statusLabel = new Label
         {
-            Text = "Đang khởi tạo trình cài đặt...",
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(30, 64, 175),
-            Location = new Point(28, 108),
-            Size = new Size(404, 22)
+            Text = previewOnly ? "Đang tải TL Browser..." : "Đang chuẩn bị cài đặt...",
+            Font = new Font("Segoe UI Semibold", 9.75f, FontStyle.Regular),
+            ForeColor = Color.FromArgb(15, 23, 42),
+            Location = new Point(32, heroH + 18),
+            Size = new Size(344, 22),
+            AutoEllipsis = true
         };
         Controls.Add(_statusLabel);
 
-        _bar = new ProgressBar
+        _pctLabel = new Label
         {
-            Location = new Point(28, 136),
-            Size = new Size(404, 16),
-            Style = ProgressBarStyle.Continuous,
-            Minimum = 0,
-            Maximum = 100,
-            Value = 4
+            Text = previewOnly ? "43%" : "4%",
+            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(29, 78, 216),
+            Location = new Point(ClientSize.Width - 96, heroH + 17),
+            Size = new Size(64, 24),
+            TextAlign = ContentAlignment.MiddleRight
+        };
+        Controls.Add(_pctLabel);
+
+        _detailLabel = new Label
+        {
+            Text = previewOnly ? "95,4 / 223,1 MB · 14,8 MB/s" : "Đang kết nối...",
+            Font = new Font("Segoe UI", 8.6f),
+            ForeColor = Color.FromArgb(100, 116, 139),
+            Location = new Point(32, heroH + 40),
+            Size = new Size(360, 18)
+        };
+        Controls.Add(_detailLabel);
+
+        _bar = new BrandProgressBar
+        {
+            Location = new Point(32, heroH + 66),
+            Size = new Size(ClientSize.Width - 64, 8),
+            Value = previewOnly ? 43 : 4,
+            AnimateShimmer = true
         };
         Controls.Add(_bar);
 
-        _subLabel = new Label
+        var footer = new Label
         {
-            Text = "Cài đặt cho tài khoản hiện tại • Không cần quyền quản trị viên",
-            Font = new Font("Segoe UI", 8.3f),
-            ForeColor = Color.FromArgb(100, 116, 139),
-            Location = new Point(28, 162),
-            Size = new Size(404, 22)
+            Text = "Trình duyệt sẽ tự động mở sau khi hoàn tất",
+            Font = new Font("Segoe UI", 8.4f),
+            ForeColor = Color.FromArgb(148, 163, 184),
+            TextAlign = ContentAlignment.MiddleCenter,
+            Location = new Point(24, heroH + 84),
+            Size = new Size(ClientSize.Width - 48, 20)
         };
-        Controls.Add(_subLabel);
+        Controls.Add(footer);
+
+        // Allow dragging frameless card from header or empty surfaces
+        void AttachDrag(Control c) => c.MouseDown += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left) NativeWin.BeginDrag(Handle);
+        };
+        AttachDrag(this);
+        AttachDrag(title);
+        AttachDrag(tagline);
+        AttachDrag(footer);
 
         Paint += (_, e) =>
         {
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            if (Icon != null)
-            {
-                e.Graphics.DrawIcon(Icon, new Rectangle(24, 28, 44, 44));
-            }
-            using var pen = new Pen(Color.FromArgb(219, 234, 254), 1);
-            e.Graphics.DrawLine(pen, 24, 92, 436, 92);
+            var g = e.Graphics;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            BrandAssets.DrawAmbientHero(g, ClientSize.Width, heroH);
+            BrandAssets.DrawLogoTile(g, _logo, Icon, new Rectangle(ClientSize.Width / 2 - 33, 24, 66, 66));
+
+            using var divider = new Pen(Color.FromArgb(226, 232, 240), 1f);
+            g.DrawLine(divider, 0, heroH, ClientSize.Width, heroH);
         };
 
+        HandleCreated += (_, _) => NativeWin.EnableRoundedCorners(Handle);
         FormClosing += (_, _) => _cts.Cancel();
-        Shown += async (_, _) => await StartInstallAsync();
+        FormClosed += (_, _) => _logo?.Dispose();
+        if (!previewOnly)
+        {
+            Shown += async (_, _) => await StartInstallAsync();
+        }
     }
 
     private async Task StartInstallAsync()
     {
-        var progress = new Progress<int>(v => _bar.Value = Math.Clamp(v, 0, 100));
-        var status = new Progress<string>(msg => _statusLabel.Text = msg);
+        var progress = new Progress<int>(v =>
+        {
+            int clamped = Math.Clamp(v, 0, 100);
+            _bar.Value = clamped;
+            _pctLabel.Text = $"{clamped}%";
+        });
+        var status = new Progress<string>(msg =>
+        {
+            BrandAssets.SplitStatus(msg, out string main, out string detail);
+            _statusLabel.Text = main;
+            _detailLabel.Text = string.IsNullOrEmpty(detail) ? "Vui lòng giữ cửa sổ mở" : detail;
+        });
         try
         {
             using var engine = new InstallerEngine();
             await engine.RunAsync(_localZip, _launchAfter, progress, status, _cts.Token);
+            _bar.AnimateShimmer = false;
             await Task.Delay(500);
             Close();
         }
@@ -484,9 +919,11 @@ internal sealed class SetupForm : Form
         }
         catch (Exception ex)
         {
+            _bar.AnimateShimmer = false;
             _statusLabel.ForeColor = Color.FromArgb(185, 28, 28);
             _statusLabel.Text = "Cài đặt chưa hoàn tất";
-            MessageBox.Show(ex.Message, "TL Browser Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            _detailLabel.Text = "Vui lòng thử lại sau";
+            MessageBox.Show(ex.Message, "TL Browser", MessageBoxButtons.OK, MessageBoxIcon.Error);
             Close();
         }
     }
@@ -506,12 +943,12 @@ internal sealed class UpdateEngine : IDisposable
         IProgress<string>? status,
         CancellationToken ct)
     {
-        status?.Report("Đang chờ TL Browser đóng hoàn toàn...");
+        status?.Report("Đang chuẩn bị cập nhật...");
         progress?.Report(10);
 
         await Task.Run(() => WaitForProcessesToExit(waitPid, targetDir), ct);
 
-        status?.Report("Đang cập nhật tệp ứng dụng...");
+        status?.Report("Đang cập nhật TL Browser...");
         progress?.Report(40);
 
         Directory.CreateDirectory(targetDir);
@@ -523,7 +960,7 @@ internal sealed class UpdateEngine : IDisposable
             TryUpdateUninstallVersion(version.TrimStart('v', 'V'));
         }
 
-        status?.Report("Đang dọn dẹp tệp tạm...");
+        status?.Report("Đang hoàn tất...");
         progress?.Report(92);
         TryCleanupStaging(sourceDir);
 
@@ -664,75 +1101,145 @@ internal sealed class UpdateForm : Form
     private readonly string _targetDir;
     private readonly string _version;
     private readonly bool _launchAfter;
+    private readonly Bitmap? _logo;
     private readonly Label _statusLabel;
-    private readonly ProgressBar _bar;
+    private readonly Label _pctLabel;
+    private readonly BrandProgressBar _bar;
 
-    public UpdateForm(int waitPid, string sourceDir, string targetDir, string version, bool launchAfter)
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+            cp.ClassStyle |= NativeWin.CS_DROPSHADOW;
+            return cp;
+        }
+    }
+
+    public UpdateForm(int waitPid, string sourceDir, string targetDir, string version, bool launchAfter, bool previewOnly = false)
     {
         _waitPid = waitPid;
         _sourceDir = sourceDir;
         _targetDir = targetDir;
         _version = version;
         _launchAfter = launchAfter;
+        _logo = BrandAssets.LoadLogo();
 
         Text = "Cập nhật TL Browser";
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        ControlBox = false;
+        FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(420, 150);
-        BackColor = Color.FromArgb(247, 250, 255);
+        ClientSize = new Size(460, 246);
+        BackColor = Color.FromArgb(248, 250, 252);
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+        DoubleBuffered = true;
         try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { }
+
+        const int heroH = 148;
 
         var title = new Label
         {
-            Text = string.IsNullOrWhiteSpace(version) ? "Đang cập nhật TL Browser" : $"Đang cập nhật TL Browser ({version})",
-            Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+            Text = string.IsNullOrWhiteSpace(version) ? "Đang cập nhật TL Browser" : $"Đang cập nhật ({version})",
+            Font = new Font("Segoe UI", 16f, FontStyle.Bold),
             ForeColor = Color.FromArgb(15, 23, 42),
-            Location = new Point(24, 24),
-            Size = new Size(372, 26)
+            TextAlign = ContentAlignment.MiddleCenter,
+            BackColor = Color.Transparent,
+            Location = new Point(24, 90),
+            Size = new Size(ClientSize.Width - 48, 30)
         };
         Controls.Add(title);
 
+        var sub = new Label
+        {
+            Text = "Trình duyệt sẽ tự động mở lại trong giây lát",
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Color.FromArgb(71, 85, 105),
+            TextAlign = ContentAlignment.MiddleCenter,
+            BackColor = Color.Transparent,
+            Location = new Point(24, 120),
+            Size = new Size(ClientSize.Width - 48, 20)
+        };
+        Controls.Add(sub);
+
         _statusLabel = new Label
         {
-            Text = "Đang chuẩn bị cập nhật...",
-            ForeColor = Color.FromArgb(30, 64, 175),
-            Location = new Point(24, 60),
-            Size = new Size(372, 22)
+            Text = previewOnly ? "Đang cập nhật TL Browser..." : "Đang chuẩn bị cập nhật...",
+            Font = new Font("Segoe UI Semibold", 9.3f, FontStyle.Regular),
+            ForeColor = Color.FromArgb(15, 23, 42),
+            Location = new Point(30, heroH + 22),
+            Size = new Size(330, 22)
         };
         Controls.Add(_statusLabel);
 
-        _bar = new ProgressBar
+        _pctLabel = new Label
         {
-            Location = new Point(24, 92),
-            Size = new Size(372, 16),
-            Style = ProgressBarStyle.Continuous,
-            Minimum = 0,
-            Maximum = 100,
-            Value = 5
+            Text = previewOnly ? "68%" : "5%",
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(29, 78, 216),
+            Location = new Point(ClientSize.Width - 90, heroH + 21),
+            Size = new Size(60, 24),
+            TextAlign = ContentAlignment.MiddleRight
+        };
+        Controls.Add(_pctLabel);
+
+        _bar = new BrandProgressBar
+        {
+            Location = new Point(30, heroH + 54),
+            Size = new Size(ClientSize.Width - 60, 8),
+            Value = previewOnly ? 68 : 5,
+            AnimateShimmer = true
         };
         Controls.Add(_bar);
 
-        Shown += async (_, _) => await StartUpdateAsync();
+        void AttachDrag(Control c) => c.MouseDown += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left) NativeWin.BeginDrag(Handle);
+        };
+        AttachDrag(this);
+        AttachDrag(title);
+        AttachDrag(sub);
+
+        Paint += (_, e) =>
+        {
+            var g = e.Graphics;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            BrandAssets.DrawAmbientHero(g, ClientSize.Width, heroH);
+            BrandAssets.DrawLogoTile(g, _logo, Icon, new Rectangle(ClientSize.Width / 2 - 28, 22, 56, 56));
+
+            using var divider = new Pen(Color.FromArgb(226, 232, 240), 1f);
+            g.DrawLine(divider, 0, heroH, ClientSize.Width, heroH);
+        };
+
+        HandleCreated += (_, _) => NativeWin.EnableRoundedCorners(Handle);
+        FormClosed += (_, _) => _logo?.Dispose();
+        if (!previewOnly)
+        {
+            Shown += async (_, _) => await StartUpdateAsync();
+        }
     }
 
     private async Task StartUpdateAsync()
     {
-        var progress = new Progress<int>(v => _bar.Value = Math.Clamp(v, 0, 100));
+        var progress = new Progress<int>(v =>
+        {
+            int clamped = Math.Clamp(v, 0, 100);
+            _bar.Value = clamped;
+            _pctLabel.Text = $"{clamped}%";
+        });
         var status = new Progress<string>(msg => _statusLabel.Text = msg);
         try
         {
             using var engine = new UpdateEngine();
             await engine.ApplyAsync(_waitPid, _sourceDir, _targetDir, _version, _launchAfter, progress, status, CancellationToken.None);
+            _bar.AnimateShimmer = false;
             await Task.Delay(350);
             Close();
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Không thể hoàn tất cập nhật: {ex.Message}", "Cập nhật TL Browser", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            _bar.AnimateShimmer = false;
+            MessageBox.Show($"Chưa thể hoàn tất cập nhật: {ex.Message}", "TL Browser", MessageBoxButtons.OK, MessageBoxIcon.Error);
             Close();
         }
     }
