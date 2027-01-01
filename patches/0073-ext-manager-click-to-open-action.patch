@@ -1,0 +1,284 @@
+From f4c1c665a8a3b2487806b0def3696a145feeef88 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 15:07:10 +0700
+Subject: [PATCH] crb: allow clicking extensions in chrome://tl-ext-manager to
+ open popup/action (0073)
+
+---
+ chrome/browser/crb_containers/crb_i18n.h      |   1 +
+ .../browser/crb_containers/ext_manager_ui.cc  | 126 +++++++++++++++++-
+ 2 files changed, 124 insertions(+), 3 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/crb_i18n.h b/chrome/browser/crb_containers/crb_i18n.h
+index b783b6ef8c..ced960e28b 100644
+--- a/chrome/browser/crb_containers/crb_i18n.h
++++ b/chrome/browser/crb_containers/crb_i18n.h
+@@ -104,6 +104,7 @@ inline constexpr char kCrbEnI18nJs[] = R"JS(
+     "Mở trang quản lý tiện ích": "Open extensions page",
+     "Bật/tắt tất cả": "Toggle all",
+     "Tìm tiện ích...": "Search extensions...",
++    "Nhấn để mở tiện ích": "Click to open extension",
+     "Không tìm thấy tiện ích phù hợp.": "No matching extensions found.",
+ 
+     // Home
+diff --git a/chrome/browser/crb_containers/ext_manager_ui.cc b/chrome/browser/crb_containers/ext_manager_ui.cc
+index 117f45c03e..ce888728c1 100644
+--- a/chrome/browser/crb_containers/ext_manager_ui.cc
++++ b/chrome/browser/crb_containers/ext_manager_ui.cc
+@@ -24,15 +24,23 @@
+ #include "chrome/browser/crb_containers/crb_i18n.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
++#include "chrome/browser/extensions/extension_action_runner.h"
++#include "chrome/browser/extensions/extension_view_host.h"
++#include "chrome/browser/extensions/extension_view_host_factory.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
++#include "chrome/browser/ui/views/extensions/extension_popup.h"
+ #include "chrome/browser/ui/webui/extensions/extension_icon_source.h"
+ #include "content/public/browser/url_data_source.h"
+ #include "content/public/browser/web_ui.h"
+ #include "content/public/browser/web_ui_data_source.h"
+ #include "content/public/browser/web_ui_message_handler.h"
+ #include "extensions/browser/disable_reason.h"
++#include "extensions/browser/extension_action.h"
++#include "extensions/browser/extension_action_manager.h"
+ #include "extensions/browser/extension_registrar.h"
+ #include "extensions/browser/extension_registry.h"
+ #include "extensions/browser/ui_util.h"
+@@ -47,6 +55,7 @@
+ #include "ui/gfx/geometry/size.h"
+ #include "ui/views/bubble/bubble_dialog_delegate_view.h"
+ #include "ui/views/controls/webview/webview.h"
++#include "ui/views/view_tracker.h"
+ #include "ui/views/widget/widget.h"
+ #include "url/gurl.h"
+ 
+@@ -129,6 +138,10 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+ .row { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); transition: border-color 0.14s ease; }
+ .row:hover { border-color: var(--accent); }
+ .row.disabled { opacity: 0.62; }
++.row-main { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; border-radius: 7px; padding: 2px 3px; margin: -2px -3px; transition: background 0.14s ease; }
++.row-main.clickable { cursor: pointer; }
++.row-main.clickable:hover { background: var(--surface-subtle); }
++.row-main.clickable:hover .name { color: var(--accent-text); }
+ .ico-box { width: 30px; height: 30px; border-radius: 7px; overflow: hidden; background: var(--surface-subtle); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+ .ico-box img { width: 24px; height: 24px; object-fit: contain; display: block; }
+ .info { flex: 1; min-width: 0; }
+@@ -230,6 +243,21 @@ function renderExtensions() {
+   for (const ext of filtered) {
+     const row = document.createElement('div');
+     row.className = 'row' + (ext.enabled ? '' : ' disabled');
++    const main = document.createElement('div');
++    const canOpen = !!(ext.enabled && ext.has_action);
++    main.className = 'row-main' + (canOpen ? ' clickable' : '');
++    if (canOpen) {
++      main.title = 'Nhấn để mở tiện ích';
++      main.setAttribute('role', 'button');
++      main.tabIndex = 0;
++      main.onclick = () => send('open_action', { id: ext.id });
++      main.onkeydown = (e) => {
++        if (e.key === 'Enter' || e.key === ' ') {
++          e.preventDefault();
++          send('open_action', { id: ext.id });
++        }
++      };
++    }
+     const ico = document.createElement('div');
+     ico.className = 'ico-box';
+     const img = document.createElement('img');
+@@ -239,7 +267,7 @@ function renderExtensions() {
+     ico.appendChild(img);
+ 
+     const info = document.createElement('div'); info.className = 'info';
+-    const nm = document.createElement('div'); nm.className = 'name'; nm.textContent = ext.name; nm.title = ext.name;
++    const nm = document.createElement('div'); nm.className = 'name'; nm.textContent = ext.name; nm.title = canOpen ? 'Nhấn để mở tiện ích' : ext.name;
+     const mt = document.createElement('div'); mt.className = 'meta';
+     const v = document.createElement('span'); v.textContent = 'v' + ext.version; mt.appendChild(v);
+     if (ext.builtin) {
+@@ -248,14 +276,16 @@ function renderExtensions() {
+       const t = document.createElement('span'); t.className = 'tag tag-dev'; t.textContent = 'nhà phát triển'; mt.appendChild(t);
+     }
+     info.appendChild(nm); info.appendChild(mt);
++    main.appendChild(ico); main.appendChild(info);
+ 
+     const pin = document.createElement('button');
+     pin.type = 'button'; pin.className = 'pin-btn' + (ext.pinned ? ' pinned' : '');
+     pin.title = ext.pinned ? 'Bỏ ghim' : 'Ghim';
+     pin.innerHTML = ICON_PIN;
+-    pin.onclick = () => send('pin', { id: ext.id, pinned: !ext.pinned });
++    pin.onclick = (e) => { e.stopPropagation(); send('pin', { id: ext.id, pinned: !ext.pinned }); };
+ 
+     const sw = document.createElement('label'); sw.className = 'switch';
++    sw.onclick = (e) => e.stopPropagation();
+     const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = ext.enabled; inp.disabled = ext.builtin;
+     inp.onchange = () => send('toggle', { id: ext.id, enabled: inp.checked });
+     const sl = document.createElement('span'); sl.className = 'slider';
+@@ -265,7 +295,7 @@ function renderExtensions() {
+     more.type = 'button'; more.className = 'more-btn'; more.title = 'Tùy chọn'; more.innerHTML = ICON_MORE;
+     more.onclick = (e) => { e.stopPropagation(); openRowMenu(more, ext); };
+ 
+-    row.appendChild(ico); row.appendChild(info); row.appendChild(pin); row.appendChild(sw); row.appendChild(more);
++    row.appendChild(main); row.appendChild(pin); row.appendChild(sw); row.appendChild(more);
+     list.appendChild(row);
+   }
+ }
+@@ -313,6 +343,7 @@ bool ShouldHandleExtMgr(const std::string& path) {
+ }
+ 
+ void OpenUrlFromExtManager(const GURL& url);
++void TriggerExtensionFromExtManager(const std::string& ext_id);
+ 
+ class ExtManagerMessageHandler : public content::WebUIMessageHandler {
+  public:
+@@ -356,6 +387,7 @@ class ExtManagerMessageHandler : public content::WebUIMessageHandler {
+       std::sort(sorted.begin(), sorted.end(), [](const auto* a, const auto* b) {
+         return base::ToLowerASCII(a->name()) < base::ToLowerASCII(b->name());
+       });
++      auto* action_mgr = extensions::ExtensionActionManager::Get(profile);
+       for (const auto* ext : sorted) {
+         const bool is_builtin =
+             extensions::Manifest::IsComponentLocation(ext->location());
+@@ -365,6 +397,8 @@ class ExtManagerMessageHandler : public content::WebUIMessageHandler {
+             registry->enabled_extensions().Contains(ext->id());
+         const bool is_pinned =
+             toolbar_model && toolbar_model->IsActionPinned(ext->id());
++        const bool has_action =
++            action_mgr && action_mgr->GetExtensionAction(*ext) != nullptr;
+         const GURL hp = extensions::ManifestURL::GetHomepageURL(ext);
+         base::DictValue d;
+         d.Set("id", ext->id());
+@@ -374,6 +408,7 @@ class ExtManagerMessageHandler : public content::WebUIMessageHandler {
+         d.Set("builtin", is_builtin);
+         d.Set("source", is_builtin ? "builtin" : (is_dev ? "dev" : "store"));
+         d.Set("pinned", is_pinned);
++        d.Set("has_action", has_action);
+         d.Set("homepage", hp.is_valid() ? hp.spec() : "");
+         ext_list.Append(std::move(d));
+       }
+@@ -436,6 +471,11 @@ class ExtManagerMessageHandler : public content::WebUIMessageHandler {
+         registrar->UninstallExtension(
+             *id, extensions::UNINSTALL_REASON_USER_INITIATED, nullptr);
+       }
++    } else if (action == "open_action") {
++      if (const auto* id = p.FindString("id"); id && !id->empty()) {
++        TriggerExtensionFromExtManager(*id);
++        return;
++      }
+     } else if (action == "open_url") {
+       if (const auto* u = p.FindString("url")) {
+         const GURL target(*u);
+@@ -461,6 +501,7 @@ class ExtManagerBubbleHolder {
+     widget_.reset();
+     delegate_.reset();
+     browser_ = browser;
++    anchor_tracker_.SetView(anchor);
+ 
+     delegate_ = std::make_unique<views::BubbleDialogDelegate>(
+         anchor, views::BubbleBorder::TOP_RIGHT);
+@@ -489,6 +530,80 @@ class ExtManagerBubbleHolder {
+     }
+   }
+ 
++  void TriggerExtension(const std::string& ext_id) {
++    BrowserWindowInterface* browser = browser_;
++    if (!browser || !browser->GetProfile()) {
++      Hide();
++      return;
++    }
++    Hide();
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](ExtManagerBubbleHolder* holder,
++               BrowserWindowInterface* target_browser, std::string id) {
++              bool alive = false;
++              for (BrowserWindowInterface* b :
++                   GetAllBrowserWindowInterfaces()) {
++                if (b == target_browser) {
++                  alive = true;
++                  break;
++                }
++              }
++              if (!alive || !target_browser->GetProfile()) {
++                return;
++              }
++              views::View* target_anchor = holder->anchor_tracker_.view();
++              Profile* profile = target_browser->GetProfile();
++              auto* registry = extensions::ExtensionRegistry::Get(profile);
++              const extensions::Extension* ext =
++                  registry ? registry->enabled_extensions().GetByID(id)
++                           : nullptr;
++              if (!ext) {
++                return;
++              }
++              auto* action_mgr = extensions::ExtensionActionManager::Get(profile);
++              extensions::ExtensionAction* ext_action =
++                  action_mgr ? action_mgr->GetExtensionAction(*ext) : nullptr;
++              if (!ext_action) {
++                return;
++              }
++              bool should_show_popup = true;
++              if (auto* tsm = target_browser->GetTabStripModel()) {
++                if (content::WebContents* wc = tsm->GetActiveWebContents()) {
++                  if (auto* runner =
++                          extensions::ExtensionActionRunner::GetForWebContents(
++                              wc)) {
++                    const auto res =
++                        runner->RunAction(ext, /*grant_tab_permissions=*/true);
++                    should_show_popup =
++                        (res ==
++                         extensions::ExtensionAction::ShowAction::kShowPopup);
++                  }
++                }
++              }
++              if (!should_show_popup || !target_anchor) {
++                return;
++              }
++              GURL popup_url = ext_action->GetPopupUrl(
++                  extensions::ExtensionAction::kDefaultTabId);
++              if (!popup_url.is_valid()) {
++                return;
++              }
++              auto host = extensions::ExtensionViewHostFactory::CreatePopupHost(
++                  *ext, popup_url, target_browser);
++              if (!host) {
++                return;
++              }
++              ExtensionPopup::ShowPopup(
++                  target_browser, std::move(host),
++                  views::BubbleAnchor(target_anchor),
++                  views::BubbleBorder::TOP_RIGHT, PopupShowAction::kShow,
++                  ShowPopupCallback());
++            },
++            this, browser, ext_id));
++  }
++
+   bool IsShowing() const { return widget_ && !widget_->IsClosed(); }
+ 
+   void Hide() {
+@@ -507,6 +622,7 @@ class ExtManagerBubbleHolder {
+   }
+ 
+   raw_ptr<BrowserWindowInterface> browser_ = nullptr;
++  views::ViewTracker anchor_tracker_;
+   std::unique_ptr<views::BubbleDialogDelegate> delegate_;
+   std::unique_ptr<views::Widget> widget_;
+ };
+@@ -520,6 +636,10 @@ void OpenUrlFromExtManager(const GURL& url) {
+   GetHolder().OpenUrl(url);
+ }
+ 
++void TriggerExtensionFromExtManager(const std::string& ext_id) {
++  GetHolder().TriggerExtension(ext_id);
++}
++
+ }  // namespace
+ 
+ CrbExtManagerUI::CrbExtManagerUI(content::WebUI* web_ui)
+-- 
+2.55.0.windows.3
+
