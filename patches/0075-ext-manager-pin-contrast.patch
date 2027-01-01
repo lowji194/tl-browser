@@ -1,0 +1,57 @@
+From 734a22cb183c2ffeaccc0a00ef233f2d6438120d Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 15:38:14 +0700
+Subject: [PATCH] crb: improve pinned vs unpinned extension button contrast in
+ tl-ext-manager (0075)
+
+---
+ .../browser/crb_containers/ext_manager_ui.cc  | 19 ++++++++++++++-----
+ 1 file changed, 14 insertions(+), 5 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/ext_manager_ui.cc b/chrome/browser/crb_containers/ext_manager_ui.cc
+index ce888728c1..4bb7e9c085 100644
+--- a/chrome/browser/crb_containers/ext_manager_ui.cc
++++ b/chrome/browser/crb_containers/ext_manager_ui.cc
+@@ -150,9 +150,17 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+ .tag { padding: 1px 6px; border-radius: 5px; font-weight: 600; font-size: 11px; }
+ .tag-builtin { background: rgba(29,78,216,0.14); color: var(--accent-text); }
+ .tag-dev { background: rgba(217,119,6,0.16); color: #b45309; }
+-.pin-btn, .more-btn { width: 26px; height: 26px; border-radius: 7px; border: none; background: transparent; color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+-.pin-btn:hover, .more-btn:hover { background: var(--surface-subtle); color: var(--text); }
+-.pin-btn.pinned { color: var(--accent-text); }
++.pin-btn, .more-btn { width: 28px; height: 28px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; transition: background 140ms ease, color 140ms ease, border-color 140ms ease, opacity 140ms ease; }
++.pin-btn { opacity: 0.58; }
++.pin-btn:hover, .more-btn:hover { background: var(--surface-subtle); color: var(--text); opacity: 1; }
++.pin-btn.pinned { opacity: 1; color: #1d4ed8; background: rgba(37, 99, 235, 0.14); border-color: rgba(37, 99, 235, 0.34); }
++.pin-btn.pinned:hover { background: rgba(37, 99, 235, 0.22); border-color: rgba(37, 99, 235, 0.48); }
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .pin-btn.pinned { color: #60a5fa; background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.42); }
++  :root:not([data-theme="light"]) .pin-btn.pinned:hover { background: rgba(59, 130, 246, 0.3); }
++}
++:root[data-theme="dark"] .pin-btn.pinned { color: #60a5fa; background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.42); }
++:root[data-theme="dark"] .pin-btn.pinned:hover { background: rgba(59, 130, 246, 0.3); }
+ .switch { position: relative; width: 34px; height: 19px; flex-shrink: 0; display: inline-block; }
+ .switch input { opacity: 0; width: 0; height: 0; }
+ .slider { position: absolute; inset: 0; border-radius: 999px; background: rgba(30, 58, 138, 0.22); transition: 150ms; cursor: pointer; }
+@@ -177,7 +185,8 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+ )CSS";
+ 
+ inline constexpr char kExtMgrJs[] = R"JS(
+-const ICON_PIN = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
++const ICON_PIN_OFF = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(32deg)"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
++const ICON_PIN_ON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5" fill="none" stroke-width="2.2"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
+ const ICON_MORE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
+ let state = { extensions: [] };
+ let searchQ = '';
+@@ -281,7 +290,7 @@ function renderExtensions() {
+     const pin = document.createElement('button');
+     pin.type = 'button'; pin.className = 'pin-btn' + (ext.pinned ? ' pinned' : '');
+     pin.title = ext.pinned ? 'Bỏ ghim' : 'Ghim';
+-    pin.innerHTML = ICON_PIN;
++    pin.innerHTML = ext.pinned ? ICON_PIN_ON : ICON_PIN_OFF;
+     pin.onclick = (e) => { e.stopPropagation(); send('pin', { id: ext.id, pinned: !ext.pinned }); };
+ 
+     const sw = document.createElement('label'); sw.className = 'switch';
+-- 
+2.55.0.windows.3
+
