@@ -1,0 +1,465 @@
+From 6d9db337f14a9854ce8ac21868d5a4edb0b5de3d Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 13:02:36 +0700
+Subject: [PATCH] tl: macOS-style traffic light caption buttons on right side
+ with group hover
+
+---
+ .../browser_caption_button_container_win.cc   |  10 +
+ .../browser_caption_button_container_win.h    |   4 +
+ .../ui/views/frame/windows_caption_button.cc  | 300 ++++++++++++------
+ .../ui/views/frame/windows_caption_button.h   |   9 +-
+ 4 files changed, 223 insertions(+), 100 deletions(-)
+
+diff --git a/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc b/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc
+index 63687a8691..36297aa9a6 100644
+--- a/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc
++++ b/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc
+@@ -135,6 +135,16 @@ int BrowserCaptionButtonContainer::NonClientHitTest(
+   return is_win11_maximize ? HTMAXBUTTON : HTCLIENT;
+ }
+ 
++bool BrowserCaptionButtonContainer::IsAnyButtonHovered() const {
++  auto is_active = [](const WindowsCaptionButton* button) {
++    return button && button->GetVisible() &&
++           (button->GetState() == views::Button::STATE_HOVERED ||
++            button->GetState() == views::Button::STATE_PRESSED);
++  };
++  return is_active(minimize_button_) || is_active(maximize_button_) ||
++         is_active(restore_button_) || is_active(close_button_);
++}
++
+ void BrowserCaptionButtonContainer::OnWindowControlsOverlayEnabledChanged() {
+   if (frame_view_->GetBrowserView()->IsWindowControlsOverlayEnabled()) {
+     SetBackground(
+diff --git a/chrome/browser/ui/views/frame/browser_caption_button_container_win.h b/chrome/browser/ui/views/frame/browser_caption_button_container_win.h
+index bda5b2b0ab..60f596fba9 100644
+--- a/chrome/browser/ui/views/frame/browser_caption_button_container_win.h
++++ b/chrome/browser/ui/views/frame/browser_caption_button_container_win.h
+@@ -36,6 +36,10 @@ class BrowserCaptionButtonContainer : public views::View,
+   // See also ClientView::NonClientHitTest.
+   int NonClientHitTest(const gfx::Point& point) const;
+ 
++  // Returns true if any button in the caption button cluster is currently
++  // hovered or pressed, allowing macOS-style group hover behavior.
++  bool IsAnyButtonHovered() const;
++
+   void OnWindowControlsOverlayEnabledChanged();
+ 
+  private:
+diff --git a/chrome/browser/ui/views/frame/windows_caption_button.cc b/chrome/browser/ui/views/frame/windows_caption_button.cc
+index a24088e544..36251bd551 100644
+--- a/chrome/browser/ui/views/frame/windows_caption_button.cc
++++ b/chrome/browser/ui/views/frame/windows_caption_button.cc
+@@ -12,11 +12,14 @@
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/frame/window_frame_util.h"
+ #include "chrome/browser/ui/layout_constants.h"
++#include "chrome/browser/ui/views/frame/browser_caption_button_container_win.h"
+ #include "chrome/browser/ui/views/frame/browser_frame_view_win.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/layout/browser_view_layout_params.h"
+ #include "chrome/browser/ui/views/frame/top_container_view.h"
+ #include "chrome/grit/theme_resources.h"
++#include "third_party/skia/include/core/SkPath.h"
++#include "third_party/skia/include/core/SkPathBuilder.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/theme_provider.h"
+ #include "ui/base/ui_base_features.h"
+@@ -25,6 +28,42 @@
+ #include "ui/gfx/geometry/rect_conversions.h"
+ #include "ui/gfx/geometry/skia_conversions.h"
+ #include "ui/gfx/scoped_canvas.h"
++#include "ui/views/view_utils.h"
++
++namespace {
++
++// macOS-style traffic light geometry (kept on the right edge on Windows).
++constexpr int kMacDotDiameter = 12;
++constexpr int kMacDotOuterPad = 10;
++constexpr int kMacDotInnerPad = 4;
++constexpr int kMacDotLeadPad = 8;
++
++// Active colors matching macOS traffic lights.
++constexpr SkColor kMacYellowFill = SkColorSetRGB(0xFE, 0xBC, 0x2E);
++constexpr SkColor kMacYellowBorder = SkColorSetRGB(0xD8, 0x9E, 0x24);
++constexpr SkColor kMacYellowPressed = SkColorSetRGB(0xCF, 0x98, 0x1E);
++constexpr SkColor kMacYellowGlyph = SkColorSetRGB(0x6E, 0x45, 0x03);
++constexpr SkColor kMacYellowGlyphPressed = SkColorSetRGB(0x4A, 0x2E, 0x00);
++
++constexpr SkColor kMacGreenFill = SkColorSetRGB(0x28, 0xC8, 0x40);
++constexpr SkColor kMacGreenBorder = SkColorSetRGB(0x1A, 0xAB, 0x29);
++constexpr SkColor kMacGreenPressed = SkColorSetRGB(0x1D, 0x9E, 0x31);
++constexpr SkColor kMacGreenGlyph = SkColorSetRGB(0x00, 0x65, 0x00);
++constexpr SkColor kMacGreenGlyphPressed = SkColorSetRGB(0x00, 0x44, 0x00);
++
++constexpr SkColor kMacRedFill = SkColorSetRGB(0xFF, 0x5F, 0x57);
++constexpr SkColor kMacRedBorder = SkColorSetRGB(0xE0, 0x44, 0x3E);
++constexpr SkColor kMacRedPressed = SkColorSetRGB(0xD1, 0x42, 0x3B);
++constexpr SkColor kMacRedGlyph = SkColorSetRGB(0x4D, 0x00, 0x00);
++constexpr SkColor kMacRedGlyphPressed = SkColorSetRGB(0x2E, 0x00, 0x00);
++
++// Inactive (unfocused window) neutral colors.
++constexpr SkColor kMacInactiveLightFill = SkColorSetRGB(0xDC, 0xDC, 0xE0);
++constexpr SkColor kMacInactiveLightBorder = SkColorSetARGB(0x22, 0x00, 0x00, 0x00);
++constexpr SkColor kMacInactiveDarkFill = SkColorSetRGB(0x52, 0x52, 0x58);
++constexpr SkColor kMacInactiveDarkBorder = SkColorSetARGB(0x24, 0xFF, 0xFF, 0xFF);
++
++}  // namespace
+ 
+ WindowsCaptionButton::WindowsCaptionButton(
+     PressedCallback callback,
+@@ -52,15 +91,27 @@ WindowsCaptionButton::CreateIconPainter() {
+   return std::make_unique<Windows10IconPainter>();
+ }
+ 
++void WindowsCaptionButton::GetDotHorizontalPadding(int* leading,
++                                                   int* trailing) const {
++  const int order = (button_type_ == VIEW_ID_MINIMIZE_BUTTON ||
++                     button_type_ == VIEW_ID_MAXIMIZE_BUTTON ||
++                     button_type_ == VIEW_ID_RESTORE_BUTTON ||
++                     button_type_ == VIEW_ID_CLOSE_BUTTON)
++                        ? GetButtonDisplayOrderIndex()
++                        : 1;
++  *leading = (order == 0) ? kMacDotLeadPad : kMacDotInnerPad;
++  *trailing = (order == 2) ? kMacDotOuterPad : kMacDotInnerPad;
++}
++
+ gfx::Size WindowsCaptionButton::CalculatePreferredSize(
+     const views::SizeBounds& available_size) const {
+-  const int width =
+-      WindowFrameUtil::kWindowsCaptionButtonWidth + GetBetweenButtonSpacing();
++  int leading = 0;
++  int trailing = 0;
++  GetDotHorizontalPadding(&leading, &trailing);
++  const int width = leading + kMacDotDiameter + trailing;
+ 
+-  // TODO(bsep): The sizes in this function are for 1x device scale and don't
+-  // match Windows button sizes at hidpi.
+   int height = WindowFrameUtil::kWindowsCaptionButtonHeightRestored;
+-  if (frame_view_->IsMaximized()) {
++  if (frame_view_ && frame_view_->IsMaximized()) {
+     const auto info = frame_view_->GetBrowserView()->GetFrameElementInfo();
+     int maximized_height = info.tabstrip_preferred_height
+                                ? info.tabstrip_preferred_height
+@@ -88,68 +139,39 @@ SkColor WindowsCaptionButton::GetBaseForegroundColor() const {
+ }
+ 
+ void WindowsCaptionButton::OnPaintBackground(gfx::Canvas* canvas) {
+-  // Paint the background of the button (the semi-transparent rectangle that
+-  // appears when you hover or press the button).
++  // macOS traffic light buttons have a transparent background behind the dots;
++  // only honor explicit custom theme caption background images if supplied.
+   const ui::ThemeProvider* theme_provider = GetThemeProvider();
+-  const SkColor bg_color =
+-      GetColorProvider()->GetColor(kColorCaptionButtonBackground);
+-  const SkAlpha theme_alpha = SkColorGetA(bg_color);
+-  gfx::Rect bounds = GetContentsBounds();
+-  bounds.Inset(gfx::Insets::TLBR(0, GetBetweenButtonSpacing(), 0, 0));
+-
+-  if (theme_alpha > 0) {
+-    canvas->FillRect(
+-        bounds,
+-        SkColorSetA(
+-            bg_color,
+-            WindowFrameUtil::CalculateWindowsCaptionButtonBackgroundAlpha(
+-                theme_alpha)));
+-  }
+-  if (theme_provider->HasCustomImage(IDR_THEME_WINDOW_CONTROL_BACKGROUND)) {
+-    // Figure out what portion of the background image to display
++  if (theme_provider &&
++      theme_provider->HasCustomImage(IDR_THEME_WINDOW_CONTROL_BACKGROUND)) {
++    gfx::Rect bounds = GetContentsBounds();
+     const int button_display_order = GetButtonDisplayOrderIndex();
+     const int base_button_width = WindowFrameUtil::kWindowsCaptionButtonWidth;
+     const int base_visual_spacing =
+         WindowFrameUtil::kWindowsCaptionButtonVisualSpacing;
+     const int src_x =
+         button_display_order * (base_button_width + base_visual_spacing);
+-    const int src_y = 0;
+-
+     canvas->TileImageInt(
+         *theme_provider->GetImageSkiaNamed(IDR_THEME_WINDOW_CONTROL_BACKGROUND),
+-        src_x, src_y, bounds.x(), bounds.y(), bounds.width(), bounds.height());
++        src_x, 0, bounds.x(), bounds.y(), bounds.width(), bounds.height());
+   }
++}
+ 
+-  SkColor base_color;
+-  SkAlpha hovered_alpha, pressed_alpha;
+-  if (button_type_ == VIEW_ID_CLOSE_BUTTON) {
+-    base_color =
+-        GetColorProvider()->GetColor(kColorCaptionCloseButtonBackgroundHovered);
+-    hovered_alpha = SK_AlphaOPAQUE;
+-    pressed_alpha = 0x98;
+-  } else {
+-    // Match the native buttons.
+-    base_color = GetBaseForegroundColor();
+-    hovered_alpha = 0x1A;
+-    pressed_alpha = 0x33;
+-
+-    if (theme_alpha > 0) {
+-      // Theme buttons have slightly increased opacity to make them stand out
+-      // against a visually-busy frame image.
+-      constexpr float kAlphaScale = 1.3f;
+-      hovered_alpha = base::ClampRound<SkAlpha>(hovered_alpha * kAlphaScale);
+-      pressed_alpha = base::ClampRound<SkAlpha>(pressed_alpha * kAlphaScale);
+-    }
++void WindowsCaptionButton::StateChanged(ButtonState old_state) {
++  views::Button::StateChanged(old_state);
++  // Trigger sibling repaint so all three circles light up / show glyphs as a
++  // single cohesive group on hover (native macOS behavior).
++  if (parent()) {
++    parent()->SchedulePaint();
+   }
++}
+ 
+-  SkAlpha alpha;
+-  if (GetState() == STATE_PRESSED) {
+-    alpha = pressed_alpha;
+-  } else {
+-    alpha = gfx::Tween::IntValueBetween(hover_animation().GetCurrentValue(),
+-                                        SK_AlphaTRANSPARENT, hovered_alpha);
++bool WindowsCaptionButton::IsClusterHovered() const {
++  if (const auto* container =
++          views::AsViewClass<BrowserCaptionButtonContainer>(parent())) {
++    return container->IsAnyButtonHovered();
+   }
+-  canvas->FillRect(bounds, SkColorSetA(base_color, alpha));
++  return GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
+ }
+ 
+ void WindowsCaptionButton::PaintButtonContents(gfx::Canvas* canvas) {
+@@ -157,10 +179,7 @@ void WindowsCaptionButton::PaintButtonContents(gfx::Canvas* canvas) {
+ }
+ 
+ int WindowsCaptionButton::GetBetweenButtonSpacing() const {
+-  const int display_order_index = GetButtonDisplayOrderIndex();
+-  return display_order_index == 0
+-             ? 0
+-             : WindowFrameUtil::kWindowsCaptionButtonVisualSpacing;
++  return 0;
+ }
+ 
+ int WindowsCaptionButton::GetButtonDisplayOrderIndex() const {
+@@ -190,63 +209,146 @@ int WindowsCaptionButton::GetButtonDisplayOrderIndex() const {
+ }
+ 
+ void WindowsCaptionButton::PaintSymbol(gfx::Canvas* canvas) {
+-  SkColor symbol_color = GetBaseForegroundColor();
+-  const SkColor hovered_color =
+-      GetColorProvider()->GetColor(kColorCaptionCloseButtonForegroundHovered);
+-  if (!GetEnabled() ||
+-      (!GetWidget()->ShouldPaintAsActive() && GetState() != STATE_HOVERED &&
+-       GetState() != STATE_PRESSED)) {
+-    symbol_color =
+-        SkColorSetA(symbol_color, SkColorGetA(GetColorProvider()->GetColor(
+-                                      kColorCaptionForegroundInactive)));
+-  } else if (button_type_ == VIEW_ID_CLOSE_BUTTON &&
+-             hover_animation().is_animating()) {
+-    symbol_color = gfx::Tween::ColorValueBetween(
+-        hover_animation().GetCurrentValue(), symbol_color, hovered_color);
+-  } else if (button_type_ == VIEW_ID_CLOSE_BUTTON &&
+-             (GetState() == STATE_HOVERED || GetState() == STATE_PRESSED)) {
+-    symbol_color = hovered_color;
++  const bool is_enabled = GetEnabled();
++  const bool is_pressed = GetState() == STATE_PRESSED;
++  const bool cluster_hovered = is_enabled && IsClusterHovered();
++  const bool window_active =
++      !GetWidget() || GetWidget()->ShouldPaintAsActive();
++  const bool show_color = is_enabled && (window_active || cluster_hovered);
++  const bool is_dark_frame = !color_utils::IsDark(GetBaseForegroundColor());
++
++  SkColor fill_color =
++      is_dark_frame ? kMacInactiveDarkFill : kMacInactiveLightFill;
++  SkColor border_color =
++      is_dark_frame ? kMacInactiveDarkBorder : kMacInactiveLightBorder;
++  SkColor glyph_color = SK_ColorTRANSPARENT;
++
++  if (show_color) {
++    switch (button_type_) {
++      case VIEW_ID_MINIMIZE_BUTTON:
++        fill_color = is_pressed ? kMacYellowPressed : kMacYellowFill;
++        border_color = kMacYellowBorder;
++        glyph_color = is_pressed ? kMacYellowGlyphPressed : kMacYellowGlyph;
++        break;
++      case VIEW_ID_MAXIMIZE_BUTTON:
++      case VIEW_ID_RESTORE_BUTTON:
++        fill_color = is_pressed ? kMacGreenPressed : kMacGreenFill;
++        border_color = kMacGreenBorder;
++        glyph_color = is_pressed ? kMacGreenGlyphPressed : kMacGreenGlyph;
++        break;
++      case VIEW_ID_CLOSE_BUTTON:
++        fill_color = is_pressed ? kMacRedPressed : kMacRedFill;
++        border_color = kMacRedBorder;
++        glyph_color = is_pressed ? kMacRedGlyphPressed : kMacRedGlyph;
++        break;
++      default:
++        NOTREACHED();
++    }
+   }
+ 
+   gfx::ScopedCanvas scoped_canvas(canvas);
+   const float scale = canvas->UndoDeviceScaleFactor();
+ 
+-  const int symbol_size_pixels = base::ClampRound(10 * scale);
++  int leading = 0;
++  int trailing = 0;
++  GetDotHorizontalPadding(&leading, &trailing);
+   gfx::RectF bounds_rect(GetContentsBounds());
+-  bounds_rect.Scale(scale);
+-  gfx::Rect symbol_rect(gfx::ToEnclosingRect(bounds_rect));
+-  symbol_rect.ClampToCenteredSize(
+-      gfx::Size(symbol_size_pixels, symbol_size_pixels));
+-
+-  cc::PaintFlags flags;
+-  flags.setAntiAlias(false);
+-  flags.setColor(symbol_color);
+-  flags.setStyle(cc::PaintFlags::kStroke_Style);
+-  const int stroke_width = base::ClampRound(scale);
+-  flags.setStrokeWidth(stroke_width);
++  const float dot_size = kMacDotDiameter * scale;
++  const float radius = dot_size * 0.5f;
++  const float cx = (bounds_rect.x() + leading + kMacDotDiameter * 0.5f) * scale;
++  const float cy = bounds_rect.CenterPoint().y() * scale;
++
++  // Filled circular button.
++  cc::PaintFlags fill_flags;
++  fill_flags.setAntiAlias(true);
++  fill_flags.setStyle(cc::PaintFlags::kFill_Style);
++  fill_flags.setColor(fill_color);
++  canvas->DrawCircle(gfx::PointF(cx, cy), radius, fill_flags);
++
++  // Crisp subtle outer ring matching macOS buttons on light and dark frames.
++  const float border_width = std::max(1.0f, 0.75f * scale);
++  cc::PaintFlags border_flags;
++  border_flags.setAntiAlias(true);
++  border_flags.setStyle(cc::PaintFlags::kStroke_Style);
++  border_flags.setStrokeWidth(border_width);
++  border_flags.setColor(border_color);
++  canvas->DrawCircle(gfx::PointF(cx, cy), radius - border_width * 0.5f,
++                     border_flags);
++
++  if (!cluster_hovered || SkColorGetA(glyph_color) == 0) {
++    return;
++  }
++
++  // Hover glyphs rendered crisp and centered inside the 12px circle.
++  cc::PaintFlags glyph_flags;
++  glyph_flags.setAntiAlias(true);
++  glyph_flags.setColor(glyph_color);
+ 
+   switch (button_type_) {
+-    case VIEW_ID_MINIMIZE_BUTTON:
+-      icon_painter_->PaintMinimizeIcon(canvas, symbol_rect, flags);
++    case VIEW_ID_MINIMIZE_BUTTON: {
++      glyph_flags.setStyle(cc::PaintFlags::kStroke_Style);
++      glyph_flags.setStrokeCap(cc::PaintFlags::kRound_Cap);
++      glyph_flags.setStrokeWidth(1.2f * scale);
++      const float half = 2.9f * scale;
++      canvas->DrawLine(gfx::PointF(cx - half, cy), gfx::PointF(cx + half, cy),
++                       glyph_flags);
+       return;
++    }
+ 
+-    case VIEW_ID_MAXIMIZE_BUTTON:
+-      icon_painter_->PaintMaximizeIcon(canvas, symbol_rect, flags);
++    case VIEW_ID_MAXIMIZE_BUTTON: {
++      glyph_flags.setStyle(cc::PaintFlags::kFill_Style);
++      const float outer = 2.65f * scale;
++      const float inner = 1.0f * scale;
++      const SkPath path =
++          SkPathBuilder()
++              // Top-right expanding triangle.
++              .moveTo(cx - inner, cy - outer)
++              .lineTo(cx + outer, cy - outer)
++              .lineTo(cx + outer, cy + inner)
++              .close()
++              // Bottom-left expanding triangle.
++              .moveTo(cx - outer, cy - inner)
++              .lineTo(cx - outer, cy + outer)
++              .lineTo(cx + inner, cy + outer)
++              .close()
++              .detach();
++      canvas->DrawPath(path, glyph_flags);
+       return;
++    }
+ 
+-    case VIEW_ID_RESTORE_BUTTON:
+-      icon_painter_->PaintRestoreIcon(canvas, symbol_rect, flags);
++    case VIEW_ID_RESTORE_BUTTON: {
++      glyph_flags.setStyle(cc::PaintFlags::kFill_Style);
++      const float near = 0.4f * scale;
++      const float far = 3.05f * scale;
++      const SkPath path =
++          SkPathBuilder()
++              // Top-right inward triangle.
++              .moveTo(cx + near, cy - near)
++              .lineTo(cx + near, cy - far)
++              .lineTo(cx + far, cy - near)
++              .close()
++              // Bottom-left inward triangle.
++              .moveTo(cx - near, cy + near)
++              .lineTo(cx - far, cy + near)
++              .lineTo(cx - near, cy + far)
++              .close()
++              .detach();
++      canvas->DrawPath(path, glyph_flags);
+       return;
++    }
+ 
+     case VIEW_ID_CLOSE_BUTTON: {
+-      // The close button's X is surrounded by a "halo" of transparent pixels.
+-      // When the X is white, the transparent pixels need to be a bit brighter
+-      // to be visible.
+-      const float stroke_halo =
+-          stroke_width * (symbol_color == hovered_color ? 0.1f : 0.05f);
+-      flags.setStrokeWidth(stroke_width + stroke_halo);
+-
+-      icon_painter_->PaintCloseIcon(canvas, symbol_rect, flags);
++      glyph_flags.setStyle(cc::PaintFlags::kStroke_Style);
++      glyph_flags.setStrokeCap(cc::PaintFlags::kRound_Cap);
++      glyph_flags.setStrokeWidth(1.2f * scale);
++      const float d = 2.4f * scale;
++      const SkPath path = SkPathBuilder()
++                              .moveTo(cx - d, cy - d)
++                              .lineTo(cx + d, cy + d)
++                              .moveTo(cx + d, cy - d)
++                              .lineTo(cx - d, cy + d)
++                              .detach();
++      canvas->DrawPath(path, glyph_flags);
+       return;
+     }
+ 
+diff --git a/chrome/browser/ui/views/frame/windows_caption_button.h b/chrome/browser/ui/views/frame/windows_caption_button.h
+index 4f46f5cd83..e1ad2ad8b5 100644
+--- a/chrome/browser/ui/views/frame/windows_caption_button.h
++++ b/chrome/browser/ui/views/frame/windows_caption_button.h
+@@ -33,6 +33,7 @@ class WindowsCaptionButton : public views::Button {
+       const views::SizeBounds& available_size) const override;
+   void OnPaintBackground(gfx::Canvas* canvas) override;
+   void PaintButtonContents(gfx::Canvas* canvas) override;
++  void StateChanged(ButtonState old_state) override;
+ 
+  private:
+   std::unique_ptr<Windows10IconPainter> CreateIconPainter();
+@@ -51,9 +52,15 @@ class WindowsCaptionButton : public views::Button {
+   // the more readable of black and white.
+   SkColor GetBaseForegroundColor() const;
+ 
+-  // Paints the minimize/maximize/restore/close icon for the button.
++  // Paints the macOS-style traffic light circle and hover glyph.
+   void PaintSymbol(gfx::Canvas* canvas);
+ 
++  // Returns true when any button in the sibling cluster is hovered or pressed.
++  bool IsClusterHovered() const;
++
++  // Visual horizontal padding (leading/trailing) around the 12px dot.
++  void GetDotHorizontalPadding(int* leading, int* trailing) const;
++
+   raw_ptr<BrowserFrameViewWin> frame_view_;
+   std::unique_ptr<Windows10IconPainter> icon_painter_;
+   ViewID button_type_;
+-- 
+2.55.0.windows.3
+
