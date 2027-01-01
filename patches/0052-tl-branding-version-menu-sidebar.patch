@@ -1,0 +1,2275 @@
+From 33ecebe9ff7b73e5e23fe3eb17f4c0ddacfebc39 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 09:55:31 +0700
+Subject: [PATCH] crb: TL Browser profile path & branding sweep, clean version
+ page, slim app menu, sidebar panel & ICO favicon fixes
+
+---
+ chrome/app/chromium_strings.grd               |   2 +-
+ chrome/browser/crb_containers/m5_home_ui.cc   |  14 +
+ .../browser/crb_containers/sidebar_store.cc   | 240 ++++++++++++++++++
+ chrome/browser/crb_containers/sidebar_store.h |   5 +
+ chrome/browser/crb_containers/sidebar_ui.cc   |  31 ++-
+ chrome/browser/crb_containers/sidebar_view.cc | 193 ++++++++++++--
+ chrome/browser/crb_containers/sidebar_view.h  |   2 +
+ .../views/app_menu/action_app_menu_manager.cc | 172 +------------
+ .../install_static/chromium_install_modes.h   |  16 +-
+ components/components_chromium_strings.grd    |  40 +--
+ .../chromium/product_logo.png                 | Bin 1562 -> 5325 bytes
+ .../chromium/product_logo_white.png           | Bin 1417 -> 5365 bytes
+ .../chromium/product_logo.png                 | Bin 2714 -> 13964 bytes
+ .../chromium/product_logo_white.png           | Bin 2512 -> 14458 bytes
+ .../components_chromium_strings_vi.xtb        |  40 +--
+ .../version/resources/about_version.html      |   9 +-
+ .../webui/version/resources/about_version.ts  |  11 +-
+ 17 files changed, 521 insertions(+), 254 deletions(-)
+
+diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
+index 55687729d3..f0e7f9b49a 100644
+--- a/chrome/app/chromium_strings.grd
++++ b/chrome/app/chromium_strings.grd
+@@ -954,7 +954,7 @@ TL Browser is unable to recover your settings.
+ 
+       <message name="IDS_PROMPT_MALICIOUS_DOWNLOAD_URL"
+          desc="Message shown to the user to validate the download when the download url is classified to lead to malware by the safebrowsing database.">
+-        This file is dangerous, so Chromium has blocked it.
++        This file is dangerous, so TL Browser has blocked it.
+       </message>
+       <message name="IDS_PROMPT_MALICIOUS_DOWNLOAD_CONTENT"
+          desc="Message shown to the user to validate the download when the download content is classified to lead to malware by safebrowsing.">
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index 326e762e82..91e2b53c97 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -636,6 +636,20 @@ window.crbReceiveHomeState = (s) => {
+       ic.appendChild(im);
+     } else if (BRAND_SVGS[host]) {
+       ic.innerHTML = BRAND_SVGS[host];
++    } else if (/^https?:\/\//i.test(sc.url)) {
++      const im = document.createElement("img");
++      im.alt = sc.title;
++      try {
++        im.src = "https://www.google.com/s2/favicons?sz=64&domain_url=" +
++          encodeURIComponent(new URL(sc.url).origin);
++      } catch (e) {
++        im.remove();
++      }
++      im.onerror = () => {
++        im.remove();
++        ic.textContent = (sc.title || host || "?").trim().charAt(0).toUpperCase();
++      };
++      ic.appendChild(im);
+     } else {
+       ic.textContent = (sc.title || host || "?").trim().charAt(0).toUpperCase();
+     }
+diff --git a/chrome/browser/crb_containers/sidebar_store.cc b/chrome/browser/crb_containers/sidebar_store.cc
+index 3396109503..0f59993301 100644
+--- a/chrome/browser/crb_containers/sidebar_store.cc
++++ b/chrome/browser/crb_containers/sidebar_store.cc
+@@ -7,6 +7,7 @@
+ #include <algorithm>
+ 
+ #include "base/base64.h"
++#include "base/containers/span.h"
+ #include "base/files/file_util.h"
+ #include "base/json/json_reader.h"
+ #include "base/json/json_writer.h"
+@@ -24,6 +25,10 @@
+ #include "services/network/public/cpp/simple_url_loader.h"
+ #include "services/network/public/mojom/url_response_head.mojom.h"
+ #include "third_party/boringssl/src/include/openssl/sha.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "third_party/skia/include/core/SkImageInfo.h"
++#include "ui/gfx/codec/jpeg_codec.h"
++#include "ui/gfx/codec/png_codec.h"
+ #include "url/gurl.h"
+ 
+ namespace crb_containers {
+@@ -423,6 +428,241 @@ std::string LoadSidebarFaviconBytes(const base::FilePath& profile_path,
+   return raw;
+ }
+ 
++uint16_t ReadLE16(base::span<const uint8_t> d, size_t off) {
++  return static_cast<uint16_t>(d[off]) |
++         (static_cast<uint16_t>(d[off + 1]) << 8);
++}
++
++uint32_t ReadLE32(base::span<const uint8_t> d, size_t off) {
++  return static_cast<uint32_t>(d[off]) |
++         (static_cast<uint32_t>(d[off + 1]) << 8) |
++         (static_cast<uint32_t>(d[off + 2]) << 16) |
++         (static_cast<uint32_t>(d[off + 3]) << 24);
++}
++
++SkBitmap DecodeIcoBitmap(const std::string& bytes) {
++  const base::span<const uint8_t> d = base::as_byte_span(bytes);
++  if (d.size() < 6) {
++    return SkBitmap();
++  }
++  if (ReadLE16(d, 0) != 0 || ReadLE16(d, 2) != 1) {
++    return SkBitmap();
++  }
++  const uint16_t count = ReadLE16(d, 4);
++  if (count == 0 || count > 64) {
++    return SkBitmap();
++  }
++
++  // Pick the best icon frame: prefer PNG/32bpp entries between 32 and 128px,
++  // otherwise the largest valid entry.
++  int best_score = -1;
++  uint32_t best_off = 0;
++  uint32_t best_sz = 0;
++  for (uint16_t i = 0; i < count; ++i) {
++    const size_t e = 6 + static_cast<size_t>(i) * 16;
++    if (e + 16 > d.size()) {
++      break;
++    }
++    const uint32_t w = d[e] == 0 ? 256u : d[e];
++    const uint32_t h = d[e + 1] == 0 ? 256u : d[e + 1];
++    const uint16_t bpp = ReadLE16(d, e + 6);
++    const uint32_t sz = ReadLE32(d, e + 8);
++    const uint32_t off = ReadLE32(d, e + 12);
++    if (sz == 0 || off >= d.size() || sz > d.size() - off) {
++      continue;
++    }
++    const bool is_png =
++        sz >= 8 && d[off] == 0x89 && d[off + 1] == 'P' &&
++        d[off + 2] == 'N' && d[off + 3] == 'G';
++    int score = static_cast<int>(std::min(w, h));
++    if (score >= 32 && score <= 128) {
++      score += 1000;
++    } else if (score > 128) {
++      score = 900 - (score - 128);
++    }
++    if (is_png) {
++      score += 200;
++    } else if (bpp >= 32) {
++      score += 100;
++    }
++    if (score > best_score) {
++      best_score = score;
++      best_off = off;
++      best_sz = sz;
++    }
++  }
++  if (best_score < 0) {
++    return SkBitmap();
++  }
++
++  const base::span<const uint8_t> frame = d.subspan(best_off, best_sz);
++  // Case 1: PNG-compressed ICO frame.
++  if (frame.size() >= 8 && frame[0] == 0x89 && frame[1] == 'P' &&
++      frame[2] == 'N' && frame[3] == 'G') {
++    return gfx::PNGCodec::Decode(frame);
++  }
++
++  // Case 2: Uncompressed BMP/DIB ICO frame.
++  if (frame.size() < 40) {
++    return SkBitmap();
++  }
++  const uint32_t header_sz = ReadLE32(frame, 0);
++  if (header_sz < 40 || header_sz > frame.size()) {
++    return SkBitmap();
++  }
++  const int32_t w = static_cast<int32_t>(ReadLE32(frame, 4));
++  const int32_t raw_h = static_cast<int32_t>(ReadLE32(frame, 8));
++  const int32_t h = std::abs(raw_h) / 2;
++  const uint16_t bpp = ReadLE16(frame, 14);
++  const uint32_t compression = ReadLE32(frame, 16);
++  const uint32_t clr_used = ReadLE32(frame, 32);
++  if (w <= 0 || h <= 0 || w > 512 || h > 512 || compression != 0) {
++    return SkBitmap();
++  }
++  if (bpp != 32 && bpp != 24 && bpp != 8 && bpp != 4 && bpp != 1) {
++    return SkBitmap();
++  }
++  const uint32_t palette_entries =
++      (bpp <= 8) ? (clr_used ? clr_used : (1u << bpp)) : 0u;
++  if (palette_entries > 256) {
++    return SkBitmap();
++  }
++  const size_t palette_bytes = static_cast<size_t>(palette_entries) * 4;
++  if (header_sz + palette_bytes > frame.size()) {
++    return SkBitmap();
++  }
++  const base::span<const uint8_t> palette =
++      frame.subspan(header_sz, palette_bytes);
++  const size_t xor_off = header_sz + palette_bytes;
++  const size_t xor_row_stride =
++      ((static_cast<size_t>(w) * bpp + 31u) / 32u) * 4u;
++  const size_t xor_total = xor_row_stride * static_cast<size_t>(h);
++  if (xor_off + xor_total > frame.size()) {
++    return SkBitmap();
++  }
++  const base::span<const uint8_t> xor_bits = frame.subspan(xor_off, xor_total);
++  const size_t and_off = xor_off + xor_total;
++  const size_t and_row_stride = ((static_cast<size_t>(w) + 31u) / 32u) * 4u;
++  const size_t and_total = and_row_stride * static_cast<size_t>(h);
++  const bool has_and = (and_off + and_total) <= frame.size();
++  const base::span<const uint8_t> and_bits =
++      has_and ? frame.subspan(and_off, and_total) : base::span<const uint8_t>();
++
++  SkBitmap bmp;
++  if (!bmp.tryAllocPixels(SkImageInfo::MakeN32Premul(w, h))) {
++    return SkBitmap();
++  }
++  bool any_nonzero_alpha = false;
++  if (bpp == 32) {
++    for (int y = 0; y < h; ++y) {
++      const base::span<const uint8_t> row =
++          xor_bits.subspan(static_cast<size_t>(y) * xor_row_stride,
++                           xor_row_stride);
++      for (int x = 0; x < w; ++x) {
++        if (row[static_cast<size_t>(x) * 4 + 3] != 0) {
++          any_nonzero_alpha = true;
++          break;
++        }
++      }
++      if (any_nonzero_alpha) {
++        break;
++      }
++    }
++  }
++  const bool top_down = raw_h < 0;
++  for (int y = 0; y < h; ++y) {
++    const int src_y = top_down ? y : (h - 1 - y);
++    const base::span<const uint8_t> row = xor_bits.subspan(
++        static_cast<size_t>(src_y) * xor_row_stride, xor_row_stride);
++    const base::span<const uint8_t> and_row =
++        has_and ? and_bits.subspan(static_cast<size_t>(src_y) * and_row_stride,
++                                   and_row_stride)
++                : base::span<const uint8_t>();
++    for (int x = 0; x < w; ++x) {
++      const size_t ux = static_cast<size_t>(x);
++      uint8_t r = 0, g = 0, b = 0, a = 255;
++      if (bpp == 32) {
++        b = row[ux * 4];
++        g = row[ux * 4 + 1];
++        r = row[ux * 4 + 2];
++        a = any_nonzero_alpha ? row[ux * 4 + 3] : 255;
++      } else if (bpp == 24) {
++        b = row[ux * 3];
++        g = row[ux * 3 + 1];
++        r = row[ux * 3 + 2];
++      } else if (bpp == 8) {
++        const uint8_t idx = row[ux];
++        if (idx < palette_entries) {
++          const size_t po = static_cast<size_t>(idx) * 4;
++          b = palette[po];
++          g = palette[po + 1];
++          r = palette[po + 2];
++        }
++      } else if (bpp == 4) {
++        const uint8_t idx =
++            (ux & 1) ? (row[ux / 2] & 0x0F) : (row[ux / 2] >> 4);
++        if (idx < palette_entries) {
++          const size_t po = static_cast<size_t>(idx) * 4;
++          b = palette[po];
++          g = palette[po + 1];
++          r = palette[po + 2];
++        }
++      } else {
++        const uint8_t idx = (row[ux / 8] >> (7 - (ux & 7))) & 1;
++        if (idx < palette_entries) {
++          const size_t po = static_cast<size_t>(idx) * 4;
++          b = palette[po];
++          g = palette[po + 1];
++          r = palette[po + 2];
++        }
++      }
++      if (!and_row.empty() && (!any_nonzero_alpha || bpp != 32)) {
++        const bool masked = ((and_row[ux / 8] >> (7 - (ux & 7))) & 1) != 0;
++        if (masked) {
++          a = 0;
++        }
++      }
++      *bmp.getAddr32(x, y) = SkPreMultiplyARGB(a, r, g, b);
++    }
++  }
++  bmp.setImmutable();
++  return bmp;
++}
++
++SkBitmap DecodeSidebarIconBitmap(const std::string& bytes) {
++  if (bytes.empty()) {
++    return SkBitmap();
++  }
++  const std::string mime = DetectImageMime(bytes);
++  if (mime == "image/png") {
++    return gfx::PNGCodec::Decode(base::as_byte_span(bytes));
++  }
++  if (mime == "image/jpeg") {
++    return gfx::JPEGCodec::Decode(base::as_byte_span(bytes));
++  }
++  if (mime == "image/x-icon") {
++    return DecodeIcoBitmap(bytes);
++  }
++  return SkBitmap();
++}
++
++bool SaveSidebarFaviconPng(const base::FilePath& profile_path,
++                           const std::string& url_str,
++                           const SkBitmap& bitmap) {
++  const std::string host = CleanSidebarHost(url_str);
++  if (profile_path.empty() || host.empty() || bitmap.drawsNothing()) {
++    return false;
++  }
++  std::optional<std::vector<uint8_t>> png =
++      gfx::PNGCodec::EncodeBGRASkBitmap(bitmap, /*discard_transparency=*/false);
++  if (!png || png->size() < 64) {
++    return false;
++  }
++  const base::FilePath dst = FaviconPath(profile_path, host);
++  base::CreateDirectory(dst.DirName());
++  return base::WriteFile(dst, *png);
++}
++
+ std::string LoadSidebarFaviconDataUrl(const base::FilePath& profile_path,
+                                       const std::string& url_str) {
+   const std::string raw = LoadSidebarFaviconBytes(profile_path, url_str);
+diff --git a/chrome/browser/crb_containers/sidebar_store.h b/chrome/browser/crb_containers/sidebar_store.h
+index 3f07e28298..a2d8f19c18 100644
+--- a/chrome/browser/crb_containers/sidebar_store.h
++++ b/chrome/browser/crb_containers/sidebar_store.h
+@@ -11,6 +11,7 @@
+ #include "base/callback_list.h"
+ #include "base/files/file_path.h"
+ #include "base/functional/callback.h"
++#include "third_party/skia/include/core/SkBitmap.h"
+ 
+ class Profile;
+ 
+@@ -67,6 +68,10 @@ std::string LoadSidebarFaviconBytes(const base::FilePath& profile_path,
+                                     const std::string& url_str);
+ std::string LoadSidebarFaviconDataUrl(const base::FilePath& profile_path,
+                                       const std::string& url_str);
++SkBitmap DecodeSidebarIconBitmap(const std::string& bytes);
++bool SaveSidebarFaviconPng(const base::FilePath& profile_path,
++                           const std::string& url_str,
++                           const SkBitmap& bitmap);
+ void FetchSidebarFaviconAsync(Profile* profile,
+                               const std::string& url_str,
+                               base::OnceClosure on_done);
+diff --git a/chrome/browser/crb_containers/sidebar_ui.cc b/chrome/browser/crb_containers/sidebar_ui.cc
+index 76c7fdbb95..d3f07f284b 100644
+--- a/chrome/browser/crb_containers/sidebar_ui.cc
++++ b/chrome/browser/crb_containers/sidebar_ui.cc
+@@ -211,6 +211,21 @@ function toast(msg) {
+   toast._t = setTimeout(() => el.classList.add("hidden"), 1700);
+ }
+ 
++function makeFaviconImg(urlStr, cachedData, title, fallbackColor, hostEl) {
++  const onlineUrl = "https://www.google.com/s2/favicons?sz=64&domain_url=" +
++    encodeURIComponent(new URL(urlStr).origin);
++  const im = document.createElement("img");
++  im.alt = title;
++  im.src = cachedData || onlineUrl;
++  im.onerror = () => {
++    if (cachedData && im.src === cachedData) { im.src = onlineUrl; return; }
++    im.remove();
++    if (fallbackColor) hostEl.style.color = fallbackColor;
++    hostEl.textContent = (title || "W").trim().charAt(0).toUpperCase();
++  };
++  hostEl.appendChild(im);
++}
++
+ function renderGrid(elId, items, pinnedHosts, iconMap) {
+   const box = document.getElementById(elId);
+   box.innerHTML = "";
+@@ -222,12 +237,7 @@ function renderGrid(elId, items, pinnedHosts, iconMap) {
+     btn.className = "sg-btn" + (isPinned ? " pinned" : "");
+     btn.disabled = isPinned;
+     const ico = document.createElement("div"); ico.className = "sg-ico";
+-    if (iconMap[hk]) {
+-      const im = document.createElement("img"); im.src = iconMap[hk]; im.alt = item.title; ico.appendChild(im);
+-    } else {
+-      ico.style.color = item.color;
+-      ico.textContent = item.title.charAt(0).toUpperCase();
+-    }
++    makeFaviconImg(item.url, iconMap[hk] || "", item.title, item.color, ico);
+     const lb = document.createElement("span"); lb.className = "sg-name"; lb.textContent = item.title;
+     btn.appendChild(ico); btn.appendChild(lb);
+     if (!isPinned) {
+@@ -263,11 +273,7 @@ window.crbReceiveSidebarState = (s) => {
+   sites.forEach((site, idx) => {
+     const row = document.createElement("div"); row.className = "site-row";
+     const ico = document.createElement("div"); ico.className = "site-ico";
+-    if (site.icon_data) {
+-      const im = document.createElement("img"); im.src = site.icon_data; im.alt = site.title; ico.appendChild(im);
+-    } else {
+-      ico.textContent = (site.title || "W").trim().charAt(0).toUpperCase();
+-    }
++    makeFaviconImg(site.url, site.icon_data || "", site.title, "", ico);
+     const meta = document.createElement("div"); meta.className = "site-meta";
+     const st = document.createElement("strong"); st.textContent = site.title;
+     const sm = document.createElement("small"); sm.textContent = site.url;
+@@ -469,7 +475,8 @@ CrbSidebarUI::CrbSidebarUI(content::WebUI* web_ui) : WebUIController(web_ui) {
+       network::mojom::CSPDirectiveName::StyleSrc,
+       "style-src 'self' 'unsafe-inline';");
+   source->OverrideContentSecurityPolicy(
+-      network::mojom::CSPDirectiveName::ImgSrc, "img-src 'self' data:;");
++      network::mojom::CSPDirectiveName::ImgSrc,
++      "img-src 'self' data: https:;");
+   source->DisableTrustedTypesCSP();
+   web_ui->AddMessageHandler(std::make_unique<SidebarMessageHandler>());
+ }
+diff --git a/chrome/browser/crb_containers/sidebar_view.cc b/chrome/browser/crb_containers/sidebar_view.cc
+index 707fbf2785..e051ea5037 100644
+--- a/chrome/browser/crb_containers/sidebar_view.cc
++++ b/chrome/browser/crb_containers/sidebar_view.cc
+@@ -22,11 +22,14 @@
+ #include "components/vector_icons/vector_icons.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/navigation_entry.h"
++#include "content/public/browser/visibility.h"
+ #include "content/public/browser/web_contents.h"
+ #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
++#include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"
+ #include "third_party/skia/include/core/SkColor.h"
+ #include "third_party/skia/include/core/SkPath.h"
+ #include "third_party/skia/include/core/SkRRect.h"
++#include "ui/aura/window.h"
+ #include "ui/base/cursor/cursor.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/models/image_model.h"
+@@ -188,7 +191,7 @@ class CrbSidebarHostView::RailIconButton : public views::Button {
+     title_ = title;
+     has_image_ = false;
+     if (!favicon_bytes.empty()) {
+-      SkBitmap bmp = gfx::PNGCodec::Decode(base::as_byte_span(favicon_bytes));
++      SkBitmap bmp = DecodeSidebarIconBitmap(favicon_bytes);
+       if (!bmp.drawsNothing()) {
+         image_ = gfx::ImageSkia::CreateFrom1xBitmap(bmp);
+         has_image_ = true;
+@@ -244,8 +247,14 @@ class CrbSidebarHostView::RailIconButton : public views::Button {
+       const int target = 22;
+       const gfx::Rect dst((r.width() - target) / 2, (r.height() - target) / 2,
+                           target, target);
++      canvas->Save();
++      const SkRRect clip = SkRRect::MakeRectXY(
++          SkRect::MakeXYWH(dst.x(), dst.y(), dst.width(), dst.height()), 6.f,
++          6.f);
++      canvas->sk_canvas()->clipRRect(clip, true);
+       canvas->DrawImageInt(image_, 0, 0, image_.width(), image_.height(),
+                            dst.x(), dst.y(), dst.width(), dst.height(), true);
++      canvas->Restore();
+       return;
+     }
+ 
+@@ -255,10 +264,8 @@ class CrbSidebarHostView::RailIconButton : public views::Button {
+     circle.setColor(MonogramColor(title_));
+     canvas->DrawCircle(gfx::PointF(r.width() / 2.f, r.height() / 2.f), 11.f,
+                        circle);
+-    const std::u16string letter =
+-        title_.empty()
+-            ? u"W"
+-            : base::UTF8ToUTF16(title_.substr(0, 1));
++    const std::u16string u16 = base::UTF8ToUTF16(title_);
++    const std::u16string letter = u16.empty() ? u"W" : u16.substr(0, 1);
+     canvas->DrawStringRectWithFlags(
+         letter, gfx::FontList("Segoe UI, 12px"), SK_ColorWHITE, r,
+         gfx::Canvas::TEXT_ALIGN_CENTER);
+@@ -341,13 +348,25 @@ BEGIN_METADATA(CrbSidebarHostView, HeaderIconButton)
+ END_METADATA
+ 
+ // ---------------------------------------------------------------------------
+-// PanelWebObserver — keeps Back/Forward button states fresh.
++// PanelWebObserver — keeps Back/Forward states fresh & captures live favicons.
+ // ---------------------------------------------------------------------------
+ class CrbSidebarHostView::PanelWebObserver
+     : public content::WebContentsObserver {
+  public:
+-  PanelWebObserver(content::WebContents* wc, base::RepeatingClosure on_change)
+-      : content::WebContentsObserver(wc), on_change_(std::move(on_change)) {}
++  PanelWebObserver(content::WebContents* wc,
++                   base::RepeatingClosure on_change,
++                   base::FilePath profile_path,
++                   std::string site_url,
++                   base::RepeatingClosure on_icon_saved)
++      : content::WebContentsObserver(wc),
++        on_change_(std::move(on_change)),
++        profile_path_(std::move(profile_path)),
++        site_url_(std::move(site_url)),
++        on_icon_saved_(std::move(on_icon_saved)) {}
++
++  void SetOnChange(base::RepeatingClosure on_change) {
++    on_change_ = std::move(on_change);
++  }
+ 
+   void NavigationStateChanged() {
+     if (on_change_) {
+@@ -368,8 +387,90 @@ class CrbSidebarHostView::PanelWebObserver
+     }
+   }
+ 
++  void DidUpdateFaviconURL(
++      content::RenderFrameHost* /*rfh*/,
++      const std::vector<blink::mojom::FaviconURLPtr>& candidates,
++      blink::mojom::FaviconUpdateReason /*reason*/) override {
++    if (site_url_.empty() || !web_contents() || candidates.empty()) {
++      return;
++    }
++    GURL best_url;
++    int best_score = -1;
++    for (const auto& c : candidates) {
++      if (!c || !c->icon_url.is_valid() ||
++          (!c->icon_url.SchemeIs("http") && !c->icon_url.SchemeIs("https"))) {
++        continue;
++      }
++      int sz = 0;
++      for (const gfx::Size& s : c->icon_sizes) {
++        sz = std::max(sz, std::min(s.width(), s.height()));
++      }
++      int score = sz;
++      if (score >= 32 && score <= 144) {
++        score += 1000;
++      } else if (score > 144) {
++        score = 900 - (score - 144);
++      }
++      if (c->icon_type == blink::mojom::FaviconIconType::kTouchIcon ||
++          c->icon_type ==
++              blink::mojom::FaviconIconType::kTouchPrecomposedIcon) {
++        score += 80;
++      }
++      if (c->icon_url.path().find(".png") != std::string::npos) {
++        score += 40;
++      }
++      if (score > best_score) {
++        best_score = score;
++        best_url = c->icon_url;
++      }
++    }
++    if (!best_url.is_valid() || best_url == last_icon_url_) {
++      return;
++    }
++    last_icon_url_ = best_url;
++    web_contents()->DownloadImage(
++        best_url, /*is_favicon=*/true, gfx::Size(64, 64),
++        /*max_bitmap_size=*/256, /*bypass_cache=*/false,
++        base::BindOnce(&PanelWebObserver::OnIconDownloaded,
++                       weak_factory_.GetWeakPtr()));
++  }
++
+  private:
++  void OnIconDownloaded(int /*id*/,
++                        int http_status_code,
++                        const GURL& /*image_url*/,
++                        const std::vector<SkBitmap>& bitmaps,
++                        const std::vector<gfx::Size>& /*original_sizes*/) {
++    if (http_status_code >= 400 || bitmaps.empty()) {
++      return;
++    }
++    const SkBitmap* best = nullptr;
++    int best_area = 0;
++    for (const auto& b : bitmaps) {
++      if (b.drawsNothing()) {
++        continue;
++      }
++      const int area = b.width() * b.height();
++      if (area > best_area && b.width() <= 256 && b.height() <= 256) {
++        best = &b;
++        best_area = area;
++      }
++    }
++    if (!best) {
++      return;
++    }
++    if (SaveSidebarFaviconPng(profile_path_, site_url_, *best) &&
++        on_icon_saved_) {
++      on_icon_saved_.Run();
++    }
++  }
++
+   base::RepeatingClosure on_change_;
++  base::FilePath profile_path_;
++  std::string site_url_;
++  base::RepeatingClosure on_icon_saved_;
++  GURL last_icon_url_;
++  base::WeakPtrFactory<PanelWebObserver> weak_factory_{this};
+ };
+ 
+ // ---------------------------------------------------------------------------
+@@ -493,6 +594,7 @@ CrbSidebarHostView::CrbSidebarHostView(BrowserWindowInterface* browser,
+ 
+ CrbSidebarHostView::~CrbSidebarHostView() {
+   active_observer_.reset();
++  favicon_observers_.clear();
+   if (web_view_) {
+     web_view_->SetWebContents(nullptr);
+   }
+@@ -573,17 +675,27 @@ void CrbSidebarHostView::ToggleSite(const std::string& site_id) {
+     live_panel_width_ = kSidebarDefaultPanelWidth;
+   }
+   active_id_ = site_id;
++  // Make sure the panel host hierarchy is visible & sized before attaching
++  // WebContents so NativeViewHostAura does not leave the native view hidden.
++  sash_->SetVisible(true);
++  panel_container_->SetVisible(true);
++  web_view_->SetVisible(true);
++  SyncPreferredSize();
++  if (browser_view_) {
++    browser_view_->InvalidateLayout();
++  }
++  LayoutChildren();
+   EnsureActiveContents();
+   UpdateHeaderState();
++  if (add_btn_) {
++    add_btn_->SetActive(active_id_ == "__settings__");
++  }
+   for (size_t i = 0; i < site_buttons_.size(); ++i) {
+     const bool is_act = (i < config_.sites.size() &&
+                          config_.sites[i].id == active_id_);
+     site_buttons_[i]->SetActive(is_act);
+   }
+-  SyncPreferredSize();
+-  if (browser_view_) {
+-    browser_view_->InvalidateLayout();
+-  }
++  SchedulePaint();
+ }
+ 
+ void CrbSidebarHostView::ClosePanel() {
+@@ -594,6 +706,9 @@ void CrbSidebarHostView::ClosePanel() {
+   }
+   panel_container_->SetVisible(false);
+   sash_->SetVisible(false);
++  if (add_btn_) {
++    add_btn_->SetActive(false);
++  }
+   for (RailIconButton* btn : site_buttons_) {
+     btn->SetActive(false);
+   }
+@@ -644,13 +759,13 @@ void CrbSidebarHostView::LayoutChildren() {
+     by += kRailIconBtnSize + kRailIconGap;
+   }
+ 
+-  if (sash_->GetVisible() != show_panel) {
+-    sash_->SetVisible(show_panel);
+-  }
+-  if (panel_container_->GetVisible() != show_panel) {
+-    panel_container_->SetVisible(show_panel);
+-  }
+   if (!show_panel) {
++    if (sash_->GetVisible()) {
++      sash_->SetVisible(false);
++    }
++    if (panel_container_->GetVisible()) {
++      panel_container_->SetVisible(false);
++    }
+     return;
+   }
+   const int panel_w = std::max(kSidebarMinPanelWidth, w - kSidebarRailWidth -
+@@ -661,6 +776,16 @@ void CrbSidebarHostView::LayoutChildren() {
+   set_bounds(web_view_,
+              gfx::Rect(0, kSidebarHeaderHeight, panel_w,
+                        std::max(0, h - kSidebarHeaderHeight)));
++  if (!sash_->GetVisible()) {
++    sash_->SetVisible(true);
++  }
++  if (!panel_container_->GetVisible()) {
++    panel_container_->SetVisible(true);
++  }
++  if (auto* wc = web_view_->GetWebContents();
++      wc && wc->GetVisibility() != content::Visibility::VISIBLE) {
++    wc->WasShown();
++  }
+   LayoutHeaderButtons(panel_w);
+ }
+ 
+@@ -747,6 +872,7 @@ void CrbSidebarHostView::ReloadConfig(bool fetch_missing_icons) {
+         web_view_->SetWebContents(nullptr);
+       }
+       it->second->SetDelegate(nullptr);
++      favicon_observers_.erase(it->first);
+       it = site_contents_.erase(it);
+     } else {
+       ++it;
+@@ -779,7 +905,8 @@ void CrbSidebarHostView::ReloadConfig(bool fetch_missing_icons) {
+       if (host.empty() || attempted_icon_hosts_.count(host)) {
+         continue;
+       }
+-      if (LoadSidebarFaviconBytes(pp, s.url).empty()) {
++      const std::string cached = LoadSidebarFaviconBytes(pp, s.url);
++      if (cached.empty() || DecodeSidebarIconBitmap(cached).drawsNothing()) {
+         attempted_icon_hosts_.insert(host);
+         FetchSidebarFaviconAsync(
+             browser_->GetProfile(), s.url,
+@@ -816,13 +943,14 @@ void CrbSidebarHostView::UpdateRailIconsInPlace() {
+ void CrbSidebarHostView::RebuildRailButtons() {
+   rail_top_->RemoveAllChildViews();
+   site_buttons_.clear();
++  add_btn_ = nullptr;
+ 
+   // Top '+' button opens Add/Manage UI directly inside the sidebar panel.
+-  auto* add_btn = rail_top_->AddChildView(std::make_unique<RailIconButton>(
++  add_btn_ = rail_top_->AddChildView(std::make_unique<RailIconButton>(
+       base::BindRepeating(&CrbSidebarHostView::ToggleSite,
+                           base::Unretained(this), std::string("__settings__")),
+       u"Thêm trang web vào thanh bên", &kAddIcon));
+-  (void)add_btn;
++  add_btn_->SetActive(active_id_ == "__settings__");
+ 
+   const base::FilePath pp =
+       (browser_ && browser_->GetProfile()) ? browser_->GetProfile()->GetPath()
+@@ -851,6 +979,7 @@ void CrbSidebarHostView::EnsureActiveContents() {
+   const std::string target_url =
+       is_settings ? "chrome://crb-sidebar/" : site->url;
+   const bool desktop_ua = is_settings ? true : site->desktop_ua;
++  const base::FilePath pp = browser_->GetProfile()->GetPath();
+ 
+   content::WebContents* wc = nullptr;
+   if (auto it = site_contents_.find(key); it != site_contents_.end()) {
+@@ -864,12 +993,30 @@ void CrbSidebarHostView::EnsureActiveContents() {
+     wc->GetController().LoadURL(GURL(target_url), content::Referrer(),
+                                 ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
+                                 std::string());
++    if (!is_settings) {
++      favicon_observers_[key] = std::make_unique<PanelWebObserver>(
++          wc, base::RepeatingClosure(), pp, site->url,
++          base::BindRepeating(
++              [](base::WeakPtr<CrbSidebarHostView> self) {
++                if (self) {
++                  self->UpdateRailIconsInPlace();
++                }
++              },
++              weak_factory_.GetWeakPtr()));
++    }
+     site_contents_.emplace(key, std::move(created));
+   }
+   web_view_->SetWebContents(wc);
++  web_view_->DeprecatedLayoutImmediately();
++  wc->WasShown();
++  if (wc->GetNativeView()) {
++    wc->GetNativeView()->Show();
++  }
+   active_observer_ = std::make_unique<PanelWebObserver>(
+-      wc, base::BindRepeating(&CrbSidebarHostView::UpdateHeaderState,
+-                              base::Unretained(this)));
++      wc,
++      base::BindRepeating(&CrbSidebarHostView::UpdateHeaderState,
++                          base::Unretained(this)),
++      base::FilePath(), std::string(), base::RepeatingClosure());
+ }
+ 
+ void CrbSidebarHostView::ApplyUserAgent(content::WebContents* wc,
+diff --git a/chrome/browser/crb_containers/sidebar_view.h b/chrome/browser/crb_containers/sidebar_view.h
+index 0c5eb969ad..b031e1b689 100644
+--- a/chrome/browser/crb_containers/sidebar_view.h
++++ b/chrome/browser/crb_containers/sidebar_view.h
+@@ -133,6 +133,7 @@ class CrbSidebarHostView : public views::View,
+   raw_ptr<views::View> rail_ = nullptr;
+   raw_ptr<views::View> rail_top_ = nullptr;
+   raw_ptr<views::View> rail_bottom_ = nullptr;
++  raw_ptr<RailIconButton> add_btn_ = nullptr;
+   std::vector<raw_ptr<RailIconButton>> site_buttons_;
+ 
+   // Cached per-site WebContents so switching between sites is instant.
+@@ -140,6 +141,7 @@ class CrbSidebarHostView : public views::View,
+   std::set<std::string> attempted_icon_hosts_;
+   std::string rail_signature_;
+   std::unique_ptr<PanelWebObserver> active_observer_;
++  std::map<std::string, std::unique_ptr<PanelWebObserver>> favicon_observers_;
+ 
+   std::unique_ptr<ui::SimpleMenuModel> overflow_model_;
+   std::unique_ptr<views::MenuRunner> overflow_runner_;
+diff --git a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+index 3834d05dc3..5767c3fa7f 100644
+--- a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
++++ b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+@@ -856,11 +856,6 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+                              DisplayType::kRow);
+             tools_item->AddChild(std::move(sub));
+           };
+-          add_tool(crb_en ? u"Sync && Backup" : u"Đồng bộ && Sao lưu",
+-                   "chrome://crb-sync/",
+-                   features::IsRoundedIconsEnabled()
+-                       ? vector_icons::kCloudUploadIcon
+-                       : vector_icons::kSaveCloudOldIcon);
+           add_tool(crb_en ? u"Session Manager" : u"Quản lý phiên",
+                    "chrome://crb-sessions/",
+                    vector_icons::kAccountCircleIcon, 416, 600);
+@@ -892,12 +887,7 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+                     .AddAction(kActionShowPaymentMethods)
+                     .AddAction(
+                         kActionShowContactInfo,
+-                        {.element_id = AppMenuModel::kContactInfoMenuItem})
+-                    .AddAction(
+-                        kActionShowIdentityDocs,
+-                        {.element_id = AppMenuModel::kIdentityDocsMenuItem})
+-                    .AddAction(kActionShowTravel,
+-                               {.element_id = AppMenuModel::kTravelMenuItem});
++                        {.element_id = AppMenuModel::kContactInfoMenuItem});
+               },
+               {.element_id = AppMenuModel::kPasswordAndAutofillMenuItem});
+         }
+@@ -910,15 +900,6 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+                   recent_tabs_menu_->GetWeakPtr()),
+               /*build_submenu=*/std::nullopt,
+               {.element_id = AppMenuModel::kHistoryMenuItem});
+-
+-          section.AddDynamicSubmenu(
+-              kActionOtherDeviceTabsSubmenu,
+-              base::BindRepeating(
+-                  &RecentTabsDynamicMenu::BuildOtherDeviceTabsActions,
+-                  recent_tabs_menu_->GetWeakPtr()),
+-              /*build_submenu=*/std::nullopt,
+-              {.element_id = AppMenuModel::kOtherDeviceTabsMenuItem,
+-               .is_submenu = true});
+         }
+ 
+         section.AddAction(kActionShowDownloadsPage,
+@@ -1002,27 +983,7 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+               {.element_id = AppMenuModel::kBookmarksMenuItem});
+         }
+ 
+-        // CRBrowser: "Nhóm thẻ" (SavedTabGroups) removed from app menu.
+-
+-        section.AddSubmenu(
+-            kActionSkillsAndExtensionsSubmenu,
+-            [](AppMenuBuilder& sub) {
+-              sub.AddAction(
+-                     kActionExtensionsSubmenuManageExtensions,
+-                     {.element_id =
+-                          ExtensionsMenuModel::kManageExtensionsMenuItem})
+-                  .AddAction(
+-                      kActionManageSkills,
+-                      {.element_id =
+-                           SkillsAndExtensionsMenuModel::kManageSkillsMenuItem})
+-                  .AddDivider()
+-                  .AddAction(
+-                      kActionExtensionsSubmenuVisitChromeWebStore,
+-                      {.element_id =
+-                           ExtensionsMenuModel::kVisitChromeWebStoreMenuItem});
+-            },
+-            {.new_badge_feature = &features::kSkillsAndExtensionsAppMenu,
+-             .element_id = AppMenuModel::kSkillsAndExtensionsMenuItem});
++        // CRBrowser: streamlined menu — dropped "Nhóm thẻ" and unused Skills submenu.
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+         if (ArePromotionsEnabled() &&
+@@ -1083,92 +1044,9 @@ void ActionAppMenuManager::AddToolsAndActionsActions(
+           section.AddAction(kActionShowTtcMenu);
+         }
+ 
+-        section.AddAction(kActionShowTranslate);
+-
+-        section.AddSubmenu(kActionFindAndEditSubmenu, [](AppMenuBuilder& sub) {
+-          sub.AddAction(kActionFind)
+-              .AddDivider()
+-              .AddAction(actions::kActionCut)
+-              .AddAction(actions::kActionCopy)
+-              .AddAction(actions::kActionPaste);
+-        });
+-
+-        const int save_and_share_string_id =
+-            media_router::MediaRouterEnabled(profile)
+-                ? IDS_CAST_SAVE_AND_SHARE_MENU
+-                : IDS_SAVE_AND_SHARE_MENU;
+-
+-        section.AddSubmenu(
+-            kActionSaveAndShareSubmenu,
+-            [this](AppMenuBuilder& sub) {
+-              Profile* profile = browser_window_interface_->GetProfile();
+-              if (media_router::MediaRouterEnabled(profile)) {
+-                sub.AddHeader(IDS_SAVE_AND_SHARE_MENU_CAST,
+-                              AppMenuModel::kCastTitleItem)
+-                    .AddAction(kActionRouteMedia)
+-                    .AddDivider();
+-              }
+-
+-              sub.AddHeader(IDS_SAVE_AND_SHARE_MENU_SAVE)
+-                  .AddAction(kActionSavePage)
+-                  .AddDivider();
+-
+-              if (std::u16string install_item = web_app::GetInstallPWALabel(
+-                      browser_window_interface_.get());
+-                  !install_item.empty()) {
+-                sub.AddAction(kActionInstallPwa,
+-                              {.text_override = install_item,
+-                               .icon_override = web_app::GetInstallPWAIcon(
+-                                   browser_window_interface_.get()),
+-                               .element_id = AppMenuModel::kInstallAppItem});
+-              } else if (std::u16string open_item = web_app::GetOpenPWALabel(
+-                             browser_window_interface_.get());
+-                         !open_item.empty()) {
+-                sub.AddAction(kActionOpenInPwaWindow,
+-                              {.text_override = open_item,
+-                               .icon_override = ui::ImageModel::FromVectorIcon(
+-                                   features::IsRoundedIconsEnabled()
+-                                       ? kDesktopWindowsIcon
+-                                       : kDesktopWindowsChromeRefreshOldIcon,
+-                                   ui::kColorMenuIcon,
+-                                   ui::SimpleMenuModel::kDefaultIconSize)});
+-              }
+-
+-              sub.AddAction(kActionCreateShortcut,
+-                            {.element_id = AppMenuModel::kCreateShortcutItem});
+-
+-              if (!sharing_hub::SharingIsDisabledByPolicy(profile) ||
+-                  sharing_hub::DesktopScreenshotsFeatureEnabled(profile)) {
+-                sub.AddDivider();
+-                sub.AddHeader(IDS_SAVE_AND_SHARE_MENU_SHARE);
+-                if (!sharing_hub::SharingIsDisabledByPolicy(profile)) {
+-                  sub.AddAction(kActionCopyUrl);
+-
+-                  if (send_tab_to_self_menu_->ShouldShowSubmenu()) {
+-                    sub.AddDynamicSubmenu(
+-                        kActionSendTabToSelf,
+-                        base::BindRepeating(
+-                            &SendTabToSelfDynamicMenu::
+-                                BuildSendTabToSelfActions,
+-                            send_tab_to_self_menu_->GetWeakPtr()),
+-                        /*build_submenu=*/std::nullopt,
+-                        {.new_badge_feature =
+-                             &send_tab_to_self::
+-                                 kSendTabToSelfEnhancedDesktopUIv2});
+-                  } else {
+-                    sub.AddAction(kActionSendTabToSelf);
+-                  }
+-
+-                  sub.AddAction(kActionQrCodeGenerator);
+-                }
+-                if (sharing_hub::DesktopScreenshotsFeatureEnabled(profile)) {
+-                  sub.AddAction(kActionSharingHubScreenshot);
+-                }
+-              }
+-            },
+-            {.text_override =
+-                 l10n_util::GetStringUTF16(save_and_share_string_id),
+-             .element_id = AppMenuModel::kSaveAndShareMenuItem});
++        // CRBrowser: streamlined Tools & Actions — direct Find & Save, no disabled Translate/Cast bloat.
++        section.AddAction(kActionFind);
++        section.AddAction(kActionSavePage);
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+         if (display::Screen::Get()->InTabletMode()) {
+@@ -1205,8 +1083,6 @@ void ActionAppMenuManager::AddToolsAndActionsActions(
+                                        : kTabSearchTabStripOldIcon)});
+               }
+ 
+-              sub.AddAction(kActionNameWindow);
+-
+               if (auto* controller =
+                       tabs::VerticalTabStripStateController::From(
+                           browser_window_interface_.get())) {
+@@ -1239,45 +1115,13 @@ void ActionAppMenuManager::AddToolsAndActionsActions(
+                 }
+               }
+ 
+-              Profile* profile = browser_window_interface_->GetProfile();
+-              if (CustomizeChromePageHandler::IsSupported(
+-                      NtpCustomBackgroundServiceFactory::GetForProfile(profile),
+-                      profile)) {
+-                sub.AddAction(kActionSidePanelShowCustomizeChrome);
+-              }
+-
+               sub.AddDivider()
+-                  .AddAction(
+-                      kActionShowReadingModeSidePanel,
+-                      {.element_id = ToolsMenuModel::kReadingModeMenuItem})
+-                  .AddDivider()
+                   .AddAction(
+                       kActionPerformance,
+                       {.element_id = ToolsMenuModel::kPerformanceMenuItem})
+-                  .AddAction(kActionTaskManagerAppMenu);
+-
+-#if BUILDFLAG(IS_CHROMEOS)
+-              sub.AddAction(kActionTakeScreenshot);
+-#endif
+-
+-              sub.AddDivider().AddAction(kActionDevTools);
+-
+-              if (base::debug::IsProfilingSupported()) {
+-                sub.AddDivider().AddAction(kActionProfilingEnabled,
+-                                           {.is_checkable = true});
+-              }
+-
+-              if (IsChromeLabsEnabled()) {
+-                UpdateChromeLabsNewBadgePrefs(profile);
+-                if (ShouldShowChromeLabsUI(profile) &&
+-                    profile->GetPrefs()->GetBoolean(
+-                        chrome_labs_prefs::
+-                            kBrowserLabsEnabledEnterprisePolicy)) {
+-                  sub.AddDivider().AddAction(
+-                      kActionShowChromeLabs,
+-                      {.element_id = ToolsMenuModel::kChromeLabsMenuItem});
+-                }
+-              }
++                  .AddAction(kActionTaskManagerAppMenu)
++                  .AddDivider()
++                  .AddAction(kActionDevTools);
+             },
+             {.element_id = AppMenuModel::kMoreToolsMenuItem});
+       });
+diff --git a/chrome/install_static/chromium_install_modes.h b/chrome/install_static/chromium_install_modes.h
+index a6d969df56..b0adefed70 100644
+--- a/chrome/install_static/chromium_install_modes.h
++++ b/chrome/install_static/chromium_install_modes.h
+@@ -21,7 +21,7 @@ inline constexpr wchar_t kCompanyPathName[] = L"";
+ 
+ // The brand-specific product name to be included as a component of the install
+ // and user data directory paths.
+-inline constexpr wchar_t kProductPathName[] = L"Chromium";
++inline constexpr wchar_t kProductPathName[] = L"TL Browser";
+ 
+ // The brand-specific safe browsing client name.
+ inline constexpr char kSafeBrowsingName[] = "chromium";
+@@ -54,15 +54,15 @@ inline constexpr auto kInstallModes = std::to_array<InstallConstants>({
+         .logo_suffix = L"",  // No logo suffix for the primary install mode.
+         .app_guid =
+             L"",  // Empty app_guid since no integration with Google Update.
+-        .base_app_name = L"Chromium",              // A distinct base_app_name.
+-        .base_app_id = L"Chromium",                // A distinct base_app_id.
+-        .browser_prog_id_prefix = L"ChromiumHTM",  // Browser ProgID prefix.
++        .base_app_name = L"TL Browser",            // A distinct base_app_name.
++        .base_app_id = L"TLBrowser",               // A distinct base_app_id.
++        .browser_prog_id_prefix = L"TLBrowserHTM",  // Browser ProgID prefix.
+         .browser_prog_id_description =
+-            L"Chromium HTML Document",  // Browser ProgID description.
+-        .direct_launch_url_scheme = "chromium",
+-        .pdf_prog_id_prefix = L"ChromiumPDF",  // PDF ProgID prefix.
++            L"TL Browser HTML Document",  // Browser ProgID description.
++        .direct_launch_url_scheme = "tlbrowser",
++        .pdf_prog_id_prefix = L"TLBrowserPDF",  // PDF ProgID prefix.
+         .pdf_prog_id_description =
+-            L"Chromium PDF Document",  // PDF ProgID description.
++            L"TL Browser PDF Document",  // PDF ProgID description.
+         .active_setup_guid =
+             L"{7D2B3E1D-D096-4594-9D8F-A6667F12E0AC}",  // Active Setup
+                                                         // GUID.
+diff --git a/components/components_chromium_strings.grd b/components/components_chromium_strings.grd
+index 154a930642..daa27dcc4f 100644
+--- a/components/components_chromium_strings.grd
++++ b/components/components_chromium_strings.grd
+@@ -196,7 +196,7 @@
+       <if expr="not is_android and not is_ios">
+         <message name="IDS_ERRORPAGES_SUGGESTION_NETWORK_PREDICTION_BODY" desc="When a page fails to load, sometimes we suggest disabling predicting network actions.  These are details below a header for non Android devices.">
+           Go to
+-          the Chromium menu &gt;
++          the TL Browser menu &gt;
+           <ph name="SETTINGS_TITLE">&lt;span&gt;$1&lt;/span&gt;<ex>Settings</ex></ph>
+           &gt;
+           <ph name="ADVANCED_TITLE">&lt;span&gt;$2&lt;/span&gt;<ex>Under the Hood</ex></ph>
+@@ -205,12 +205,12 @@
+           again for improved performance.
+         </message>
+         <message name="IDS_ERRORPAGES_SUGGESTION_FIREWALL_CONFIG_HEADER" desc="When a webpage fails to load, in some cases we suggest reconfiguring the firewall.  This is a header above some details.">
+-          Allow Chromium to access the network in your firewall or antivirus
++          Allow TL Browser to access the network in your firewall or antivirus
+           settings.
+         </message>
+       </if>
+       <message name="IDS_ERRORPAGES_SUMMARY_BLOCKED_BY_CLIENT" desc="Summary in the error page when a request is blocked by the browser.">
+-        This page has been blocked by Chromium
++        This page has been blocked by TL Browser
+       </message>
+       <if expr="is_macosx">
+         <message name="IDS_ERRORPAGES_SUGGESTION_PROXY_DISABLE_PLATFORM" desc="macOS instructions for disabling use of a proxy server.">
+@@ -223,7 +223,7 @@
+       <if expr="is_linux">
+         <message name="IDS_ERRORPAGES_SUGGESTION_PROXY_DISABLE_PLATFORM" desc="Linux instructions for disabling use of a proxy server.">
+           Go to
+-          the Chromium menu &gt;
++          the TL Browser menu &gt;
+           <ph name="SETTINGS_TITLE">&lt;span&gt;$1&lt;/span&gt;<ex>Settings</ex></ph>
+           &gt;
+           <ph name="SYSTEM_TITLE">&lt;span&gt;$2&lt;/span&gt;<ex>System</ex></ph>
+@@ -235,7 +235,7 @@
+       <if expr="is_win">
+         <message name="IDS_ERRORPAGES_SUGGESTION_PROXY_DISABLE_PLATFORM" desc="Windows instructions for disabling use of a proxy server.">
+           Go to
+-          the Chromium menu &gt;
++          the TL Browser menu &gt;
+           <ph name="SETTINGS_TITLE">&lt;span&gt;$1&lt;/span&gt;<ex>Settings</ex></ph>
+           &gt;
+           <ph name="SYSTEM_TITLE">&lt;span&gt;$2&lt;/span&gt;<ex>System</ex></ph>
+@@ -246,17 +246,17 @@
+           and deselect &quot;Automatically detect settings&quot;.
+         </message>
+         <message name="IDS_PAYMENTS_AUTOFILL_MANDATORY_REAUTH_PROMPT" desc="Message to be displayed to the user in the device authentication prompt when they click on the mandatory auth toggle on the Payments settings page, irrespective to enable or disable it. When mandatory auth toggle is enabled, we would authenticate the user before autofilling in the payment details.">
+-          Chromium is trying to modify settings for filling payment methods.
++          TL Browser is trying to modify settings for filling payment methods.
+         </message>
+         <message name="IDS_PAYMENTS_AUTOFILL_EDIT_CARD_MANDATORY_REAUTH_PROMPT" desc="Message to be displayed to the user in the device authentication prompt when they try to edit a local card on the Payments settings page if the mandatory auth toggle is enabled. If the user auth was succesful, we would then show the edit card dialog.">
+-          Chromium is trying to edit payment methods.
++          TL Browser is trying to edit payment methods.
+         </message>
+       </if>
+ 
+       <!-- About Flags UI -->
+       <if expr="not is_chromeos">
+         <message name="IDS_FLAGS_UI_RELAUNCH_NOTICE" desc="Notifies the user that they need to relaunch Chromium. Shown next to a button that says 'Relaunch Now'.">
+-          Your changes will take effect the next time you relaunch Chromium.
++          Your changes will take effect the next time you relaunch TL Browser.
+         </message>
+       </if>
+       <if expr="is_chromeos">
+@@ -267,25 +267,25 @@
+ 
+       <!-- chrome://crashes strings -->
+       <message name="IDS_CRASH_DISABLED_MESSAGE" desc="The explanatory message for chrome://crashes when crash reporting is disabled">
+-        Crash reporting is not available in Chromium.
++        Crash reporting is not available in TL Browser.
+       </message>
+ 
+       <!-- Version UI -->
+       <message name="IDS_SHORT_PRODUCT_LOGO_ALT_TEXT" desc="Alt text for the Chromium logo image.">
+-        Chromium logo
++        TL Browser logo
+       </message>
+ 
+       <message name="IDS_VERSION_UI_LICENSE" desc="The label below the copyright message, containing the URLs.">
+-        Chromium is made possible by the <ph name="BEGIN_LINK_CHROMIUM">&lt;a target="_blank" href="$1" aria-description="$3"&gt;</ph>Chromium<ph name="END_LINK_CHROMIUM">&lt;/a&gt;</ph> open source project and other <ph name="BEGIN_LINK_OSS">&lt;a target="_blank" href="$2" aria-description="$3"&gt;</ph>open source software<ph name="END_LINK_OSS">&lt;/a&gt;</ph>.
++        TL Browser is made possible by the <ph name="BEGIN_LINK_CHROMIUM">&lt;a target="_blank" href="$1" aria-description="$3"&gt;</ph>Chromium<ph name="END_LINK_CHROMIUM">&lt;/a&gt;</ph> open source project and other <ph name="BEGIN_LINK_OSS">&lt;a target="_blank" href="$2" aria-description="$3"&gt;</ph>open source software<ph name="END_LINK_OSS">&lt;/a&gt;</ph>.
+       </message>
+ 
+       <if expr="is_chromeos">
+         <message name="IDS_VERSION_UI_LICENSE_CHROMIUM" desc="The label below the copyright message, containing the link to the Chromium project.">
+-          Chromium is made possible by the <ph name="BEGIN_LINK_CHROMIUM">&lt;a target="_blank" href="$1"&gt;</ph>Chromium<ph name="END_LINK_CHROMIUM">&lt;/a&gt;</ph> open source project.
++          TL Browser is made possible by the <ph name="BEGIN_LINK_CHROMIUM">&lt;a target="_blank" href="$1"&gt;</ph>Chromium<ph name="END_LINK_CHROMIUM">&lt;/a&gt;</ph> open source project.
+         </message>
+ 
+         <message name="IDS_VERSION_UI_LICENSE_OTHER" desc="The label below the copyright message, containing the link to other open source software.">
+-          Chromium is also made possible by other <ph name="BEGIN_LINK_OSS">&lt;a href='#'&gt;</ph>open source software<ph name="END_LINK_OSS">&lt;/a&gt;</ph>.
++          TL Browser is also made possible by other <ph name="BEGIN_LINK_OSS">&lt;a href='#'&gt;</ph>open source software<ph name="END_LINK_OSS">&lt;/a&gt;</ph>.
+         </message>
+       </if>
+ 
+@@ -298,36 +298,36 @@
+         </then>
+         <else>
+           <message name="IDS_PAGE_INFO_INTERNAL_PAGE" desc="Message to display in the page info bubble when the page you are on is a chrome:// page or about:something.">
+-            You're viewing a secure Chromium page
++            You're viewing a secure TL Browser page
+           </message>
+         </else>
+       </if>
+ 
+       <!-- Session Crash -->
+       <message name="IDS_SESSION_CRASHED_VIEW_MESSAGE" desc="Message shown when the last session didn't exit cleanly.">
+-        Chromium didn't shut down correctly.
++        TL Browser didn't shut down correctly.
+       </message>
+ 
+       <!-- Device Chooser Prompt -->
+       <message name="IDS_BLUETOOTH_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH" desc="Text shown in the Chooser when browser does not have Bluetooth permission. The '&#10;' is a newline character to force the desired line wrapping.">
+-        Chromium needs Bluetooth access to continue &#10; pairing. <ph name="IDS_BLUETOOTH_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH_LINK">$1<ex>Open Preferences</ex></ph>
++        TL Browser needs Bluetooth access to continue &#10; pairing. <ph name="IDS_BLUETOOTH_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH_LINK">$1<ex>Open Preferences</ex></ph>
+       </message>
+ 
+       <!-- Internal debug pages disabled interstitial. -->
+       <message name="IDS_INTERNAL_DEBUG_PAGES_DISABLED_BODY" desc="This is the text, with a link, that appears below the heading for the page that appears when the user attempts to load an internal developer debugging page when such pages are disabled by a pref. It instructs the user on how to enable the pref if they wish.">
+-        These pages are intended for use by Chromium developers, and may not be actively maintained or tested. To enable them, navigate to <ph name="BEGIN_LINK">&lt;a href="$1"&gt;</ph>chrome://chrome-urls<ph name="LINK_END">&lt;/a&gt;</ph>, click the button to enable debug pages, and then navigate to this page again.
++        These pages are intended for use by TL Browser developers, and may not be actively maintained or tested. To enable them, navigate to <ph name="BEGIN_LINK">&lt;a href="$1"&gt;</ph>chrome://chrome-urls<ph name="LINK_END">&lt;/a&gt;</ph>, click the button to enable debug pages, and then navigate to this page again.
+       </message>
+ 
+       <!-- Desktop-to-Mobile Promo Notifications -->
+       <if expr="not is_android">
+         <message name="IDS_IOS_DESKTOP_PASSWORD_PROMO_NOTIFICATION_TITLE" desc="The title for the iOS desktop Password promo notification.">
+-          Chromium Tip: Save Passwords
++          TL Browser Tip: Save Passwords
+         </message>
+         <message name="IDS_IOS_DESKTOP_SAFE_BROWSING_PROMO_NOTIFICATION_TITLE" desc="The title for the iOS desktop Enhanced Safe Browsing promo notification.">
+-          Chromium Tip: Enhanced Safe Browsing
++          TL Browser Tip: Enhanced Safe Browsing
+         </message>
+         <message name="IDS_IOS_DESKTOP_LENS_PROMO_NOTIFICATION_TITLE" desc="The title for the iOS desktop Lens promo notification.">
+-          Chromium Tip: Search With Lens
++          TL Browser Tip: Search With Lens
+         </message>
+       </if>
+     </messages>
+diff --git a/components/resources/default_100_percent/chromium/product_logo.png b/components/resources/default_100_percent/chromium/product_logo.png
+index 7b60bd8c6053346e4eb265cc77d28add65103028..82d59e0e470e59e110ac1bf8d44f69efb6c8e45e 100644
+GIT binary patch
+literal 5325
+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
+
+delta 1556
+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
+GLSTYEjW_N9
+
+diff --git a/components/resources/default_100_percent/chromium/product_logo_white.png b/components/resources/default_100_percent/chromium/product_logo_white.png
+index 854f414e3d7811f7e8b50326a86bd8e428735209..2dd311e15b0d92688edabbd51809860574746a24 100644
+GIT binary patch
+literal 5365
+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
+TWE4a700000NkvXXu0mjfS`d7W
+
+literal 1417
+zcmb6Yi$Bu|d=jb)>q^Xt$#qIjbq*hoeCP<}F@}pyhTDUEFqub7c^sXDEtSccQId`^
+zIgeqjc9lCDzt~#xh^$GCt;6hPbL;cDf8f5K@B97vd_Ui-u+RYG9hN&lAdqoTpkIVe
+zw(1DFO<%`jeRGe3Kzik{;7EU+x%vMAf*!ZP03Cq5ouk4~<+=tsrGu*i;{X(89Z8W{
+zqQ+5mG9+aUL6z#FRA7@ftg=LpL(pUYB?FtNx-|%z2SMqapV0!v*X5w=*D+KnvThAk
+zFQai(mKdHTX50cf-p<+36<VTrG>%fIpnj9lxGEfV6J57X8~(h2ZmzCLA5ZaoS~<v9
+zTV^f_B^$b}_#(A+3csAO2CtTUl4%oa*W8N5wS!A<#hUVN#SMmHdQnrsSoJGecqP)@
+zd!|gkvwpK*0k4=5E-B}iH`o(uo=D9TuG?q4zVJZ)Y*IbHtbOoY;#w>guWDrqtxwUr
+z`6X4?s4BNb?wLOyRQjQ?U5>jeuk2Oy@#L<ASC06pzA;rTQw%3A3zxL;>gD%RZ3joi
+z6Uu4BYxWuZsYT6C)&KO3sl9Fu3Uv24fsY7<gP<(xtWN==0en<S0&wZD_*p1a3eBIT
+zf@h`D1_ZbROrny)0B{39WD(;LEGP+J<x>%1#QXw!0SU}P_?qw@gFyNzL4LlGxszN$
+zR#KD49)nL?tGEa|u|zc;X9~+9zn4gy;`120&LkWT-kghMFp6iJl4GMq{4T%?=gJxN
+z#*41Q+g`fob>pfT=lhuBa8q=Ss6^oOv2m&1%40e$McrxEt(hP=B%IB$_M*(VnLg~_
+z`pAZE_~Dw+F2ZKBzlo{jm_OcF0pQ3=dM&QNEf)qt_=!hKAa)w`_8RVLGGh5OnweJ+
+zT@8g)5Nt!-cFK;IkA&=r;U1IH1CH!#xK;85BUnwYeH11*zzv<?CZ-NAj4cR$0Y=y=
+ztgmL5((m@M!6ce}YbZpmC7s2-IO4=j3>s~Un8rVCwg~*YtoqEP!~Ol_M&-{QTmxg?
+z$oC2P<O8{m->$%`FO`Qmh^@5U0<kEO&`?^~bLIM@2F7tbrnC!IWAZStv@y-yx<*a#
+z@BCsm?+$+MSo55X5%RAR3hsWLtvKKLbv$o(FLK4XH(_5Cw9Hd8pBWf!tD-o~C1bY$
+zL<q6vhj619yRS8ux8#0WOZ8>C6m|S+Fdyo6XVN4n%NtnQOIPZ_U3+NQbD5;Md+Zb^
+zf{#!1!ILQXyX{+JY=gsjMcbIMtqk&12^lmy(|@$9%LOzo;loW+!@nHj=}X+b9Dc95
+zQuefmuq%TZwRr8R6Q&sJDb=H-zaglz#RIE3620xy879T$`~P_9hy|?co99%X&8OIe
+z*7s?hyR)+&df%?ys9==!mm;y3hVjPGlu^edm({7E*dLLy>>ic6v%X7URvsm=+8l7^
+z#N4IO(&CnZi#gbiLRnslb7fXQ+|a_!kxbF$TYCvMtxfS+XPG@l*xo`J8-mqH+}^25
+zHJ5hgZ+vJY4~NuXhBI1X563CE_)>%s78v}d(lC16?;~CK7+)W@MVKBuqd{K_0P8zZ
+zjjqU|=Py*9CRS4SwKb-FReDm8lziLNdt;jdpNAY+$Y;ZR0y+tYX*J@BC#Ss2U?FWH
+zc63Y@-#o_5`r-*im1{>t;n<;bxX4A1{;PqB4_HwPZyUcGTJbUF+OL?ew)hYO;fEGT
+z*=!tIT*Au<XPxKoZp(7dHqYjS6X`uktkgr@h6Bu(C<l>fT*YjBQ%f=Yv%w(o{0oFZ
+u@0pwa7KSc#GC7l!VPY0V##_}T>;N6qa~*<VZYXp=3<~lO^=m(YDEb##pdMBL
+
+diff --git a/components/resources/default_200_percent/chromium/product_logo.png b/components/resources/default_200_percent/chromium/product_logo.png
+index 876c29223c8b4e93c82bf7b191e7b0eae8c98cc2..001a3bc802353b7add4999251994cea340fddd3f 100644
+GIT binary patch
+literal 13964
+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
+
+literal 2714
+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
+P4-fH#`?|B-fQ<hGs$_7A
+
+diff --git a/components/resources/default_200_percent/chromium/product_logo_white.png b/components/resources/default_200_percent/chromium/product_logo_white.png
+index fffaf67913995f62ed70618adf85e7776ada52ac..db446ebcb88a385baf2600599311cbcb9f0a2d34 100644
+GIT binary patch
+literal 14458
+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
+M07*qoM6N<$f_)-k<NyEw
+
+literal 2512
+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
+EKU(of)Bpeg
+
+diff --git a/components/strings/components_chromium_strings_vi.xtb b/components/strings/components_chromium_strings_vi.xtb
+index e1c0ba73b7..3ec4d9f06b 100644
+--- a/components/strings/components_chromium_strings_vi.xtb
++++ b/components/strings/components_chromium_strings_vi.xtb
+@@ -2,30 +2,30 @@
+ <!DOCTYPE translationbundle>
+ <translationbundle lang="vi">
+ <translation id="130631256467250065">Thay đổi của bạn sẽ có hiệu lực vào lần tiếp theo bạn khởi động lại thiết bị của mình.</translation>
+-<translation id="1965068424387304464">Mẹo khi dùng Chromium: Lưu mật khẩu</translation>
++<translation id="1965068424387304464">Mẹo khi dùng TL Browser: Lưu mật khẩu</translation>
+ <translation id="261308610302996111">Chuyển đến
+-          trình đơn Chromium &gt;
++          trình đơn TL Browser &gt;
+           <ph name="SETTINGS_TITLE" />
+           &gt;
+           <ph name="SYSTEM_TITLE" />
+           &gt;
+           <ph name="PROXIES_TITLE" />
+           và đảm bảo cấu hình của bạn được đặt thành "không có proxy" hoặc "trực tiếp".</translation>
+-<translation id="275588974610408078">Báo cáo sự cố hiện không khả dụng trong Chromium.</translation>
+-<translation id="3064346599913645280">Bạn đang xem trang Chromium an toàn</translation>
+-<translation id="3255926992597692024">Chromium đang cố gắng sửa đổi chế độ cài đặt cho việc điền phương thức thanh toán.</translation>
+-<translation id="358997566136285270">Biểu trưng Chromium</translation>
+-<translation id="3837584850181228767">Mẹo khi dùng Chromium: Duyệt web an toàn có tăng cường bảo vệ</translation>
+-<translation id="4050599136622776556">Chromium đang cố gắng chỉnh sửa phương thức thanh toán.</translation>
+-<translation id="4365115785552740256">Chromium trở nên khả thi là nhờ dự án nguồn mở <ph name="BEGIN_LINK_CHROMIUM" />Chromium<ph name="END_LINK_CHROMIUM" /> và các <ph name="BEGIN_LINK_OSS" />phần mềm nguồn mở<ph name="END_LINK_OSS" /> khác.</translation>
+-<translation id="4622039161600275920">Trang này bị Chromium chặn</translation>
+-<translation id="48558539577516920">Cho phép Chromium truy cập mạng trong cài đặt tường lửa hoặc diệt vi-rút 
++<translation id="275588974610408078">Báo cáo sự cố hiện không khả dụng trong TL Browser.</translation>
++<translation id="3064346599913645280">Bạn đang xem trang TL Browser an toàn</translation>
++<translation id="3255926992597692024">TL Browser đang cố gắng sửa đổi chế độ cài đặt cho việc điền phương thức thanh toán.</translation>
++<translation id="358997566136285270">Biểu trưng TL Browser</translation>
++<translation id="3837584850181228767">Mẹo khi dùng TL Browser: Duyệt web an toàn có tăng cường bảo vệ</translation>
++<translation id="4050599136622776556">TL Browser đang cố gắng chỉnh sửa phương thức thanh toán.</translation>
++<translation id="4365115785552740256">TL Browser trở nên khả thi là nhờ dự án nguồn mở <ph name="BEGIN_LINK_CHROMIUM" />Chromium<ph name="END_LINK_CHROMIUM" /> và các <ph name="BEGIN_LINK_OSS" />phần mềm nguồn mở<ph name="END_LINK_OSS" /> khác.</translation>
++<translation id="4622039161600275920">Trang này bị TL Browser chặn</translation>
++<translation id="48558539577516920">Cho phép TL Browser truy cập mạng trong cài đặt tường lửa hoặc diệt vi-rút 
+         của bạn.</translation>
+ <translation id="4949828774841497663">Chuyển đến phần Ứng dụng &gt; Cài đặt hệ thống &gt; Mạng, chọn
+           mạng đang hoạt động, nhấp vào nút Chi tiết..., rồi bỏ chọn mọi máy chủ proxy
+           có thể đã được chọn.</translation>
+ <translation id="6480456350195404966">Chuyển đến
+-          trình đơn Chromium &gt;
++          trình đơn TL Browser &gt;
+           <ph name="SETTINGS_TITLE" />
+           &gt;
+           <ph name="SYSTEM_TITLE" />
+@@ -34,14 +34,14 @@
+           &gt;
+           Mạng và Internet &gt; Proxy
+           rồi bỏ chọn "Tự động phát hiện chế độ cài đặt".</translation>
+-<translation id="648062525172759633">Các trang này dành cho nhà phát triển Chromium sử dụng và có thể không được duy trì hoặc kiểm tra liên tục. Để kích hoạt các trang này, hãy chuyển đến <ph name="BEGIN_LINK" />chrome://chrome-urls<ph name="LINK_END" />, nhấp vào nút để kích hoạt trang gỡ lỗi, rồi chuyển đến trang này một lần nữa.</translation>
+-<translation id="6549378540556750549">Chromium cũng được cung cấp thông qua <ph name="BEGIN_LINK_OSS" />phần mềm nguồn mở<ph name="END_LINK_OSS" /> khác.</translation>
+-<translation id="6613594504749178791">Các thay đổi của bạn sẽ có hiệu lực vào lần tới khi bạn chạy lại Chromium.</translation>
+-<translation id="691026815377248078">Chromium cần có quyền truy cập Bluetooth để tiếp tục 
++<translation id="648062525172759633">Các trang này dành cho nhà phát triển TL Browser sử dụng và có thể không được duy trì hoặc kiểm tra liên tục. Để kích hoạt các trang này, hãy chuyển đến <ph name="BEGIN_LINK" />chrome://chrome-urls<ph name="LINK_END" />, nhấp vào nút để kích hoạt trang gỡ lỗi, rồi chuyển đến trang này một lần nữa.</translation>
++<translation id="6549378540556750549">TL Browser cũng được cung cấp thông qua <ph name="BEGIN_LINK_OSS" />phần mềm nguồn mở<ph name="END_LINK_OSS" /> khác.</translation>
++<translation id="6613594504749178791">Các thay đổi của bạn sẽ có hiệu lực vào lần tới khi bạn chạy lại TL Browser.</translation>
++<translation id="691026815377248078">TL Browser cần có quyền truy cập Bluetooth để tiếp tục 
+  ghép nối. <ph name="IDS_BLUETOOTH_DEVICE_CHOOSER_AUTHORIZE_BLUETOOTH_LINK" /></translation>
+-<translation id="7681937895330411637">Chromium được cung cấp thông qua dự án nguồn mở <ph name="BEGIN_LINK_CHROMIUM" />Chromium<ph name="END_LINK_CHROMIUM" />.</translation>
++<translation id="7681937895330411637">TL Browser được cung cấp thông qua dự án nguồn mở <ph name="BEGIN_LINK_CHROMIUM" />Chromium<ph name="END_LINK_CHROMIUM" />.</translation>
+ <translation id="7861509383340276692">Chuyển đến
+-          menu Chromium &gt;
++          menu TL Browser &gt;
+           <ph name="SETTINGS_TITLE" />
+           &gt;
+           <ph name="ADVANCED_TITLE" />
+@@ -49,6 +49,6 @@
+           Nếu cách này không giải quyết được sự cố thì chúng tôi khuyên bạn nên chọn lại tùy chọn này
+           để cải thiện hiệu suất.</translation>
+ <translation id="8597726643333341451">Bạn đang xem một trang Chrome for Testing an toàn</translation>
+-<translation id="8684913864886094367">Chromium không tắt đúng cách.</translation>
+-<translation id="9183331186620388872">Mẹo dùng Chromium: Tìm kiếm bằng Ống kính</translation>
++<translation id="8684913864886094367">TL Browser không tắt đúng cách.</translation>
++<translation id="9183331186620388872">Mẹo dùng TL Browser: Tìm kiếm bằng Ống kính</translation>
+ </translationbundle>
+\ No newline at end of file
+diff --git a/components/webui/version/resources/about_version.html b/components/webui/version/resources/about_version.html
+index 950b0a5c48..60e50fd36d 100644
+--- a/components/webui/version/resources/about_version.html
++++ b/components/webui/version/resources/about_version.html
+@@ -52,7 +52,8 @@ about:version template page
+         <div id="copyright">$i18n{copyright}</div>
+       </div>
+       <table id="inner" cellpadding="0" cellspacing="0" border="0">
+-        <tr><td class="label">$i18n{application_label}</td>
++        <tr>
++          <td class="label">$i18n{application_label}</td>
+           <td class="version" id="version">
+             <span id="copy-content">
+               <span>$i18n{version}$i18n{version_suffix}</span>
+@@ -68,7 +69,7 @@ about:version template page
+             </button>
+           </td>
+         </tr>
+-        <tr>
++        <tr id="revision-section" hidden>
+           <td class="label">$i18n{revision}</td>
+           <td class="version">
+             <span>$i18n{cl}</span>
+@@ -173,7 +174,7 @@ about:version template page
+           <td class="label">$i18n{variations_seed_name}</td>
+           <td class="version" id="variations-seed">$i18n{variations_seed}</td>
+         </tr>
+-        <tr id="variations-cmd-section">
++        <tr id="variations-cmd-section" hidden>
+           <td class="label">$i18n{variations_cmd_name}</td>
+           <td class="version-wide" id="variations-cmd"></td>
+           <td>
+@@ -183,7 +184,7 @@ about:version template page
+             </button>
+           </td>
+         </tr>
+-        <tr id="variations-section">
++        <tr id="variations-section" hidden>
+           <td class="label">$i18n{variations_name}</td>
+           <td class="version" id="variations-list"></td>
+           <td>
+diff --git a/components/webui/version/resources/about_version.ts b/components/webui/version/resources/about_version.ts
+index 105c2e28e6..baf0859579 100644
+--- a/components/webui/version/resources/about_version.ts
++++ b/components/webui/version/resources/about_version.ts
+@@ -43,7 +43,14 @@ function truncateString(str: string): string {
+ function handleVariationInfo(
+     {variationsList, variationsCmd}:
+         {variationsList: string[], variationsCmd: string}) {
+-  getRequiredElement('variations-section').hidden = !variationsList.length;
++  const showDebug = location.search.includes('debug=1') ||
++      location.search.includes('show-variations-cmd');
++  const revEl = document.getElementById('revision-section');
++  if (revEl) {
++    revEl.hidden = !showDebug;
++  }
++  getRequiredElement('variations-section').hidden =
++      !showDebug || !variationsList.length;
+   for (const item of variationsList) {
+     getRequiredElement('variations-list')
+         .appendChild(document.createTextNode(item));
+@@ -56,7 +63,7 @@ function handleVariationInfo(
+   }
+ 
+   const includeVariationsCmd = location.search.includes('show-variations-cmd');
+-  if (variationsCmd !== '') {
++  if (showDebug && variationsCmd !== '') {
+     getRequiredElement('variations-cmd-section').hidden = false;
+     getRequiredElement('copy-variations-to-clipboard').hidden =
+         includeVariationsCmd;
+-- 
+2.55.0.windows.3
+

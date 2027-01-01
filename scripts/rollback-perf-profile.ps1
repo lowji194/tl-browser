@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$UserDataDir = "$env:LOCALAPPDATA\Chromium\User Data",
+  [string]$UserDataDir = "$env:LOCALAPPDATA\TL Browser\User Data",
   [string]$BackupDir = "$env:USERPROFILE\.crbrowser-perf-backup"
 )
 $ErrorActionPreference = "Stop"
