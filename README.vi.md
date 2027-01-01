@@ -1,19 +1,42 @@
 <p align="center">
-  <img src="assets/screenshots/hero-mockup.png" alt="TL Browser — Tổng quan giao diện" width="100%">
+  <img src="assets/branding/tl-browser-icon-128.png" alt="TL Browser Logo" width="84" height="84">
 </p>
 
 <h1 align="center">TL Browser</h1>
 
 <p align="center">
-  Trình duyệt cá nhân hóa trên nền <strong>Chromium 159</strong> dành cho Windows x64 — tập trung vào tốc độ, làm việc đa phiên cô lập, quản lý Proxy/Cookie 1 chạm, chặn quảng cáo tích hợp 100% và đồng bộ mã hóa đầu cuối.
+  <strong>Trình duyệt Windows x64 cá nhân hóa trên nền Chromium 159 — nhanh, cô lập &amp; riêng tư</strong><br>
+  Đa phiên tách biệt, Proxy HTTP/SOCKS5 thông minh, sao chép Cookie HttpOnly 1 chạm, chip tốc độ native, chặn quảng cáo 100% và đồng bộ mã hóa E2EE.
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <b>Tiếng Việt</b>
-  <br>
-  <a href="https://theloi.io.vn/">theloi.io.vn</a> ·
-  <a href="https://theloi.dev/">theloi.dev</a> ·
+  <a href="https://github.com/lowji194/tl-browser/releases"><img src="https://img.shields.io/badge/Phi%C3%AAn%20b%E1%BA%A3n-v1.0.0--m159-1d4ed8?style=flat-square" alt="Phiên bản"></a>
+  <a href="#kiểm-thử-chặn-quảng-cáo"><img src="https://img.shields.io/badge/Ch%E1%BA%B7n%20qu%E1%BA%A3ng%20c%C3%A1o-100%25%20(130%2F130)-10b981?style=flat-square" alt="Chặn quảng cáo 100%"></a>
+  <a href="#điểm-nổi-bật"><img src="https://img.shields.io/badge/Nh%C3%A2n-Chromium%20159-0284c7?style=flat-square" alt="Chromium 159"></a>
+  <a href="#điểm-nổi-bật"><img src="https://img.shields.io/badge/H%C4%90H-Windows%2010%20%2F%2011%20x64-0891b2?style=flat-square" alt="Windows 10/11 x64"></a>
+  <a href="README.md"><img src="https://img.shields.io/badge/Ng%C3%B4n%20ng%E1%BB%AF-VI%20%7C%20EN-6366f1?style=flat-square" alt="VI | EN"></a>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> | <b>Tiếng Việt</b>
+</p>
+
+<p align="center">
+  <a href="https://theloi.dev/tl-browser/">Trang tải</a> |
+  <a href="https://github.com/lowji194/tl-browser/releases/latest/download/TLBrowserSetup.exe">Tải bộ cài</a> |
+  <a href="#giới-thiệu-nhanh-ảnh-động--video">Ảnh động &amp; Video</a> |
+  <a href="#điểm-nổi-bật">Tính năng</a> |
+  <a href="#kiểm-thử-chặn-quảng-cáo">Chặn quảng cáo</a> |
+  <a href="#ảnh-chụp-giao-diện">Ảnh chụp</a> |
+  <a href="https://theloi.io.vn/">theloi.io.vn</a> |
+  <a href="https://theloi.dev/">theloi.dev</a> |
   <a href="https://www.facebook.com/lowji194/">Facebook</a>
+</p>
+
+---
+
+<p align="center">
+  <img src="assets/screenshots/hero-mockup.png" alt="TL Browser — Tổng quan giao diện" width="100%">
 </p>
 
 ---
@@ -110,4 +133,9 @@ Kiểm thử trực tiếp trên hồ sơ trắng mới của **TL Browser** (c�
 
 ## Tác giả
 
-Phát triển và duy trì bởi **Nguyễn Lợi** — [theloi.io.vn](https://theloi.io.vn/) · [theloi.dev](https://theloi.dev/) · [Facebook](https://www.facebook.com/lowji194/)
+<p>
+  Phát triển và duy trì bởi <strong>Nguyễn Lợi</strong> ·
+  <a href="https://theloi.io.vn/">theloi.io.vn</a> ·
+  <a href="https://theloi.dev/">theloi.dev</a> ·
+  <a href="https://www.facebook.com/lowji194/">Facebook</a>
+</p>

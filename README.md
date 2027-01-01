@@ -1,19 +1,42 @@
 <p align="center">
-  <img src="assets/screenshots/hero-mockup.png" alt="TL Browser — Overview" width="100%">
+  <img src="assets/branding/tl-browser-icon-128.png" alt="TL Browser Logo" width="84" height="84">
 </p>
 
 <h1 align="center">TL Browser</h1>
 
 <p align="center">
-  A personalized Windows x64 browser built on <strong>Chromium 159</strong> — engineered for speed, isolated multi-session browsing, one-click Proxy &amp; Cookie workflows, built-in 100% ad blocking, and end-to-end encrypted sync.
+  <strong>Personalized Windows x64 browser built on Chromium 159 — fast, isolated, and private</strong><br>
+  Multi-session isolation, smart HTTP/SOCKS5 proxies, one-click HttpOnly cookie copy, native speed chip, 100% built-in ad blocking, and end-to-end encrypted sync.
 </p>
 
 <p align="center">
-  <b>English</b> · <a href="README.vi.md">Tiếng Việt</a>
-  <br>
-  <a href="https://theloi.io.vn/">theloi.io.vn</a> ·
-  <a href="https://theloi.dev/">theloi.dev</a> ·
+  <a href="https://github.com/lowji194/tl-browser/releases"><img src="https://img.shields.io/badge/Version-v1.0.0--m159-1d4ed8?style=flat-square" alt="Version"></a>
+  <a href="#ad-blocking-test"><img src="https://img.shields.io/badge/Adblock-100%25%20(130%2F130)-10b981?style=flat-square" alt="Adblock 100%"></a>
+  <a href="#key-features"><img src="https://img.shields.io/badge/Base-Chromium%20159-0284c7?style=flat-square" alt="Chromium 159"></a>
+  <a href="#key-features"><img src="https://img.shields.io/badge/OS-Windows%2010%20%2F%2011%20x64-0891b2?style=flat-square" alt="Windows 10/11 x64"></a>
+  <a href="README.vi.md"><img src="https://img.shields.io/badge/Locale-EN%20%7C%20VI-6366f1?style=flat-square" alt="EN | VI"></a>
+</p>
+
+<p align="center">
+  <b>English</b> | <a href="README.vi.md">Tiếng Việt</a>
+</p>
+
+<p align="center">
+  <a href="https://theloi.dev/tl-browser/">Website</a> |
+  <a href="https://github.com/lowji194/tl-browser/releases/latest/download/TLBrowserSetup.exe">Download Setup</a> |
+  <a href="#interactive-feature-tour">Feature Tour</a> |
+  <a href="#key-features">Features</a> |
+  <a href="#ad-blocking-test">Ad Blocking</a> |
+  <a href="#screenshots">Screenshots</a> |
+  <a href="https://theloi.io.vn/">theloi.io.vn</a> |
+  <a href="https://theloi.dev/">theloi.dev</a> |
   <a href="https://www.facebook.com/lowji194/">Facebook</a>
+</p>
+
+---
+
+<p align="center">
+  <img src="assets/screenshots/hero-mockup.png" alt="TL Browser — Overview" width="100%">
 </p>
 
 ---
@@ -110,4 +133,9 @@ Tested on a fresh **TL Browser** profile with default built-in settings at [adbl
 
 ## Author
 
-Created and maintained by **Nguyễn Lợi** — [theloi.io.vn](https://theloi.io.vn/) · [theloi.dev](https://theloi.dev/) · [Facebook](https://www.facebook.com/lowji194/)
+<p>
+  Created and maintained by <strong>Nguyễn Lợi</strong> ·
+  <a href="https://theloi.io.vn/">theloi.io.vn</a> ·
+  <a href="https://theloi.dev/">theloi.dev</a> ·
+  <a href="https://www.facebook.com/lowji194/">Facebook</a>
+</p>

@@ -5,3 +5,7 @@ __pycache__/
 *.pyc
 *.tmp
 node_modules/
+
+installer/bin/
+installer/obj/
+
