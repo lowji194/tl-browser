@@ -1,0 +1,36 @@
+From 434f8dc768bb2c0e1c07fd71aed498963ffb753a Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 10:27:22 +0700
+Subject: [PATCH] crb: suppress routine extension warning Error pill on 3-dot
+ app menu button
+
+---
+ chrome/browser/extensions/warning_badge_service.cc | 11 ++++++-----
+ 1 file changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/chrome/browser/extensions/warning_badge_service.cc b/chrome/browser/extensions/warning_badge_service.cc
+index 1229c2ded4..c48beee8d6 100644
+--- a/chrome/browser/extensions/warning_badge_service.cc
++++ b/chrome/browser/extensions/warning_badge_service.cc
+@@ -153,12 +153,13 @@ void WarningBadgeService::ShowBadge(bool show) {
+       GlobalErrorServiceFactory::GetForProfile(profile_);
+   GlobalError* error = service->GetGlobalErrorByMenuItemCommandID(
+       ErrorBadge::GetMenuItemCommandID());
+-
+-  // Activate or hide the warning badge in case the current state is incorrect.
+-  if (error && !show)
++  if (error) {
+     service->RemoveGlobalError(error);
+-  else if (!error && show)
+-    service->AddGlobalError(std::make_unique<ErrorBadge>(this));
++  }
++  // TL Browser: do not flash a scary "Error" pill on the 3-dot menu for
++  // routine extension warnings (DNR ruleset counts, webRequest delays, etc.).
++  // Warnings remain inspectable inside chrome://extensions/.
++  (void)show;
+ }
+ 
+ }  // namespace extensions
+-- 
+2.55.0.windows.3
+
