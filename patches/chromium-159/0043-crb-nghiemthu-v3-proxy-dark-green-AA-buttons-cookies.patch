@@ -1,0 +1,77 @@
+From f676e818520feef879ad5206bd858afced95a0df Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 08:20:06 +0700
+Subject: [PATCH] crb: /nghiemthu v3 proxy dark green AA buttons, cookies
+ mobile toolbar, mcp JSON wrap
+
+---
+ chrome/browser/crb_containers/m5_cookies_ui.cc     |  1 +
+ chrome/browser/crb_containers/mcp_webui_assets.h   |  2 +-
+ chrome/browser/crb_containers/proxy_webui_assets.h | 12 ++++++------
+ 3 files changed, 8 insertions(+), 7 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/m5_cookies_ui.cc b/chrome/browser/crb_containers/m5_cookies_ui.cc
+index 803cb37e9d..96f71c9e15 100644
+--- a/chrome/browser/crb_containers/m5_cookies_ui.cc
++++ b/chrome/browser/crb_containers/m5_cookies_ui.cc
+@@ -139,6 +139,7 @@ body { margin: 0; min-height: 100vh; font-family: var(--font-ui); font-size: 13p
+ .paste-grid { display: grid; grid-template-columns: 200px 1fr auto; gap: 8px; align-items: center; }
+ @media (max-width: 720px) {
+   .toolbar { grid-template-columns: 1fr 1fr; }
++  .toolbar #sess-dd, .toolbar #ck-search { grid-column: 1 / -1; }
+   .paste-grid { grid-template-columns: 1fr; }
+ }
+ input[type="text"] { height: 35px; border: 1px solid var(--border-input); border-radius: 8px; padding: 0 11px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; outline: none; min-width: 0; }
+diff --git a/chrome/browser/crb_containers/mcp_webui_assets.h b/chrome/browser/crb_containers/mcp_webui_assets.h
+index 02be39c12a..8bde269a94 100644
+--- a/chrome/browser/crb_containers/mcp_webui_assets.h
++++ b/chrome/browser/crb_containers/mcp_webui_assets.h
+@@ -168,7 +168,7 @@ body { margin: 0; font-family: var(--font-ui); font-size: 13px; color: var(--tex
+ .perm-list { display: flex; flex-direction: column; gap: 7px; }
+ .perm-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-radius: 9px; border: 1px solid var(--border); }
+ .perm-name { display: flex; align-items: center; gap: 7px; font-weight: 500; }
+-.code-box { margin: 0; padding: 10px; border-radius: 10px; background: var(--subtle); font-family: var(--font-mono); font-size: 11.5px; overflow-x: auto; white-space: pre; }
++.code-box { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--subtle); font-family: var(--font-mono); font-size: 11.5px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+ .ghost-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 7px; padding: 6px 10px; font-size: 12px; font-weight: 500; line-height: 1; cursor: pointer; transition: border-color 140ms ease, color 140ms ease; }
+ .ghost-btn:hover { border-color: var(--accent); color: var(--accent); }
+ .audit-list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; font-family: var(--font-mono); font-size: 11px; }
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index 513f54c262..828404a30b 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -213,8 +213,8 @@ inline constexpr char kProxyCss[] = R"CSS(
+   --blue-text: #1d4ed8;
+   --blue-soft: #eff6ff;
+   --blue-ring: rgba(37, 99, 235, 0.16);
+-  --green: #059669;
+-  --green-hover: #047857;
++  --green: #047857;
++  --green-hover: #065f46;
+   --green-soft: #ecfdf5;
+   --green-border: #a7f3d0;
+   --green-text: #047857;
+@@ -244,8 +244,8 @@ inline constexpr char kProxyCss[] = R"CSS(
+     --blue-text: #93c5fd;
+     --blue-soft: rgba(59, 130, 246, 0.15);
+     --blue-ring: rgba(59, 130, 246, 0.28);
+-    --green: #10b981;
+-    --green-hover: #059669;
++    --green: #047857;
++    --green-hover: #065f46;
+     --green-soft: rgba(16, 185, 129, 0.13);
+     --green-border: rgba(16, 185, 129, 0.35);
+     --green-text: #6ee7b7;
+@@ -275,8 +275,8 @@ inline constexpr char kProxyCss[] = R"CSS(
+   --blue-text: #93c5fd;
+   --blue-soft: rgba(59, 130, 246, 0.15);
+   --blue-ring: rgba(59, 130, 246, 0.28);
+-  --green: #10b981;
+-  --green-hover: #059669;
++  --green: #047857;
++  --green-hover: #065f46;
+   --green-soft: rgba(16, 185, 129, 0.13);
+   --green-border: rgba(16, 185, 129, 0.35);
+   --green-text: #6ee7b7;
+-- 
+2.55.0.windows.3
+
