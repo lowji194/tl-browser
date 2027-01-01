@@ -1,0 +1,801 @@
+From 64c459a18541a244fa053f3b1c96d544ddbdaeeb Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 11:27:45 +0700
+Subject: [PATCH] tl: load speed chip, empty default sessions, delete confirm
+ modal, sync profile picker identity
+
+---
+ .../crb_containers/container_registry.cc      |  16 +-
+ chrome/browser/crb_containers/crb_i18n.h      |   4 +
+ .../crb_containers/github_gist_sync.cc        |   9 +
+ .../crb_containers/google_drive_sync.cc       |   9 +
+ .../crb_containers/privacy_tab_helper.cc      |  64 ++++++
+ .../crb_containers/privacy_tab_helper.h       |  27 ++-
+ .../crb_containers/sessions_webui_assets.h    |  71 ++++++-
+ .../views/location_bar/location_bar_view.cc   | 194 ++++++++++++++++++
+ .../ui/views/location_bar/location_bar_view.h |   1 +
+ chrome/browser/ui/webui/signin/BUILD.gn       |   2 +
+ .../ui/webui/signin/profile_picker_handler.cc | 106 ++++++++++
+ 11 files changed, 485 insertions(+), 18 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/container_registry.cc b/chrome/browser/crb_containers/container_registry.cc
+index d38311f007..dc2c747c3b 100644
+--- a/chrome/browser/crb_containers/container_registry.cc
++++ b/chrome/browser/crb_containers/container_registry.cc
+@@ -50,21 +50,7 @@ struct ProfileStore {
+ };
+ 
+ std::vector<ContainerSpec> DefaultContainers() {
+-  const int64_t now = NowMs();
+-  return {
+-      {"shop1", "Shop 1", "S1", "", "🟢", SkColorSetRGB(16, 185, 129),
+-       "Tách biệt cookie & đăng nhập", true, false, false, false, now, now, "",
+-       "", "", ""},
+-      {"shop2", "Shop 2", "S2", "", "🔶", SkColorSetRGB(245, 158, 11),
+-       "Tách biệt cookie & đăng nhập", false, false, false, false, now + 1, now,
+-       "", "", "", ""},
+-      {"work", "Công việc", "W", "", "⭐", SkColorSetRGB(139, 92, 246),
+-       "Tách biệt cookie & đăng nhập", false, false, false, true, now + 2, now,
+-       "", "", "", ""},
+-      {"private", "Ẩn danh", "I", "", "🔴", SkColorSetRGB(239, 68, 68),
+-       "Xóa sạch dấu vết ngay khi đóng", false, true, true, false, now + 3, now,
+-       "", "", "", ""},
+-  };
++  return {};
+ }
+ 
+ constexpr std::array<SkColor, 9> kPalette = {
+diff --git a/chrome/browser/crb_containers/crb_i18n.h b/chrome/browser/crb_containers/crb_i18n.h
+index ce75f7a3c5..b825e97d94 100644
+--- a/chrome/browser/crb_containers/crb_i18n.h
++++ b/chrome/browser/crb_containers/crb_i18n.h
+@@ -410,6 +410,10 @@ inline constexpr char kCrbEnI18nJs[] = R"JS(
+     ", chỉ các tên miền này đi qua proxy.": ", only these domains use the proxy.",
+     "ip:port:user:pass hoặc socks5://...": "ip:port:user:pass or socks5://...",
+     "Tải Video Nhanh": "Fast Video Downloader",
++    "Xác nhận xóa phiên": "Confirm session deletion",
++    "Bạn có chắc muốn xóa phiên": "Are you sure you want to delete session",
++    "? Dữ liệu cookie và đăng nhập của phiên này sẽ bị xóa.": "? Its cookies and sign-in data will be permanently removed.",
++    "Chưa có phiên nào. Nhấn \"+ Tạo phiên\" để bắt đầu.": "No sessions yet. Click \"+ New session\" to get started.",
+   };
+ 
+   const DAYS_EN = {
+diff --git a/chrome/browser/crb_containers/github_gist_sync.cc b/chrome/browser/crb_containers/github_gist_sync.cc
+index 13564f0dba..309b0431d7 100644
+--- a/chrome/browser/crb_containers/github_gist_sync.cc
++++ b/chrome/browser/crb_containers/github_gist_sync.cc
+@@ -217,8 +217,15 @@ void ApplyGhIdentityToProfile(Profile* profile,
+     entry->SetLocalProfileName(base::UTF8ToUTF16(display_name),
+                                /*is_default_name=*/false);
+   }
++  const ActiveSyncIdentity id = GetActiveSyncIdentity(profile->GetPath());
++  if (!id.subtitle.empty()) {
++    entry->SetGAIAName(base::UTF8ToUTF16(id.subtitle));
++  } else if (!display_name.empty()) {
++    entry->SetGAIAName(base::UTF8ToUTF16(display_name));
++  }
+   if (!bmp.drawsNothing()) {
+     entry->SetGAIAPicture(avatar_url, gfx::Image::CreateFrom1xBitmap(bmp));
++    entry->SetLastDownloadedGAIAPictureUrlWithSize(avatar_url);
+     entry->SetIsUsingGAIAPicture(true);
+   }
+ }
+@@ -232,7 +239,9 @@ void ClearGhIdentityFromProfile(Profile* profile) {
+           ->GetProfileAttributesStorage()
+           .GetProfileAttributesWithPath(profile->GetPath());
+   if (!entry) return;
++  entry->SetGAIAName(std::u16string());
+   entry->SetIsUsingGAIAPicture(false);
++  entry->SetLastDownloadedGAIAPictureUrlWithSize("");
+   entry->SetGAIAPicture("", gfx::Image());
+ }
+ 
+diff --git a/chrome/browser/crb_containers/google_drive_sync.cc b/chrome/browser/crb_containers/google_drive_sync.cc
+index fd7dcd50ac..c609136c9e 100644
+--- a/chrome/browser/crb_containers/google_drive_sync.cc
++++ b/chrome/browser/crb_containers/google_drive_sync.cc
+@@ -105,9 +105,16 @@ void ApplyGoogleIdentityToProfileEntry(Profile* profile,
+     entry->SetLocalProfileName(base::UTF8ToUTF16(display_name),
+                                /*is_default_name=*/false);
+   }
++  const ActiveSyncIdentity id = GetActiveSyncIdentity(profile->GetPath());
++  if (!id.subtitle.empty()) {
++    entry->SetGAIAName(base::UTF8ToUTF16(id.subtitle));
++  } else if (!display_name.empty()) {
++    entry->SetGAIAName(base::UTF8ToUTF16(display_name));
++  }
+   if (!avatar_bmp.drawsNothing()) {
+     entry->SetGAIAPicture(picture_url,
+                           gfx::Image::CreateFrom1xBitmap(avatar_bmp));
++    entry->SetLastDownloadedGAIAPictureUrlWithSize(picture_url);
+     entry->SetIsUsingGAIAPicture(true);
+   }
+ }
+@@ -121,7 +128,9 @@ void ClearGoogleIdentityFromProfileEntry(Profile* profile) {
+           ->GetProfileAttributesStorage()
+           .GetProfileAttributesWithPath(profile->GetPath());
+   if (!entry) return;
++  entry->SetGAIAName(std::u16string());
+   entry->SetIsUsingGAIAPicture(false);
++  entry->SetLastDownloadedGAIAPictureUrlWithSize("");
+   entry->SetGAIAPicture("", gfx::Image());
+ }
+ 
+diff --git a/chrome/browser/crb_containers/privacy_tab_helper.cc b/chrome/browser/crb_containers/privacy_tab_helper.cc
+index 1424756e3a..2bcc8424e5 100644
+--- a/chrome/browser/crb_containers/privacy_tab_helper.cc
++++ b/chrome/browser/crb_containers/privacy_tab_helper.cc
+@@ -11,6 +11,7 @@
+ #include "base/strings/string_util.h"
+ #include "chrome/browser/crb_containers/m5_store.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/navigation_handle.h"
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/common/isolated_world_ids.h"
+@@ -189,6 +190,69 @@ PrivacyTabHelper::PrivacyTabHelper(content::WebContents* web_contents)
+ 
+ PrivacyTabHelper::~PrivacyTabHelper() = default;
+ 
++base::CallbackListSubscription PrivacyTabHelper::RegisterLoadTimingCallback(
++    base::RepeatingClosure cb) {
++  return load_timing_callbacks_.Add(std::move(cb));
++}
++
++void PrivacyTabHelper::DidStartNavigation(content::NavigationHandle* handle) {
++  if (!handle || !handle->IsInPrimaryMainFrame() || handle->IsSameDocument()) {
++    return;
++  }
++  if (handle->GetURL().SchemeIsHTTPOrHTTPS()) {
++    nav_start_ = base::TimeTicks::Now();
++    dom_ms_ = -1;
++    load_ms_ = -1;
++    has_timing_ = false;
++    is_loading_ = true;
++  } else {
++    nav_start_ = base::TimeTicks();
++    dom_ms_ = -1;
++    load_ms_ = -1;
++    has_timing_ = false;
++    is_loading_ = false;
++  }
++  load_timing_callbacks_.Notify();
++}
++
++void PrivacyTabHelper::DidFinishNavigation(content::NavigationHandle* handle) {
++  if (!handle || !handle->IsInPrimaryMainFrame() || handle->IsSameDocument()) {
++    return;
++  }
++  if (!handle->HasCommitted() || !handle->GetURL().SchemeIsHTTPOrHTTPS()) {
++    is_loading_ = false;
++    if (!handle->GetURL().SchemeIsHTTPOrHTTPS()) {
++      nav_start_ = base::TimeTicks();
++      dom_ms_ = -1;
++      load_ms_ = -1;
++      has_timing_ = false;
++    }
++    load_timing_callbacks_.Notify();
++  }
++}
++
++void PrivacyTabHelper::DOMContentLoaded(
++    content::RenderFrameHost* render_frame_host) {
++  if (!render_frame_host || !render_frame_host->IsInPrimaryMainFrame() ||
++      nav_start_.is_null()) {
++    return;
++  }
++  dom_ms_ = (base::TimeTicks::Now() - nav_start_).InMilliseconds();
++}
++
++void PrivacyTabHelper::DidFinishLoad(
++    content::RenderFrameHost* render_frame_host,
++    const GURL& validated_url) {
++  if (!render_frame_host || !render_frame_host->IsInPrimaryMainFrame() ||
++      nav_start_.is_null() || !validated_url.SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++  load_ms_ = (base::TimeTicks::Now() - nav_start_).InMilliseconds();
++  has_timing_ = true;
++  is_loading_ = false;
++  load_timing_callbacks_.Notify();
++}
++
+ void PrivacyTabHelper::PrimaryPageChanged(content::Page& /*page*/) {
+   Profile* profile =
+       Profile::FromBrowserContext(web_contents()->GetBrowserContext());
+diff --git a/chrome/browser/crb_containers/privacy_tab_helper.h b/chrome/browser/crb_containers/privacy_tab_helper.h
+index 16adb04b6e..a6c0cb721c 100644
+--- a/chrome/browser/crb_containers/privacy_tab_helper.h
++++ b/chrome/browser/crb_containers/privacy_tab_helper.h
+@@ -5,6 +5,11 @@
+ #ifndef CHROME_BROWSER_CRB_CONTAINERS_PRIVACY_TAB_HELPER_H_
+ #define CHROME_BROWSER_CRB_CONTAINERS_PRIVACY_TAB_HELPER_H_
+ 
++#include <cstdint>
++
++#include "base/callback_list.h"
++#include "base/functional/callback.h"
++#include "base/time/time.h"
+ #include "content/public/browser/web_contents_observer.h"
+ #include "content/public/browser/web_contents_user_data.h"
+ 
+@@ -12,7 +17,8 @@ namespace crb_containers {
+ 
+ // Lightweight per-tab helper that enforces J2TEAM-inspired browser utilities
+ // (right-click/copy unlock, JSON prettifier, clickjacking guard, FB suggested
+-// post hiding) and domain-based extension profile auto-switching.
++// post hiding), tracks native main-frame page load timing, and handles
++// domain-based extension profile auto-switching.
+ class PrivacyTabHelper : public content::WebContentsObserver,
+                          public content::WebContentsUserData<PrivacyTabHelper> {
+  public:
+@@ -20,14 +26,33 @@ class PrivacyTabHelper : public content::WebContentsObserver,
+   PrivacyTabHelper(const PrivacyTabHelper&) = delete;
+   PrivacyTabHelper& operator=(const PrivacyTabHelper&) = delete;
+ 
++  bool HasLoadTiming() const { return has_timing_; }
++  bool IsPageLoading() const { return is_loading_; }
++  int64_t GetLoadTimeMs() const { return load_ms_; }
++  int64_t GetDomTimeMs() const { return dom_ms_; }
++  base::CallbackListSubscription RegisterLoadTimingCallback(
++      base::RepeatingClosure cb);
++
+  private:
+   friend class content::WebContentsUserData<PrivacyTabHelper>;
+   explicit PrivacyTabHelper(content::WebContents* web_contents);
+ 
+   // content::WebContentsObserver:
++  void DidStartNavigation(content::NavigationHandle* handle) override;
++  void DidFinishNavigation(content::NavigationHandle* handle) override;
++  void DOMContentLoaded(content::RenderFrameHost* render_frame_host) override;
++  void DidFinishLoad(content::RenderFrameHost* render_frame_host,
++                     const GURL& validated_url) override;
+   void DocumentOnLoadCompletedInPrimaryMainFrame() override;
+   void PrimaryPageChanged(content::Page& page) override;
+ 
++  base::TimeTicks nav_start_;
++  int64_t dom_ms_ = -1;
++  int64_t load_ms_ = -1;
++  bool is_loading_ = false;
++  bool has_timing_ = false;
++  base::RepeatingClosureList load_timing_callbacks_;
++
+   WEB_CONTENTS_USER_DATA_KEY_DECL();
+ };
+ 
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index d676ce3be1..fed5366153 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -317,6 +317,22 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+     </form>
+   </div>
+ 
++  <div id="confirm-del-overlay" class="modal-overlay hidden">
++    <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-del-title">
++      <div class="modal-head">
++        <h3 id="confirm-del-title">Xác nhận xóa phiên</h3>
++        <button type="button" id="btn-del-close" class="icon-close" aria-label="Đóng">
++          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
++        </button>
++      </div>
++      <p class="confirm-desc"><span>Bạn có chắc muốn xóa phiên</span> <strong id="del-session-name"></strong><span>? Dữ liệu cookie và đăng nhập của phiên này sẽ bị xóa.</span></p>
++      <div class="modal-actions">
++        <button type="button" id="btn-del-cancel" class="ghost-btn">Hủy</button>
++        <button type="button" id="btn-del-confirm" class="danger-btn">Xóa phiên</button>
++      </div>
++    </div>
++  </div>
++
+   <div id="toast" class="toast hidden"></div>
+   <script src="app.js"></script>
+ </body>
+@@ -848,6 +864,23 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 600; padding: 1
+ .temp-check input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 5px; top: 2px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+ 
+ .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
++.confirm-modal { width: 368px; }
++.confirm-desc { margin: 0; font-size: 13px; line-height: 1.55; color: var(--text-secondary); }
++.confirm-desc strong { color: var(--text); font-weight: 600; word-break: break-word; }
++.danger-btn {
++  display: inline-flex; align-items: center; justify-content: center;
++  height: 34px; padding: 0 14px; border-radius: 9px;
++  border: 1px solid #dc2626; background: #dc2626; color: #ffffff;
++  font-family: var(--font-ui); font-size: 12.5px; font-weight: 600; line-height: 1;
++  cursor: pointer; transition: background 140ms var(--ease), transform 140ms var(--ease), box-shadow 140ms var(--ease);
++}
++.danger-btn:hover { background: #b91c1c; border-color: #b91c1c; transform: translateY(-1px); box-shadow: 0 6px 14px -6px rgba(220, 38, 38, 0.55); }
++:root[data-theme="dark"] .danger-btn { background: #ef4444; border-color: #ef4444; }
++:root[data-theme="dark"] .danger-btn:hover { background: #dc2626; border-color: #dc2626; }
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .danger-btn { background: #ef4444; border-color: #ef4444; }
++  :root:not([data-theme="light"]) .danger-btn:hover { background: #dc2626; border-color: #dc2626; }
++}
+ .info-body { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+ .info-kv { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+ .info-kv:last-child { border-bottom: none; }
+@@ -1265,6 +1298,17 @@ function openInfoModal(spec) {
+   }
+   document.getElementById("info-overlay").classList.remove("hidden");
+ }
++let deleteTargetId = null;
++function openDeleteConfirmModal(spec) {
++  deleteTargetId = spec.id;
++  document.getElementById("del-session-name").textContent = normalizeEmoji(spec.icon, spec.id) + " " + spec.name;
++  document.getElementById("confirm-del-overlay").classList.remove("hidden");
++  setTimeout(() => document.getElementById("btn-del-cancel").focus(), 20);
++}
++function closeDeleteConfirmModal() {
++  document.getElementById("confirm-del-overlay").classList.add("hidden");
++  deleteTargetId = null;
++}
+ function closeInfoModal() { document.getElementById("info-overlay").classList.add("hidden"); infoTargetId = null; }
+ 
+ function renderSessions() {
+@@ -1290,7 +1334,13 @@ function renderSessions() {
+   const groups = new Map();
+   for (const c of list) { const k = c.domain || "Chung"; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
+   const wrap = document.getElementById("session-groups"); wrap.innerHTML = "";
+-  if (groups.size === 0) { wrap.innerHTML = '<div class="muted" style="text-align:center;padding:22px 0">Không tìm thấy phiên phù hợp.</div>'; return; }
++  if (groups.size === 0) {
++    const emptyMsg = (total === 0 && !q)
++      ? 'Chưa có phiên nào. Nhấn "+ Tạo phiên" để bắt đầu.'
++      : "Không tìm thấy phiên phù hợp.";
++    wrap.innerHTML = `<div class="muted" style="text-align:center;padding:24px 0">${emptyMsg}</div>`;
++    return;
++  }
+ 
+   for (const [groupName, items] of groups.entries()) {
+     const card = document.createElement("div"); card.className = "group-card";
+@@ -1332,7 +1382,7 @@ function renderSessions() {
+       mkBtn("act-open", SVG.plus, "Mở tab mới", () => send("open_tab", { id: c.id }));
+       mkBtn("act-info", SVG.info, "Thông tin & xóa dữ liệu", () => openInfoModal(c));
+       mkBtn("act-edit", SVG.edit, "Sửa & Proxy", () => openModal(c));
+-      mkBtn("act-del", SVG.trash, "Xóa phiên", () => send("delete", { id: c.id }), Boolean(c.locked || c.id === "private"));
++      mkBtn("act-del", SVG.trash, "Xóa phiên", () => openDeleteConfirmModal(c), Boolean(c.locked || c.id === "private"));
+       row.appendChild(actions);
+       listEl.appendChild(row);
+     }
+@@ -1627,6 +1677,23 @@ document.getElementById("btn-modal-close").onclick = closeModal;
+ document.getElementById("btn-modal-cancel").onclick = closeModal;
+ document.getElementById("btn-info-close").onclick = closeInfoModal;
+ document.getElementById("btn-info-ok").onclick = closeInfoModal;
++document.getElementById("btn-del-close").onclick = closeDeleteConfirmModal;
++document.getElementById("btn-del-cancel").onclick = closeDeleteConfirmModal;
++document.getElementById("btn-del-confirm").onclick = () => {
++  if (deleteTargetId) send("delete", { id: deleteTargetId });
++  closeDeleteConfirmModal();
++};
++document.getElementById("confirm-del-overlay").addEventListener("click", (e) => {
++  if (e.target.id === "confirm-del-overlay") closeDeleteConfirmModal();
++});
++document.addEventListener("keydown", (e) => {
++  if (e.key === "Escape") {
++    closeDeleteConfirmModal();
++    closeInfoModal();
++    closeModal();
++    document.getElementById("wf-modal-overlay").classList.add("hidden");
++  }
++});
+ document.getElementById("btn-info-clear").onclick = () => { if (infoTargetId) send("clear_data", { id: infoTargetId }); closeInfoModal(); };
+ document.getElementById("btn-toggle-emoji-drawer").onclick = () => {
+   const d = document.getElementById("emoji-drawer"); d.classList.toggle("hidden");
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 74d7a6a824..339e7d48ab 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -4,12 +4,18 @@
+ 
+ #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
+ #include "chrome/browser/crb_containers/ext_manager_ui.h"
++#include "chrome/browser/crb_containers/privacy_tab_helper.h"
+ #include "chrome/browser/crb_containers/session_chip_view.h"
+ #include "chrome/browser/ui/views/extensions/extension_popup.h"
+ #include "chrome/browser/extensions/extension_view_host.h"
+ #include "chrome/browser/extensions/extension_view_host_factory.h"
++#include "base/strings/string_util.h"
++#include "base/strings/stringprintf.h"
++#include "base/strings/utf_string_conversions.h"
+ #include "extensions/browser/extension_registry.h"
+ #include "ui/gfx/canvas.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/gfx/font_list.h"
+ #include "ui/gfx/paint_vector_icon.h"
+ #include "ui/views/controls/button/button.h"
+ 
+@@ -334,6 +340,178 @@ class CrbOmniboxIconButton : public views::Button {
+ 
+ BEGIN_METADATA(CrbOmniboxIconButton)
+ END_METADATA
++
++class CrbLoadTimeChip : public views::View {
++  METADATA_HEADER(CrbLoadTimeChip, views::View)
++
++ public:
++  explicit CrbLoadTimeChip(base::RepeatingClosure on_layout_changed)
++      : on_layout_changed_(std::move(on_layout_changed)),
++        font_list_(gfx::FontList().Derive(-1,
++                                          gfx::Font::NORMAL,
++                                          gfx::Font::Weight::SEMIBOLD)) {
++    SetVisible(false);
++    GetViewAccessibility().SetRole(ax::mojom::Role::kStaticText);
++  }
++
++  ~CrbLoadTimeChip() override = default;
++
++  bool HasTimingToShow() const { return has_timing_to_show_; }
++
++  void UpdateForWebContents(content::WebContents* wc) {
++    if (wc != observed_wc_.get()) {
++      timing_sub_ = {};
++      observed_wc_ = wc ? wc->GetWeakPtr() : nullptr;
++      if (wc) {
++        if (auto* helper =
++                crb_containers::PrivacyTabHelper::FromWebContents(wc)) {
++          timing_sub_ = helper->RegisterLoadTimingCallback(base::BindRepeating(
++              &CrbLoadTimeChip::Refresh, base::Unretained(this)));
++        }
++      }
++    }
++    Refresh();
++  }
++
++  void Refresh() {
++    bool show = false;
++    int64_t load_ms = -1;
++    int64_t dom_ms = -1;
++    content::WebContents* wc = observed_wc_.get();
++    if (wc && wc->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
++      if (auto* helper =
++              crb_containers::PrivacyTabHelper::FromWebContents(wc)) {
++        if (helper->HasLoadTiming() && !helper->IsPageLoading() &&
++            helper->GetLoadTimeMs() >= 0) {
++          show = true;
++          load_ms = helper->GetLoadTimeMs();
++          dom_ms = helper->GetDomTimeMs();
++        }
++      }
++    }
++
++    const std::u16string new_text =
++        show ? FormatDuration(load_ms) : std::u16string();
++    const bool changed = (show != has_timing_to_show_) ||
++                         (load_ms != load_ms_) || (new_text != text_);
++    has_timing_to_show_ = show;
++    load_ms_ = load_ms;
++    text_ = new_text;
++
++    if (show) {
++      const bool is_en =
++          g_browser_process &&
++          base::StartsWith(g_browser_process->GetApplicationLocale(), "en",
++                           base::CompareCase::INSENSITIVE_ASCII);
++      std::u16string tip =
++          (is_en ? u"Load time: " : u"Tốc độ tải: ") + FormatDuration(load_ms);
++      if (dom_ms >= 0) {
++        tip += u" • DOM: " + FormatDuration(dom_ms);
++      }
++      SetTooltipText(tip);
++      GetViewAccessibility().SetName(tip);
++    } else {
++      SetTooltipText(std::u16string());
++    }
++
++    if (changed) {
++      SetVisible(show);
++      PreferredSizeChanged();
++      SchedulePaint();
++      if (on_layout_changed_) {
++        on_layout_changed_.Run();
++      }
++    }
++  }
++
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& /*available_size*/) const override {
++    if (!has_timing_to_show_ || text_.empty()) {
++      return gfx::Size(0, 20);
++    }
++    const int text_w = gfx::GetStringWidth(text_, font_list_);
++    return gfx::Size(text_w + 14, 20);
++  }
++
++  gfx::Size GetMinimumSize() const override {
++    return CalculatePreferredSize({});
++  }
++
++ protected:
++  void OnPaint(gfx::Canvas* canvas) override {
++    if (!has_timing_to_show_ || text_.empty()) {
++      return;
++    }
++    bool dark = false;
++    if (const auto* cp = GetColorProvider()) {
++      dark = color_utils::IsDark(cp->GetColor(kColorToolbar));
++    }
++
++    SkColor bg;
++    SkColor border;
++    SkColor fg;
++    if (load_ms_ <= 800) {
++      bg = dark ? SkColorSetARGB(46, 16, 185, 129)
++                : SkColorSetRGB(220, 252, 231);
++      border = dark ? SkColorSetARGB(102, 52, 211, 153)
++                    : SkColorSetRGB(134, 239, 172);
++      fg = dark ? SkColorSetRGB(110, 231, 183) : SkColorSetRGB(21, 128, 61);
++    } else if (load_ms_ <= 2500) {
++      bg = dark ? SkColorSetARGB(46, 245, 158, 11)
++                : SkColorSetRGB(254, 243, 199);
++      border = dark ? SkColorSetARGB(102, 251, 191, 36)
++                    : SkColorSetRGB(252, 211, 77);
++      fg = dark ? SkColorSetRGB(252, 211, 77) : SkColorSetRGB(180, 83, 9);
++    } else {
++      bg = dark ? SkColorSetARGB(46, 239, 68, 68)
++                : SkColorSetRGB(254, 226, 226);
++      border = dark ? SkColorSetARGB(102, 248, 113, 113)
++                    : SkColorSetRGB(252, 165, 165);
++      fg = dark ? SkColorSetRGB(252, 165, 165) : SkColorSetRGB(185, 28, 28);
++    }
++
++    gfx::RectF rect(GetLocalBounds());
++    rect.Inset(0.5f);
++    const float radius = rect.height() / 2.0f;
++
++    cc::PaintFlags fill_flags;
++    fill_flags.setAntiAlias(true);
++    fill_flags.setColor(bg);
++    canvas->DrawRoundRect(rect, radius, fill_flags);
++
++    cc::PaintFlags stroke_flags;
++    stroke_flags.setAntiAlias(true);
++    stroke_flags.setStyle(cc::PaintFlags::kStroke_Style);
++    stroke_flags.setStrokeWidth(1.0f);
++    stroke_flags.setColor(border);
++    canvas->DrawRoundRect(rect, radius, stroke_flags);
++
++    canvas->DrawStringRectWithFlags(
++        text_, font_list_, fg, GetLocalBounds(),
++        gfx::Canvas::TEXT_ALIGN_CENTER | gfx::Canvas::NO_SUBPIXEL_RENDERING);
++  }
++
++ private:
++  static std::u16string FormatDuration(int64_t ms) {
++    if (ms < 1000) {
++      return base::UTF8ToUTF16(
++          base::StringPrintf("%lld ms", static_cast<long long>(ms)));
++    }
++    return base::UTF8ToUTF16(
++        base::StringPrintf("%.1f s", static_cast<double>(ms) / 1000.0));
++  }
++
++  base::RepeatingClosure on_layout_changed_;
++  gfx::FontList font_list_;
++  base::WeakPtr<content::WebContents> observed_wc_;
++  base::CallbackListSubscription timing_sub_;
++  bool has_timing_to_show_ = false;
++  int64_t load_ms_ = -1;
++  std::u16string text_;
++};
++
++BEGIN_METADATA(CrbLoadTimeChip)
++END_METADATA
+ }  // namespace
+ 
+ using content::WebContents;
+@@ -488,6 +666,9 @@ void LocationBarView::Init() {
+           browser_, profile_, CrbOmniboxIconButton::Kind::kPrivacyShield));
+       crb_video_btn_ = AddChildView(std::make_unique<CrbOmniboxIconButton>(
+           browser_, profile_, CrbOmniboxIconButton::Kind::kVideoDownload));
++      crb_load_time_chip_ = AddChildView(std::make_unique<CrbLoadTimeChip>(
++          base::BindRepeating(&LocationBarView::OnChanged,
++                              weak_factory_.GetWeakPtr())));
+     }
+   }
+ 
+@@ -1119,6 +1300,15 @@ void LocationBarView::Layout(PassKey) {
+                               /*edge_padding=*/2);
+     }
+   }
++  if (crb_load_time_chip_) {
++    auto* chip = static_cast<CrbLoadTimeChip*>(crb_load_time_chip_.get());
++    const bool show_chip = show_crb_trailing && chip->HasTimingToShow();
++    chip->SetVisible(show_chip);
++    if (show_chip) {
++      add_trailing_decoration(chip, /*intra_item_padding=*/4,
++                              /*edge_padding=*/4);
++    }
++  }
+   add_trailing_decoration(ai_mode_hint_label_, /*intra_item_padding=*/0,
+                           /*edge_padding=*/trailing_decorations_edge_padding);
+   for (ContentSettingImageView* view :
+@@ -1259,6 +1449,10 @@ void LocationBarView::Update(WebContents* contents) {
+     crb_session_chip_->UpdateForWebContents(contents ? contents
+                                                      : GetWebContents());
+   }
++  if (crb_load_time_chip_) {
++    static_cast<CrbLoadTimeChip*>(crb_load_time_chip_.get())
++        ->UpdateForWebContents(contents ? contents : GetWebContents());
++  }
+   if (skip_redundant_updates && !is_initialized_ && browser_ && !contents &&
+       !GetWebContents()) {
+     OnChangedImpl(/*suppress_animations=*/true);
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/browser/ui/views/location_bar/location_bar_view.h
+index 282ce6292d..4e9e0c6ebc 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.h
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
+@@ -614,6 +614,7 @@ class LocationBarView
+   // CRBrowser Cốc Cốc-style trailing URL bar icons (before Bookmark star).
+   raw_ptr<views::View> crb_privacy_btn_ = nullptr;
+   raw_ptr<views::View> crb_video_btn_ = nullptr;
++  raw_ptr<views::View> crb_load_time_chip_ = nullptr;
+ 
+   // Views to show inline autocompletion when an IME is active.  In this case,
+   // we shouldn't change the text or selection inside the OmniboxView itself,
+diff --git a/chrome/browser/ui/webui/signin/BUILD.gn b/chrome/browser/ui/webui/signin/BUILD.gn
+index fc5248c344..09cf147da9 100644
+--- a/chrome/browser/ui/webui/signin/BUILD.gn
++++ b/chrome/browser/ui/webui/signin/BUILD.gn
+@@ -362,6 +362,7 @@ if (!is_chromeos) {
+       "//chrome/app/theme:chrome_unscaled_resources_grit",
+       "//chrome/browser:browser_process",
+       "//chrome/browser:resources",
++      "//chrome/browser/crb_containers",
+       "//chrome/browser/enterprise/browser_management:management_identity",
+       "//chrome/browser/glic/resources:browser_resources",
+       "//chrome/browser/lifetime",
+@@ -409,6 +410,7 @@ if (!is_chromeos) {
+       "//ui/base",
+       "//ui/color:color_headers",
+       "//ui/gfx",
++      "//ui/gfx/codec",
+       "//ui/native_theme",
+       "//ui/resources",
+       "//ui/strings:ui_strings",
+diff --git a/chrome/browser/ui/webui/signin/profile_picker_handler.cc b/chrome/browser/ui/webui/signin/profile_picker_handler.cc
+index bc57c44dbd..ddb10cb7e2 100644
+--- a/chrome/browser/ui/webui/signin/profile_picker_handler.cc
++++ b/chrome/browser/ui/webui/signin/profile_picker_handler.cc
+@@ -14,6 +14,7 @@
+ #include "base/containers/flat_set.h"
+ #include "base/debug/dump_without_crashing.h"
+ #include "base/files/file_path.h"
++#include "base/files/file_util.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/json/values_util.h"
+@@ -22,9 +23,11 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "base/task/thread_pool.h"
+ #include "base/trace_event/trace_event.h"
+ #include "base/values.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/crb_containers/sync_status.h"
+ #include "chrome/browser/new_tab_page/chrome_colors/chrome_colors_service.h"
+ #include "chrome/browser/new_tab_page/chrome_colors/generated_colors_info.h"
+ #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+@@ -58,6 +61,9 @@
+ #include "chrome/common/url_constants.h"
+ #include "chrome/common/webui_url_constants.h"
+ #include "chrome/grit/branded_strings.h"
++#include "ui/gfx/codec/jpeg_codec.h"
++#include "ui/gfx/codec/png_codec.h"
++#include "ui/gfx/image/image.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/prefs/pref_service.h"
+ #include "components/signin/public/base/signin_metrics.h"
+@@ -370,10 +376,110 @@ void ProfilePickerHandler::RegisterMessages() {
+   content::URLDataSource::Add(profile, std::make_unique<ThemeSource>(profile));
+ }
+ 
++struct CrbSyncedProfileData {
++  base::FilePath path;
++  std::string provider;
++  std::string display_name;
++  std::string subtitle;
++  std::string avatar_bytes;
++};
++
++SkBitmap DecodeCrbAvatarBytes(const std::string& bytes) {
++  auto span = base::as_byte_span(bytes);
++  if (bytes.size() >= 8 && static_cast<uint8_t>(bytes[0]) == 0x89 &&
++      bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
++    return gfx::PNGCodec::Decode(span);
++  }
++  if (bytes.size() >= 3 && static_cast<uint8_t>(bytes[0]) == 0xFF &&
++      static_cast<uint8_t>(bytes[1]) == 0xD8) {
++    return gfx::JPEGCodec::Decode(span);
++  }
++  return SkBitmap();
++}
++
++std::vector<CrbSyncedProfileData> LoadCrbSyncedProfiles(
++    std::vector<base::FilePath> paths) {
++  std::vector<CrbSyncedProfileData> results;
++  for (const auto& path : paths) {
++    const crb_containers::ActiveSyncIdentity id =
++        crb_containers::GetActiveSyncIdentity(path);
++    if (!id.connected) {
++      continue;
++    }
++    CrbSyncedProfileData item;
++    item.path = path;
++    item.provider = id.provider;
++    item.display_name = id.display_name;
++    item.subtitle = id.subtitle;
++    if (id.has_avatar_file) {
++      const char* avatar_name = id.provider == "google"
++                                    ? crb_containers::kGDriveAvatarFileName
++                                    : crb_containers::kGitHubAvatarFileName;
++      base::ReadFileToString(path.AppendASCII(avatar_name), &item.avatar_bytes);
++    }
++    results.push_back(std::move(item));
++  }
++  return results;
++}
++
++void ApplyCrbSyncIdentities(std::vector<CrbSyncedProfileData> items) {
++  if (!g_browser_process || !g_browser_process->profile_manager()) {
++    return;
++  }
++  ProfileAttributesStorage& storage =
++      g_browser_process->profile_manager()->GetProfileAttributesStorage();
++  for (const auto& item : items) {
++    ProfileAttributesEntry* entry =
++        storage.GetProfileAttributesWithPath(item.path);
++    if (!entry) {
++      continue;
++    }
++    if (!item.display_name.empty()) {
++      const std::u16string want_name = base::UTF8ToUTF16(item.display_name);
++      if (entry->GetLocalProfileName() != want_name) {
++        entry->SetLocalProfileName(want_name, /*is_default_name=*/false);
++      }
++    }
++    const std::u16string want_gaia =
++        base::UTF8ToUTF16(item.subtitle.empty() ? item.display_name
++                                                 : item.subtitle);
++    if (!want_gaia.empty() && entry->GetGAIAName() != want_gaia) {
++      entry->SetGAIAName(want_gaia);
++    }
++    if (!item.avatar_bytes.empty()) {
++      const std::string key = "crb-sync:" + item.provider + ":" +
++                              base::NumberToString(item.avatar_bytes.size());
++      if (entry->GetLastDownloadedGAIAPictureUrlWithSize() != key ||
++          !entry->IsUsingGAIAPicture() || !entry->GetGAIAPicture()) {
++        const SkBitmap bmp = DecodeCrbAvatarBytes(item.avatar_bytes);
++        if (!bmp.drawsNothing()) {
++          entry->SetGAIAPicture(key, gfx::Image::CreateFrom1xBitmap(bmp));
++          entry->SetLastDownloadedGAIAPictureUrlWithSize(key);
++          entry->SetIsUsingGAIAPicture(true);
++        }
++      }
++    }
++  }
++}
++
+ void ProfilePickerHandler::OnJavascriptAllowed() {
+   ProfileManager* profile_manager = g_browser_process->profile_manager();
+   profile_attributes_storage_observation_.Observe(
+       &profile_manager->GetProfileAttributesStorage());
++  std::vector<base::FilePath> paths;
++  for (const ProfileAttributesEntry* entry :
++       profile_manager->GetProfileAttributesStorage()
++           .GetAllProfilesAttributes()) {
++    if (entry && !entry->IsOmitted()) {
++      paths.push_back(entry->GetPath());
++    }
++  }
++  if (!paths.empty()) {
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++        base::BindOnce(&LoadCrbSyncedProfiles, std::move(paths)),
++        base::BindOnce(&ApplyCrbSyncIdentities));
++  }
+ }
+ void ProfilePickerHandler::OnJavascriptDisallowed() {
+   profile_attributes_storage_observation_.Reset();
+-- 
+2.55.0.windows.3
+
