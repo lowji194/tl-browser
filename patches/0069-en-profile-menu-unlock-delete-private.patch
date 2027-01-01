@@ -1,0 +1,143 @@
+From 926b592627d8783ec5cb7aaf539fe929f3ac705d Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 14:38:50 +0700
+Subject: [PATCH] tl: localize Profile Menu & sync status strings to EN, allow
+ unlocking/deleting private session
+
+---
+ .../crb_containers/container_registry.cc      |  9 ++---
+ chrome/browser/crb_containers/crb_i18n.h      |  8 +++++
+ .../crb_containers/sessions_webui_assets.h    |  2 +-
+ .../ui/views/profiles/profile_menu_view.cc    | 34 ++++++++++++++++---
+ 4 files changed, 41 insertions(+), 12 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/container_registry.cc b/chrome/browser/crb_containers/container_registry.cc
+index dc2c747c3b..eb04889bc7 100644
+--- a/chrome/browser/crb_containers/container_registry.cc
++++ b/chrome/browser/crb_containers/container_registry.cc
+@@ -708,9 +708,7 @@ bool UpdateContainer(const base::FilePath& profile_path,
+       ApplyProxyToSpec(&s, raw_proxy);
+     }
+     s.ai_allowed = ai_allowed;
+-    if (s.id != "private") {
+-      s.locked = locked;
+-    }
++    s.locked = locked;
+     SaveToDiskLocked(profile_path, store);
+     updated = true;
+     break;
+@@ -724,16 +722,13 @@ bool UpdateContainer(const base::FilePath& profile_path,
+ 
+ bool DeleteContainer(const base::FilePath& profile_path,
+                      const std::string& id) {
+-  if (id == "private") {
+-    return false;
+-  }
+   bool deleted = false;
+   {
+   base::AutoLock auto_lock(GetRegistryLock());
+   auto& store = EnsureLoadedLocked(profile_path);
+   const auto it = std::find_if(store.containers.begin(), store.containers.end(),
+                                [&](const ContainerSpec& s) { return s.id == id; });
+-  if (it != store.containers.end() && !it->locked) {
++  if (it != store.containers.end()) {
+     store.containers.erase(it);
+     SaveToDiskLocked(profile_path, store);
+     deleted = true;
+diff --git a/chrome/browser/crb_containers/crb_i18n.h b/chrome/browser/crb_containers/crb_i18n.h
+index e4f3a1e485..82431ba112 100644
+--- a/chrome/browser/crb_containers/crb_i18n.h
++++ b/chrome/browser/crb_containers/crb_i18n.h
+@@ -370,6 +370,14 @@ inline constexpr char kCrbEnI18nJs[] = R"JS(
+     "Đã đăng nhập Google Drive thành công.": "Signed in to Google Drive successfully.",
+     "Đã hủy đăng nhập GitHub.": "GitHub sign-in canceled.",
+     "Đã đăng xuất tài khoản đồng bộ.": "Signed out of sync account.",
++    "Đồng bộ GitHub đang bật": "GitHub sync is on",
++    "Đồng bộ Google Drive đang bật": "Google Drive sync is on",
++    "Đã sao lưu lên GitHub.": "Backed up to GitHub.",
++    "Đã đồng bộ từ GitHub.": "Synced from GitHub.",
++    "Đã giữ bản trên máy (bản GitHub cũ hơn).": "Kept local data (GitHub backup is older).",
++    "Đã sao lưu lên Google Drive.": "Backed up to Google Drive.",
++    "Đã đồng bộ từ Google Drive.": "Synced from Google Drive.",
++    "Đã giữ bản trên máy (bản Google Drive cũ hơn).": "Kept local data (Google Drive backup is older).",
+     "Đã lưu mật khẩu mã hóa trên máy này.": "Passphrase saved locally.",
+     "Đã giữ bản trên máy này vì mới hơn bản trên tài khoản đồng bộ.": "Kept local data because it is newer than the remote backup.",
+     "Đã sao chép mã xác nhận": "Verification code copied",
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index a746e61c2e..cc1e7402b6 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -1390,7 +1390,7 @@ function renderSessions() {
+       mkBtn("act-open", SVG.plus, "Mở tab mới", () => send("open_tab", { id: c.id }));
+       mkBtn("act-info", SVG.info, "Thông tin & xóa dữ liệu", () => openInfoModal(c));
+       mkBtn("act-edit", SVG.edit, "Sửa & Proxy", () => openModal(c));
+-      mkBtn("act-del", SVG.trash, "Xóa phiên", () => openDeleteConfirmModal(c), Boolean(c.locked || c.id === "private"));
++      mkBtn("act-del", SVG.trash, "Xóa phiên", () => openDeleteConfirmModal(c), false);
+       row.appendChild(actions);
+       listEl.appendChild(row);
+     }
+diff --git a/chrome/browser/ui/views/profiles/profile_menu_view.cc b/chrome/browser/ui/views/profiles/profile_menu_view.cc
+index 8102dbc5aa..f445d0efe4 100644
+--- a/chrome/browser/ui/views/profiles/profile_menu_view.cc
++++ b/chrome/browser/ui/views/profiles/profile_menu_view.cc
+@@ -924,7 +924,18 @@ ProfileMenuView::GetIdentitySectionParams(const ProfileAttributesEntry& entry) {
+     if (!active.subtitle.empty()) {
+       params.email_subtitle = base::UTF8ToUTF16(active.subtitle);
+     }
+-    params.subtitle = base::UTF8ToUTF16(active.status_label);
++    const bool is_en =
++        g_browser_process &&
++        base::StartsWith(
++            base::ToLowerASCII(g_browser_process->GetApplicationLocale()),
++            "en");
++    if (is_en && active.provider == "github") {
++      params.subtitle = u"GitHub sync is on";
++    } else if (is_en && active.provider == "google") {
++      params.subtitle = u"Google Drive sync is on";
++    } else {
++      params.subtitle = base::UTF8ToUTF16(active.status_label);
++    }
+     params.button_text.clear();
+     params.button_action.Reset();
+   }
+@@ -1199,11 +1210,26 @@ void ProfileMenuView::MaybeBuildSignoutButton() {
+ void ProfileMenuView::BuildFeatureButtons() {
+   CHECK(!profile().IsGuestSession());
+   {
++    const bool is_en =
++        g_browser_process &&
++        base::StartsWith(
++            base::ToLowerASCII(g_browser_process->GetApplicationLocale()),
++            "en");
+     const auto active =
+         crb_containers::GetActiveSyncIdentity(profile().GetPath());
++    std::u16string sync_label =
++        is_en ? u"Sign in & Sync" : u"Đăng nhập & Đồng bộ";
++    if (active.connected) {
++      if (is_en && active.provider == "github") {
++        sync_label = u"GitHub sync is on";
++      } else if (is_en && active.provider == "google") {
++        sync_label = u"Google Drive sync is on";
++      } else {
++        sync_label = base::UTF8ToUTF16(active.status_label);
++      }
++    }
+     AddFeatureButton(
+-        active.connected ? base::UTF8ToUTF16(active.status_label)
+-                         : u"Đăng nhập & Đồng bộ",
++        sync_label,
+         base::BindRepeating(
+             [](BrowserWindowInterface* b) {
+               ShowSingletonTab(b, GURL("chrome://tl-sync/"));
+@@ -1212,7 +1238,7 @@ void ProfileMenuView::BuildFeatureButtons() {
+         features::IsRoundedIconsEnabled() ? vector_icons::kCloudUploadIcon
+                                           : vector_icons::kSaveCloudOldIcon);
+     AddFeatureButton(
+-        u"Mở Trang chủ",
++        is_en ? u"Open Home" : u"Mở Trang chủ",
+         base::BindRepeating(
+             [](BrowserWindowInterface* b) {
+               ShowSingletonTab(b, GURL("chrome://tl-home/"));
+-- 
+2.55.0.windows.3
+
