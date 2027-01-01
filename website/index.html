@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TL Browser — Trình duyệt nhanh, cô lập &amp; riêng tư cho Windows</title>
+  <title>TL Browser — Trình duyệt nhanh, gọn &amp; riêng tư cho Windows</title>
   <link rel="icon" type="image/png" href="assets/branding/tl-browser-icon-64.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=3">
 </head>
 <body>
   <header class="site-header" id="site-header">
@@ -20,15 +20,19 @@
       <nav class="nav-links" aria-label="Điều hướng chính">
         <a href="#features" data-i18n="nav_features">Tính năng</a>
         <a href="#adblock" data-i18n="nav_adblock">Chặn quảng cáo</a>
-        <a href="#tools" data-i18n="nav_tools">Công cụ</a>
+        <a href="#tools" data-i18n="nav_tools">Tiện ích</a>
         <a href="#sync" data-i18n="nav_sync">Đồng bộ</a>
       </nav>
       <div class="nav-actions">
-        <div class="lang-toggle" role="group" aria-label="Ngôn ngữ">
-          <button type="button" class="lang-btn active" data-lang="vi">VI</button>
-          <button type="button" class="lang-btn" data-lang="en">EN</button>
-        </div>
-        <a class="nav-cta" href="https://github.com/lowji194/tl-browser/releases/latest/download/TLBrowserSetup.exe" data-i18n="nav_download">Tải xuống</a>
+        <button type="button" class="lang-switch" id="lang-switch" role="switch" aria-checked="false" aria-label="Chuyển ngôn ngữ Việt / Anh" title="VI / EN">
+          <span class="lang-txt lang-vi">VI</span>
+          <span class="lang-txt lang-en">EN</span>
+          <span class="lang-thumb" aria-hidden="true"></span>
+        </button>
+        <a class="nav-cta" href="https://github.com/lowji194/tl-browser/releases/latest/download/TLBrowserSetup.exe">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+          <span data-i18n="nav_download">Tải xuống</span>
+        </a>
       </div>
     </div>
   </header>
@@ -38,19 +42,22 @@
       <div class="hero-copy">
         <img class="hero-logo" src="assets/branding/tl-browser-icon-128.png" alt="TL Browser" width="76" height="76">
         <h1 data-i18n="hero_title">Trình duyệt làm việc dành riêng cho bạn</h1>
-        <p class="hero-sub" data-i18n="hero_sub">Nhanh trên nền Chromium 159, tách biệt nhiều phiên đăng nhập, quản lý Proxy và Cookie một chạm.</p>
+        <p class="hero-sub" data-i18n="hero_sub">Nhanh gọn mỗi ngày, tách riêng nhiều tài khoản, lướt web sạch quảng cáo và đồng bộ an toàn giữa nhiều máy tính.</p>
         <div class="hero-cta-wrap">
-          <a class="btn-primary" href="https://github.com/lowji194/tl-browser/releases/latest/download/TLBrowserSetup.exe" data-i18n="hero_cta">Tải xuống TL Browser</a>
+          <a class="btn-primary" href="https://github.com/lowji194/tl-browser/releases/latest/download/TLBrowserSetup.exe">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+            <span data-i18n="hero_cta">Tải xuống TL Browser</span>
+          </a>
           <p class="hero-note">
             <span data-i18n="hero_os">Dành cho Windows 10/11 (64-bit)</span> ·
-            <a href="https://github.com/lowji194/tl-browser/releases/latest/download/TLBrowser-portable-win64.zip" data-i18n="hero_portable">Bản Portable</a> ·
+            <a href="https://github.com/lowji194/tl-browser/releases/latest/download/TLBrowser-portable-win64.zip" data-i18n="hero_portable">Bản dùng ngay</a> ·
             <a href="https://github.com/lowji194/tl-browser" data-i18n="hero_github">GitHub</a>
           </p>
         </div>
       </div>
       <div class="hero-stage">
         <div class="stage-frame">
-          <img src="assets/screenshots/hero-mockup.png" alt="TL Browser giao diện tổng quan" loading="eager">
+          <img src="assets/screenshots/tl-browser-showcase.gif?v=3" alt="TL Browser giới thiệu các tính năng nổi bật" loading="eager">
         </div>
       </div>
     </section>
@@ -58,29 +65,29 @@
     <section class="band band-tint" id="features">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="feat_title">Mọi công cụ cần thiết cho công việc hàng ngày</h2>
-          <p data-i18n="feat_sub">Từ cô lập tài khoản, điều tuyến proxy đến kiểm tra tốc độ tải trang, tất cả được tích hợp sẵn trong một trình duyệt duy nhất.</p>
+          <h2 data-i18n="feat_title">Mọi công cụ cần thiết cho công việc hằng ngày</h2>
+          <p data-i18n="feat_sub">Từ dùng nhiều tài khoản, đổi proxy đến theo dõi tốc độ tải trang, tất cả đều gọn gàng trong một trình duyệt duy nhất.</p>
         </div>
 
         <div class="feature-split">
           <div class="split-text">
-            <h3 data-i18n="s1_title">Tách biệt nhiều phiên, không bao giờ lẫn tài khoản</h3>
-            <p data-i18n="s1_body">Mỗi phiên lưu cookie và đăng nhập hoàn toàn riêng biệt. Nhóm theo trang web, đặt quy tắc tự mở, chạy kịch bản tự động và có xác nhận an toàn trước khi xóa.</p>
-            <p class="meta-line" data-i18n="s1_meta">Mở nhanh tại chrome://tl-sessions/</p>
+            <h3 data-i18n="s1_title">Dùng nhiều tài khoản không bao giờ bị lẫn</h3>
+            <p data-i18n="s1_body">Mỗi phiên giữ riêng hoàn toàn trạng thái đăng nhập của công việc, bán hàng hay cá nhân. Dễ dàng sắp xếp theo từng trang web, tự mở đúng phiên quen dùng và luôn hỏi xác nhận trước khi xóa.</p>
+            <p class="meta-line" data-i18n="s1_meta">Tiện lợi cho làm việc đa tài khoản mỗi ngày</p>
           </div>
-          <div class="split-media media-narrow">
-            <img src="assets/screenshots/sessions-light.png" alt="Quản lý phiên TL Browser" loading="lazy">
+          <div class="split-media">
+            <img src="assets/screenshots/sessions-light.png?v=3" alt="Quản lý phiên TL Browser" loading="lazy">
           </div>
         </div>
 
         <div class="feature-split reverse">
           <div class="split-text">
-            <h3 data-i18n="s2_title">Quản lý Proxy thông minh cho từng phiên làm việc</h3>
-            <p data-i18n="s2_body">Dán chuỗi ip:port:user:pass hoặc user:pass@host:port để tự nhận diện HTTP và SOCKS5. Gán riêng cho hồ sơ chính hoặc từng phiên, lọc nhanh theo trạng thái và đo độ trễ.</p>
-            <p class="meta-line" data-i18n="s2_meta">Mở nhanh tại chrome://tl-proxy/</p>
+            <h3 data-i18n="s2_title">Quản lý Proxy dễ dàng cho từng phiên</h3>
+            <p data-i18n="s2_body">Lưu nhiều proxy trong một danh sách rõ ràng, dán nhanh một dòng là tự nhận diện. Lọc ngay proxy đang hoạt động hoặc lỗi, xem độ mượt và gán riêng cho từng phiên khi cần.</p>
+            <p class="meta-line" data-i18n="s2_meta">Chuyển đổi linh hoạt chỉ trong vài giây</p>
           </div>
-          <div class="split-media media-narrow">
-            <img src="assets/screenshots/proxy-dark.png" alt="Quản lý Proxy TL Browser" loading="lazy">
+          <div class="split-media">
+            <img src="assets/screenshots/proxy-dark.png?v=3" alt="Quản lý Proxy TL Browser" loading="lazy">
           </div>
         </div>
       </div>
@@ -89,11 +96,11 @@
     <section class="band" id="adblock">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="ad_title">Chặn quảng cáo và theo dõi ngay khi mở</h2>
-          <p data-i18n="ad_sub">Tích hợp sẵn Origin uBlock Pro và các bộ lọc bảo vệ mặc định, kiểm chứng đạt 130/130 (100%) trên bài kiểm tra công khai adblock.turtlecute.org.</p>
+          <h2 data-i18n="ad_title">Lướt web sạch quảng cáo ngay từ lần mở đầu</h2>
+          <p data-i18n="ad_sub">Quảng cáo, pop-up và theo dõi được chặn sẵn mặc định — đạt 100% (130 / 130 bị chặn) trong bài kiểm tra công khai.</p>
         </div>
         <div class="wide-media">
-          <img src="assets/screenshots/adblock-test.png" alt="Kết quả kiểm tra chặn quảng cáo 100%" loading="lazy">
+          <img src="assets/screenshots/adblock-test.png?v=3" alt="Kết quả chặn quảng cáo 100%" loading="lazy">
         </div>
       </div>
     </section>
@@ -101,23 +108,23 @@
     <section class="band band-tint" id="tools">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="tools_title">Nhanh ngay trên thanh địa chỉ</h2>
-          <p data-i18n="tools_sub">Hai tiện ích gốc chạy trực tiếp trong trình duyệt, không chèn mã JavaScript vào trang web bạn đang xem.</p>
+          <h2 data-i18n="tools_title">Tiện ích nhanh ngay trên thanh địa chỉ</h2>
+          <p data-i18n="tools_sub">Mọi thao tác hay dùng đều đặt ngay trong tầm tay, nhẹ nhàng và không làm ảnh hưởng trang web bạn đang xem.</p>
         </div>
         <div class="pair-grid">
           <article class="pair-item">
             <div class="pair-img">
-              <img src="assets/screenshots/load-speed-bubble.png" alt="Chip tốc độ tải trang" loading="lazy">
+              <img src="assets/screenshots/load-speed-bubble.png?v=3" alt="Xem nhanh tốc độ tải trang" loading="lazy">
             </div>
-            <h3 data-i18n="t1_title">Đo tốc độ tải trang theo thời gian thực</h3>
-            <p data-i18n="t1_body">Chip màu đổi theo ngưỡng tải nhanh, vừa hay chậm. Bấm vào để xem thời gian tải hoàn tất, DOMContentLoaded, lịch sử 5 lần tải và tải lại cứng Ctrl+F5.</p>
+            <h3 data-i18n="t1_title">Xem tốc độ tải trang tức thì</h3>
+            <p data-i18n="t1_body">Huy hiệu màu nhỏ gọn cho biết trang tải nhanh, vừa hay chậm. Bấm vào để xem lại 5 lần tải gần nhất hoặc tải mới hoàn toàn chỉ với một chạm.</p>
           </article>
           <article class="pair-item">
             <div class="pair-img">
-              <img src="assets/screenshots/copy-cookies-menu.png" alt="Sao chép Cookie trang này" loading="lazy">
+              <img src="assets/screenshots/copy-cookies-menu.png?v=3" alt="Sao chép cookie trang đang xem" loading="lazy">
             </div>
-            <h3 data-i18n="t2_title">Sao chép Cookie trang này chỉ bằng một chạm</h3>
-            <p data-i18n="t2_body">Nằm ngay trong mục Cookie và dữ liệu trang web ở thanh địa chỉ. Hỗ trợ cả định dạng header và JSON đầy đủ bao gồm cookie HttpOnly.</p>
+            <h3 data-i18n="t2_title">Sao chép cookie chỉ bằng một chạm</h3>
+            <p data-i18n="t2_body">Nằm gọn ngay trong mục cookie của trang đang mở, giúp sao chép nhanh cả cookie đăng nhập được bảo vệ khi cần chuyển hoặc lưu trữ.</p>
           </article>
         </div>
       </div>
@@ -126,12 +133,12 @@
     <section class="band" id="showcase">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="vid_title">Xem toàn bộ trải nghiệm trong 15 giây</h2>
-          <p data-i18n="vid_sub">Trang chủ sáng tối, đa phiên, quản lý proxy, chặn quảng cáo, tốc độ tải, quyền riêng tư và đồng bộ mã hóa đầu cuối.</p>
+          <h2 data-i18n="vid_title">Khám phá toàn bộ trải nghiệm trong 15 giây</h2>
+          <p data-i18n="vid_sub">Trang chủ sáng tối hài hòa, tách biệt phiên làm việc, quản lý proxy, chặn quảng cáo 100% và đồng bộ gọn nhẹ giữa nhiều máy.</p>
         </div>
         <div class="wide-media video-wrap">
-          <video controls playsinline preload="metadata" poster="assets/screenshots/hero-mockup.png">
-            <source src="assets/screenshots/tl-browser-demo.mp4" type="video/mp4">
+          <video controls playsinline preload="metadata" poster="assets/screenshots/hero-mockup.png?v=3">
+            <source src="assets/screenshots/tl-browser-demo.mp4?v=3" type="video/mp4">
           </video>
         </div>
       </div>
@@ -140,23 +147,23 @@
     <section class="band band-tint" id="sync">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="sync_title">Riêng tư cục bộ, đồng bộ an toàn giữa nhiều máy</h2>
-          <p data-i18n="sync_sub">Mã hóa AES-256-GCM trước khi tải lên Google Drive hoặc GitHub Gist. Tên và ảnh đại diện tài khoản tự đồng bộ lên màn chọn hồ sơ.</p>
+          <h2 data-i18n="sync_title">An tâm riêng tư, đồng bộ nhẹ nhàng mọi nơi</h2>
+          <p data-i18n="sync_sub">Dữ liệu được bảo vệ bằng mật khẩu riêng trước khi đồng bộ qua Google Drive hoặc GitHub của bạn, tự hiển thị tên và ảnh đại diện ở màn chọn hồ sơ.</p>
         </div>
         <div class="pair-grid">
           <article class="pair-item">
             <div class="pair-img">
-              <img src="assets/screenshots/shield-dark.png" alt="Quyền riêng tư và tiện ích" loading="lazy">
+              <img src="assets/screenshots/shield-dark.png?v=3" alt="Quyền riêng tư và tiện ích web" loading="lazy">
             </div>
-            <h3 data-i18n="p1_title">Quyền riêng tư và tiện ích web tích hợp</h3>
-            <p data-i18n="p1_body">Chặn theo dõi mạng xã hội, chống clickjacking, gửi tín hiệu GPC/DNT, mở khóa sao chép và tự định dạng JSON song ngữ Việt và Anh.</p>
+            <h3 data-i18n="p1_title">Tiện ích riêng tư cho thói quen mỗi ngày</h3>
+            <p data-i18n="p1_body">Giảm theo dõi từ mạng xã hội, ngăn click ẩn, tùy chọn ẩn trạng thái đã xem hay bài gợi ý, và mở khóa bôi đen sao chép khi trang web chặn chuột phải.</p>
           </article>
           <article class="pair-item">
             <div class="pair-img">
-              <img src="assets/screenshots/sync-light.png" alt="Tài khoản và Đồng bộ" loading="lazy">
+              <img src="assets/screenshots/sync-light.png?v=3" alt="Tài khoản và đồng bộ" loading="lazy">
             </div>
-            <h3 data-i18n="p2_title">Đồng bộ đầy đủ cài đặt, phiên và proxy</h3>
-            <p data-i18n="p2_body">Bao gồm dấu trang, lối tắt trang chủ, thanh bên phải, tiện ích mở rộng, hồ sơ tiện ích theo tên miền và cấu hình proxy.</p>
+            <h3 data-i18n="p2_title">Mang trọn không gian làm việc sang máy mới</h3>
+            <p data-i18n="p2_body">Tự động đồng bộ dấu trang, lối tắt trang chủ, thanh bên phải, danh sách phiên, proxy và cài đặt quen dùng chỉ trong vài giây.</p>
           </article>
         </div>
       </div>
@@ -166,8 +173,13 @@
       <div class="container final-inner">
         <img src="assets/branding/tl-browser-icon-128.png" alt="TL Browser" width="64" height="64">
         <h2 data-i18n="cta_title">Sẵn sàng trải nghiệm TL Browser?</h2>
-        <p data-i18n="cta_sub">Bộ cài nhẹ giống Chrome Setup, cài đặt cho tài khoản hiện tại mà không cần quyền quản trị viên.</p>
-        <a class="btn-primary" href="https://github.com/lowji194/tl-browser/releases/latest/download/TLBrowserSetup.exe" data-i18n="cta_btn">Tải bộ cài TLBrowserSetup.exe</a>
+        <p data-i18n="cta_sub">Bộ cài gọn nhẹ, cài đặt nhanh cho tài khoản Windows hiện tại mà không cần quyền quản trị.</p>
+        <div class="cta-row">
+          <a class="btn-primary" href="https://github.com/lowji194/tl-browser/releases/latest/download/TLBrowserSetup.exe">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+            <span data-i18n="cta_btn">Tải bộ cài TL Browser</span>
+          </a>
+        </div>
       </div>
     </section>
   </main>
@@ -186,6 +198,6 @@
     </div>
   </footer>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

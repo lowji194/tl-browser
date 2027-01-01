@@ -1,107 +1,160 @@
 const I18N = {
   vi: {
+    page_title: "TL Browser — Trình duyệt nhanh, gọn & riêng tư cho Windows",
     nav_features: "Tính năng",
     nav_adblock: "Chặn quảng cáo",
-    nav_tools: "Công cụ",
+    nav_tools: "Tiện ích",
     nav_sync: "Đồng bộ",
     nav_download: "Tải xuống",
     hero_title: "Trình duyệt làm việc dành riêng cho bạn",
-    hero_sub: "Nhanh trên nền Chromium 159, tách biệt nhiều phiên đăng nhập, quản lý Proxy và Cookie một chạm.",
+    hero_sub: "Nhanh gọn mỗi ngày, tách riêng nhiều tài khoản, lướt web sạch quảng cáo và đồng bộ an toàn giữa nhiều máy tính.",
     hero_cta: "Tải xuống TL Browser",
     hero_os: "Dành cho Windows 10/11 (64-bit)",
-    hero_portable: "Bản Portable",
+    hero_portable: "Bản dùng ngay",
     hero_github: "GitHub",
-    feat_title: "Mọi công cụ cần thiết cho công việc hàng ngày",
-    feat_sub: "Từ cô lập tài khoản, điều tuyến proxy đến kiểm tra tốc độ tải trang, tất cả được tích hợp sẵn trong một trình duyệt duy nhất.",
-    s1_title: "Tách biệt nhiều phiên, không bao giờ lẫn tài khoản",
-    s1_body: "Mỗi phiên lưu cookie và đăng nhập hoàn toàn riêng biệt. Nhóm theo trang web, đặt quy tắc tự mở, chạy kịch bản tự động và có xác nhận an toàn trước khi xóa.",
-    s1_meta: "Mở nhanh tại chrome://tl-sessions/",
-    s2_title: "Quản lý Proxy thông minh cho từng phiên làm việc",
-    s2_body: "Dán chuỗi ip:port:user:pass hoặc user:pass@host:port để tự nhận diện HTTP và SOCKS5. Gán riêng cho hồ sơ chính hoặc từng phiên, lọc nhanh theo trạng thái và đo độ trễ.",
-    s2_meta: "Mở nhanh tại chrome://tl-proxy/",
-    ad_title: "Chặn quảng cáo và theo dõi ngay khi mở",
-    ad_sub: "Tích hợp sẵn Origin uBlock Pro và các bộ lọc bảo vệ mặc định, kiểm chứng đạt 130/130 (100%) trên bài kiểm tra công khai adblock.turtlecute.org.",
-    tools_title: "Nhanh ngay trên thanh địa chỉ",
-    tools_sub: "Hai tiện ích gốc chạy trực tiếp trong trình duyệt, không chèn mã JavaScript vào trang web bạn đang xem.",
-    t1_title: "Đo tốc độ tải trang theo thời gian thực",
-    t1_body: "Chip màu đổi theo ngưỡng tải nhanh, vừa hay chậm. Bấm vào để xem thời gian tải hoàn tất, DOMContentLoaded, lịch sử 5 lần tải và tải lại cứng Ctrl+F5.",
-    t2_title: "Sao chép Cookie trang này chỉ bằng một chạm",
-    t2_body: "Nằm ngay trong mục Cookie và dữ liệu trang web ở thanh địa chỉ. Hỗ trợ cả định dạng header và JSON đầy đủ bao gồm cookie HttpOnly.",
-    vid_title: "Xem toàn bộ trải nghiệm trong 15 giây",
-    vid_sub: "Trang chủ sáng tối, đa phiên, quản lý proxy, chặn quảng cáo, tốc độ tải, quyền riêng tư và đồng bộ mã hóa đầu cuối.",
-    sync_title: "Riêng tư cục bộ, đồng bộ an toàn giữa nhiều máy",
-    sync_sub: "Mã hóa AES-256-GCM trước khi tải lên Google Drive hoặc GitHub Gist. Tên và ảnh đại diện tài khoản tự đồng bộ lên màn chọn hồ sơ.",
-    p1_title: "Quyền riêng tư và tiện ích web tích hợp",
-    p1_body: "Chặn theo dõi mạng xã hội, chống clickjacking, gửi tín hiệu GPC/DNT, mở khóa sao chép và tự định dạng JSON song ngữ Việt và Anh.",
-    p2_title: "Đồng bộ đầy đủ cài đặt, phiên và proxy",
-    p2_body: "Bao gồm dấu trang, lối tắt trang chủ, thanh bên phải, tiện ích mở rộng, hồ sơ tiện ích theo tên miền và cấu hình proxy.",
+    feat_title: "Mọi công cụ cần thiết cho công việc hằng ngày",
+    feat_sub: "Từ dùng nhiều tài khoản, đổi proxy đến theo dõi tốc độ tải trang, tất cả đều gọn gàng trong một trình duyệt duy nhất.",
+    s1_title: "Dùng nhiều tài khoản không bao giờ bị lẫn",
+    s1_body: "Mỗi phiên giữ riêng hoàn toàn trạng thái đăng nhập của công việc, bán hàng hay cá nhân. Dễ dàng sắp xếp theo từng trang web, tự mở đúng phiên quen dùng và luôn hỏi xác nhận trước khi xóa.",
+    s1_meta: "Tiện lợi cho làm việc đa tài khoản mỗi ngày",
+    s2_title: "Quản lý Proxy dễ dàng cho từng phiên",
+    s2_body: "Lưu nhiều proxy trong một danh sách rõ ràng, dán nhanh một dòng là tự nhận diện. Lọc ngay proxy đang hoạt động hoặc lỗi, xem độ mượt và gán riêng cho từng phiên khi cần.",
+    s2_meta: "Chuyển đổi linh hoạt chỉ trong vài giây",
+    ad_title: "Lướt web sạch quảng cáo ngay từ lần mở đầu",
+    ad_sub: "Quảng cáo, pop-up và theo dõi được chặn sẵn mặc định — đạt 100% (130 / 130 bị chặn) trong bài kiểm tra công khai.",
+    tools_title: "Tiện ích nhanh ngay trên thanh địa chỉ",
+    tools_sub: "Mọi thao tác hay dùng đều đặt ngay trong tầm tay, nhẹ nhàng và không làm ảnh hưởng trang web bạn đang xem.",
+    t1_title: "Xem tốc độ tải trang tức thì",
+    t1_body: "Huy hiệu màu nhỏ gọn cho biết trang tải nhanh, vừa hay chậm. Bấm vào để xem lại 5 lần tải gần nhất hoặc tải mới hoàn toàn chỉ với một chạm.",
+    t2_title: "Sao chép cookie chỉ bằng một chạm",
+    t2_body: "Nằm gọn ngay trong mục cookie của trang đang mở, giúp sao chép nhanh cả cookie đăng nhập được bảo vệ khi cần chuyển hoặc lưu trữ.",
+    vid_title: "Khám phá toàn bộ trải nghiệm trong 15 giây",
+    vid_sub: "Trang chủ sáng tối hài hòa, tách biệt phiên làm việc, quản lý proxy, chặn quảng cáo 100% và đồng bộ gọn nhẹ giữa nhiều máy.",
+    sync_title: "An tâm riêng tư, đồng bộ nhẹ nhàng mọi nơi",
+    sync_sub: "Dữ liệu được bảo vệ bằng mật khẩu riêng trước khi đồng bộ qua Google Drive hoặc GitHub của bạn, tự hiển thị tên và ảnh đại diện ở màn chọn hồ sơ.",
+    p1_title: "Tiện ích riêng tư cho thói quen mỗi ngày",
+    p1_body: "Giảm theo dõi từ mạng xã hội, ngăn click ẩn, tùy chọn ẩn trạng thái đã xem hay bài gợi ý, và mở khóa bôi đen sao chép khi trang web chặn chuột phải.",
+    p2_title: "Mang trọn không gian làm việc sang máy mới",
+    p2_body: "Tự động đồng bộ dấu trang, lối tắt trang chủ, thanh bên phải, danh sách phiên, proxy và cài đặt quen dùng chỉ trong vài giây.",
     cta_title: "Sẵn sàng trải nghiệm TL Browser?",
-    cta_sub: "Bộ cài nhẹ giống Chrome Setup, cài đặt cho tài khoản hiện tại mà không cần quyền quản trị viên.",
-    cta_btn: "Tải bộ cài TLBrowserSetup.exe",
+    cta_sub: "Bộ cài gọn nhẹ, cài đặt nhanh cho tài khoản Windows hiện tại mà không cần quyền quản trị.",
+    cta_btn: "Tải bộ cài TL Browser",
     footer_by: "Phát triển bởi Nguyễn Lợi",
   },
   en: {
+    page_title: "TL Browser — Fast, Clean & Private Browser for Windows",
     nav_features: "Features",
     nav_adblock: "Ad Blocking",
     nav_tools: "Tools",
     nav_sync: "Sync",
     nav_download: "Download",
     hero_title: "The browser built for how you work",
-    hero_sub: "Fast on Chromium 159 with isolated multi-session browsing, smart proxy routing, and one-click cookie copy.",
+    hero_sub: "Fast every day, with separate spaces for your accounts, ad-free browsing, and easy sync across computers.",
     hero_cta: "Download TL Browser",
     hero_os: "For Windows 10/11 (64-bit)",
-    hero_portable: "Portable build",
+    hero_portable: "Portable edition",
     hero_github: "GitHub",
-    feat_title: "Everything you need for daily workflows",
-    feat_sub: "From account isolation and proxy routing to real-time page speed tracking, all integrated cleanly inside one browser.",
-    s1_title: "Keep every session completely separate",
-    s1_body: "Each session holds its own cookies and sign-ins. Group by domain, set auto-open rules, run workflows, and confirm safely before deleting.",
-    s1_meta: "Open at chrome://tl-sessions/",
-    s2_title: "Smart proxy control for your main profile and every session",
-    s2_body: "Paste ip:port:user:pass or user:pass@host:port to detect HTTP and SOCKS5 automatically. Filter live or error proxies and probe latency in one click.",
-    s2_meta: "Open at chrome://tl-proxy/",
-    ad_title: "Ads and trackers blocked from the first launch",
-    ad_sub: "Ships with Origin uBlock Pro and default privacy guards, verified at 130/130 (100%) on the public adblock.turtlecute.org test.",
-    tools_title: "Power tools right inside the address bar",
-    tools_sub: "Native browser utilities with zero JavaScript injected into the websites you visit.",
-    t1_title: "Live page load speed chip",
-    t1_body: "Color-coded timing badge with instant access to load complete, DOMContentLoaded, last 5 loads for the tab, and Ctrl+F5 hard reload.",
+    feat_title: "Everything you need for everyday work",
+    feat_sub: "From separate accounts and easy proxy switching to instant page speed feedback, all neatly built into one browser.",
+    s1_title: "Use multiple accounts without mixing sign-ins",
+    s1_body: "Keep work, shop, and personal sessions completely separate. Group by website, automatically open the right space, and confirm safely before deleting.",
+    s1_meta: "Built for smooth multi-account workflows",
+    s2_title: "Simple proxy control for every session",
+    s2_body: "Save multiple proxies in one clean list, paste a single line to detect automatically, filter online or offline entries, and assign them per session.",
+    s2_meta: "Switch connections in seconds",
+    ad_title: "Cleaner, ad-free browsing from the first open",
+    ad_sub: "Ads, pop-ups, and hidden trackers are blocked out of the box — scoring 100% (130 / 130 blocked) on the public test.",
+    tools_title: "Quick tools right on the address bar",
+    tools_sub: "Everyday helpers sit right where you need them, light and unobtrusive on every website you visit.",
+    t1_title: "Instant page load speed indicator",
+    t1_body: "A compact color badge shows whether a page loads fast, average, or slow. Click to check the last 5 loads or refresh completely.",
     t2_title: "Copy site cookies in one click",
-    t2_body: "Built directly into Cookies and site data. Copies either raw header format or full JSON including HttpOnly attributes.",
+    t2_body: "Available right inside the address bar cookie menu, ready to copy protected login cookies whenever you need them.",
     vid_title: "See the full experience in 15 seconds",
-    vid_sub: "Light and dark home page, sessions, proxies, ad blocking, speed chip, privacy tools, and encrypted sync.",
-    sync_title: "Private locally, encrypted across devices",
-    sync_sub: "AES-256-GCM encryption before uploading to Google Drive or GitHub Gist. Synced name and avatar appear automatically on the profile picker.",
-    p1_title: "Built-in privacy and web utilities",
-    p1_body: "Social tracking blocks, clickjacking guard, GPC/DNT signals, copy unlock, and bilingual JSON formatting.",
-    p2_title: "Sync settings, sessions, and proxies together",
-    p2_body: "Includes bookmarks, home shortcuts, right sidebar sites, extensions, domain extension profiles, and proxy lists.",
+    vid_sub: "Light and dark home screen, separate sessions, proxy control, 100% ad blocking, and seamless sync across PCs.",
+    sync_title: "Private by default, ready on every computer",
+    sync_sub: "Protected with your own passphrase before syncing to Google Drive or GitHub, with your name and photo shown on the profile picker.",
+    p1_title: "Everyday privacy helpers",
+    p1_body: "Cut down social tracking, block hidden click traps, optionally hide seen indicators or suggested posts, and restore copy on locked pages.",
+    p2_title: "Bring your entire workspace to a new PC",
+    p2_body: "Bookmarks, home shortcuts, sidebar apps, sessions, proxies, and preferences follow you in seconds.",
     cta_title: "Ready to try TL Browser?",
-    cta_sub: "Lightweight bootstrap installer similar to Chrome Setup. Installs per-user with no admin privileges required.",
-    cta_btn: "Download TLBrowserSetup.exe",
-    footer_by: "Built by Nguyễn Lợi",
+    cta_sub: "Lightweight installer designed for your Windows account — quick setup with no administrator access needed.",
+    cta_btn: "Download TL Browser",
+    footer_by: "Created by Nguyễn Lợi",
   },
 };
 
-function applyLang(lang) {
-  const dict = I18N[lang] || I18N.vi;
-  document.documentElement.lang = lang;
+const langSwitch = document.getElementById("lang-switch");
+let currentLang = "vi";
+
+function applyLang(lang, persist = false) {
+  currentLang = lang === "en" ? "en" : "vi";
+  const dict = I18N[currentLang];
+  document.documentElement.lang = currentLang;
+  if (dict.page_title) document.title = dict.page_title;
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     const key = el.getAttribute("data-i18n");
     if (dict[key]) el.textContent = dict[key];
   });
-  document.querySelectorAll(".lang-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.lang === lang);
-  });
-  try { localStorage.setItem("tl_site_lang", lang); } catch {}
+  if (langSwitch) {
+    langSwitch.dataset.lang = currentLang;
+    langSwitch.setAttribute("aria-checked", currentLang === "en" ? "true" : "false");
+  }
+  if (persist) {
+    try { localStorage.setItem("tl_site_lang", currentLang); } catch {}
+  }
 }
 
-document.querySelectorAll(".lang-btn").forEach((btn) => {
-  btn.addEventListener("click", () => applyLang(btn.dataset.lang));
-});
+if (langSwitch) {
+  langSwitch.addEventListener("click", () => {
+    applyLang(currentLang === "vi" ? "en" : "vi", true);
+  });
+}
 
-const saved = (() => { try { return localStorage.getItem("tl_site_lang"); } catch { return null; } })();
-if (saved === "en") applyLang("en");
+async function detectLanguageByIp() {
+  let saved = null;
+  try { saved = localStorage.getItem("tl_site_lang"); } catch {}
+  if (saved === "vi" || saved === "en") {
+    applyLang(saved, false);
+    return;
+  }
+
+  // First try Cloudflare same-origin trace (instant, zero external call)
+  try {
+    const res = await fetch("/cdn-cgi/trace", { cache: "no-store" });
+    if (res.ok) {
+      const txt = await res.text();
+      const m = txt.match(/^loc=([A-Z]{2})$/m);
+      if (m) {
+        applyLang(m[1] === "VN" ? "vi" : "en", false);
+        return;
+      }
+    }
+  } catch {}
+
+  // Fallback IP country lookup
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 2500);
+    const res = await fetch("https://ipapi.co/country/", { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      const cc = (await res.text()).trim().toUpperCase();
+      if (/^[A-Z]{2}$/.test(cc)) {
+        applyLang(cc === "VN" ? "vi" : "en", false);
+        return;
+      }
+    }
+  } catch {}
+
+  // Final fallback: browser locale
+  const navLang = (navigator.language || "vi").toLowerCase();
+  applyLang(navLang.startsWith("vi") ? "vi" : "en", false);
+}
+
+applyLang("vi", false);
+detectLanguageByIp();
 
 const header = document.getElementById("site-header");
 const onScroll = () => header.classList.toggle("scrolled", window.scrollY > 12);

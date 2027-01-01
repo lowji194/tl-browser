@@ -1,20 +1,19 @@
 <p align="center">
-  <img src="assets/branding/tl-browser-icon-128.png" alt="TL Browser Logo" width="84" height="84">
+  <img src="assets/branding/tl-browser-icon-128.png" alt="TL Browser" width="84" height="84">
 </p>
 
 <h1 align="center">TL Browser</h1>
 
 <p align="center">
-  <strong>Personalized Windows x64 browser built on Chromium 159 — fast, isolated, and private</strong><br>
-  Multi-session isolation, smart HTTP/SOCKS5 proxies, one-click HttpOnly cookie copy, native speed chip, 100% built-in ad blocking, and end-to-end encrypted sync.
+  <strong>A faster, cleaner, more private browser designed for everyday work</strong><br>
+  Keep work and personal accounts separate, browse without ads, manage proxies and cookies in one click, and keep everything in sync across your computers.
 </p>
 
 <p align="center">
-  <a href="https://github.com/lowji194/tl-browser/releases"><img src="https://img.shields.io/badge/Version-v1.0.0--m159-1d4ed8?style=flat-square" alt="Version"></a>
-  <a href="#ad-blocking-test"><img src="https://img.shields.io/badge/Adblock-100%25%20(130%2F130)-10b981?style=flat-square" alt="Adblock 100%"></a>
-  <a href="#key-features"><img src="https://img.shields.io/badge/Base-Chromium%20159-0284c7?style=flat-square" alt="Chromium 159"></a>
-  <a href="#key-features"><img src="https://img.shields.io/badge/OS-Windows%2010%20%2F%2011%20x64-0891b2?style=flat-square" alt="Windows 10/11 x64"></a>
-  <a href="README.vi.md"><img src="https://img.shields.io/badge/Locale-EN%20%7C%20VI-6366f1?style=flat-square" alt="EN | VI"></a>
+  <a href="https://theloi.dev/tl-browser/"><img src="https://img.shields.io/badge/Website-theloi.dev%2Ftl--browser-1a56db?style=flat-square" alt="Website"></a>
+  <a href="https://github.com/lowji194/tl-browser/releases/latest/download/TLBrowserSetup.exe"><img src="https://img.shields.io/badge/Download-Windows%20x64-0284c7?style=flat-square" alt="Download"></a>
+  <a href="#ad-blocking"><img src="https://img.shields.io/badge/Ad%20Blocking-100%25-10b981?style=flat-square" alt="Ad Blocking 100%"></a>
+  <a href="README.vi.md"><img src="https://img.shields.io/badge/Language-EN%20%7C%20VI-6366f1?style=flat-square" alt="EN | VI"></a>
 </p>
 
 <p align="center">
@@ -22,119 +21,116 @@
 </p>
 
 <p align="center">
-  <a href="https://theloi.dev/tl-browser/">Website</a> |
-  <a href="https://github.com/lowji194/tl-browser/releases/latest/download/TLBrowserSetup.exe">Download Setup</a> |
-  <a href="#interactive-feature-tour">Feature Tour</a> |
-  <a href="#key-features">Features</a> |
-  <a href="#ad-blocking-test">Ad Blocking</a> |
-  <a href="#screenshots">Screenshots</a> |
+  <a href="https://theloi.dev/tl-browser/">Download Page</a> |
+  <a href="#feature-tour">Tour</a> |
+  <a href="#why-tl-browser">Features</a> |
+  <a href="#ad-blocking">Ad Blocking</a> |
+  <a href="#gallery">Gallery</a> |
   <a href="https://theloi.io.vn/">theloi.io.vn</a> |
-  <a href="https://theloi.dev/">theloi.dev</a> |
   <a href="https://www.facebook.com/lowji194/">Facebook</a>
 </p>
 
 ---
 
 <p align="center">
-  <img src="assets/screenshots/hero-mockup.png" alt="TL Browser — Overview" width="100%">
+  <img src="assets/screenshots/hero-mockup.png" alt="TL Browser Overview" width="100%">
 </p>
 
 ---
 
-## Interactive Feature Tour
+## Feature Tour
 
 <p align="center">
-  <img src="assets/screenshots/tl-browser-showcase.gif" alt="TL Browser — Animated Feature Showcase" width="100%">
+  <img src="assets/screenshots/tl-browser-showcase.gif" alt="TL Browser Animated Feature Tour" width="100%">
   <br>
-  <sub>Animated tour of Home, Multi-Session, Proxy Manager, 100% Ad Blocking, Native Speed &amp; Cookie Copy, Privacy &amp; E2EE Sync · <a href="assets/screenshots/tl-browser-demo.mp4">Watch HD MP4 (0.9 MB)</a></sub>
+  <sub>A quick look at Home, Workspaces, Proxy Control, 100% Ad Blocking, Load Speed, One-Click Cookies &amp; Sync · <a href="assets/screenshots/tl-browser-demo.mp4">Watch full video</a></sub>
 </p>
 
 ---
 
-## Key Features
+## Why TL Browser
 
-- **Isolated Multi-Session (`chrome://tl-sessions/`):** keep cookies and sign-ins completely separated across work, store, or personal sessions. Supports domain grouping, auto-open rules, automation workflows, and themed deletion confirmation modals. New profiles start completely clean.
-- **Smart Proxy Manager (`chrome://tl-proxy/`):** manage multiple HTTP, HTTPS, and SOCKS5 proxies with instant auto-detection for `ip:port:user:pass` and `user:pass@host:port`. Assign proxies globally or per session, filter by status (`All` / `Active` / `Error`), and inspect exit IP, country, and latency.
-- **One-Click Cookie Copy:** built right into the address bar's *Cookies and site data* popover — copy either the raw `name=value; ...` header or a full JSON array (including `HttpOnly`, `Secure`, `SameSite`, and expiry) scoped to the active session.
-- **Native Page Load Speed Chip:** lightweight address-bar chip color-coded for fast/medium/slow loads with zero JavaScript injection into websites. Click it to view `Load complete`, `DOMContentLoaded`, the tab's last 5 loads, and a one-click hard reload (`Ctrl+F5`).
-- **Built-in Ad & Tracker Blocking:** ships with **Origin uBlock Pro** and privacy guards active out of the box — verified at **100% (130 / 130 blocked)** on `adblock.turtlecute.org`.
-- **Privacy & Web Utilities (`chrome://tl-shield/`):** block Facebook Pixel, send GPC/DNT signals, guard against clickjacking, hide Messenger/Facebook seen & typing indicators and suggested posts, unlock right-click & text selection, and automatically format JSON (VI/EN).
-- **Smart Right Sidebar (`chrome://tl-sidebar/`):** keep Zalo, YouTube, ChatGPT, Messenger, Facebook, Telegram, and custom web apps a click away with mobile-first rendering, a spacious default width (500 px), and real live favicons.
-- **End-to-End Encrypted Sync (`chrome://tl-sync/`):** sync settings, home shortcuts, sidebar sites, sessions, proxies, bookmarks, extensions, and domain extension profiles via Google Drive or GitHub Gist (AES-256-GCM). Automatically reflects your synced display name and avatar on the profile picker.
-- **Built-in Productivity Suite:** per-session Cookie Manager (`chrome://tl-cookies/`), Memory & Tab Manager (`chrome://tl-memory/`), multi-threaded Downloads (`chrome://tl-downloads/`), MCP automation bridge (`chrome://tl-mcp/`), plus bundled **Fast Video Downloader** and **Smart PiP**.
-- **Consistent Light / Dark Theme & Bilingual UI:** styled around the TheLoi Studio aesthetic with subtle hover elevation and full support for English (`en-US`) and Vietnamese (`vi`).
+- **Separate accounts without logging out:** open different sessions for work, shops, or personal browsing side by side without mixing sign-ins. Group by website, automatically open favorite sites in the right space, and confirm before removing anything important.
+- **No ads, no distractions:** built-in protection stops ads, pop-ups, and hidden trackers from the very first page you open — scoring **100% (130 / 130 blocked)** on the public ad-blocker test.
+- **Easy proxy switching:** save multiple proxies, paste them in a single line, check which ones are online and how fast they respond, and assign a different proxy to each session whenever you need.
+- **One-click cookie copy:** copy cookies for the website you are visiting straight from the address bar — ready in a single click for quick reuse, including protected login cookies.
+- **Instant page load indicator:** see right on the address bar how fast a site loads, color-coded for quick reading. Click it to check recent loads or force a fresh reload.
+- **Right-hand quick sidebar:** keep Zalo, YouTube, ChatGPT, Messenger, Facebook, and Telegram one click away while you work in the main tab, with comfortable reading width and real site icons.
+- **Everyday privacy helpers:** reduce social-media tracking, stop hidden click traps, optionally hide "seen" and "typing" indicators or suggested posts, unlock right-click &amp; copy on restricted pages, and display data files cleanly.
+- **Seamless sync across computers:** back up and restore your bookmarks, shortcuts, sidebar apps, sessions, proxies, and preferences securely using your Google Drive or GitHub account — with your name and photo automatically shown on the profile picker.
+- **Made for Windows, ready in Light &amp; Dark:** calm modern interface with subtle motion, full **English** and **Vietnamese** support, plus a fast built-in video downloader and floating picture-in-picture player.
 
 ---
 
-## Ad Blocking Test
+## Ad Blocking
 
-Tested on a fresh **TL Browser** profile with default built-in settings at [adblock.turtlecute.org](https://adblock.turtlecute.org/): **130 / 130 blocked (100%)**, **0 not blocked**.
+Tested on a brand-new profile with default settings at [adblock.turtlecute.org](https://adblock.turtlecute.org/): **130 out of 130 blocked (100%)**.
 
 <p align="center">
-  <img src="assets/screenshots/adblock-test.png" alt="TL Browser — 100% Ad Blocker Test (130/130 blocked)" width="88%">
+  <img src="assets/screenshots/adblock-test.png" alt="TL Browser Ad Blocking 100%" width="88%">
 </p>
 
 ---
 
-## Screenshots
+## Gallery
 
 ### Home Page (Light Mode)
 
 <p align="center">
-  <img src="assets/screenshots/home-light.png" alt="TL Browser Home (Light Mode)" width="100%">
+  <img src="assets/screenshots/home-light.png" alt="TL Browser Home" width="100%">
 </p>
 
-### Session Manager & Proxy Manager
+### Separate Sessions &amp; Proxy Control
 
 <table>
   <tr>
     <td width="50%" valign="top" align="center">
       <img src="assets/screenshots/sessions-light.png" alt="Session Manager" width="100%"><br>
-      <sub><b>Session Manager</b> — isolated cookies, rules &amp; delete confirmation</sub>
+      <sub><b>Session Manager</b> — keep every account cleanly separated</sub>
     </td>
     <td width="50%" valign="top" align="center">
       <img src="assets/screenshots/proxy-dark.png" alt="Proxy Manager" width="100%"><br>
-      <sub><b>Proxy Manager</b> — multi-proxy list, status filters &amp; latency probes</sub>
+      <sub><b>Proxy Manager</b> — organize proxies, filter status &amp; check speed</sub>
     </td>
   </tr>
 </table>
 
-### Address Bar: Load Speed Chip & One-Click Cookie Copy
+### Address Bar Quick Tools
 
 <table>
   <tr>
     <td width="50%" valign="top" align="center">
-      <img src="assets/screenshots/load-speed-bubble.png" alt="Native load speed chip" width="100%"><br>
-      <sub><b>Load Speed Chip</b> — native timing, last 5 loads &amp; Ctrl+F5</sub>
+      <img src="assets/screenshots/load-speed-bubble.png" alt="Page load speed indicator" width="100%"><br>
+      <sub><b>Page Load Speed</b> — instant timing &amp; one-click fresh reload</sub>
     </td>
     <td width="50%" valign="top" align="center">
-      <img src="assets/screenshots/copy-cookies-menu.png" alt="Copy site cookies popover" width="100%"><br>
-      <sub><b>One-Click Cookie Copy</b> — Header &amp; JSON (including HttpOnly)</sub>
+      <img src="assets/screenshots/copy-cookies-menu.png" alt="One-click cookie copy" width="100%"><br>
+      <sub><b>Copy Site Cookies</b> — ready right inside the address bar</sub>
     </td>
   </tr>
 </table>
 
-### Privacy Utilities & E2EE Sync
+### Privacy Helpers &amp; Sync
 
 <table>
   <tr>
-    <td width="48%" valign="top" align="center">
+    <td width="50%" valign="top" align="center">
       <img src="assets/screenshots/shield-dark.png" alt="Privacy & Utilities" width="100%"><br>
-      <sub><b>Privacy &amp; Utilities</b> — anti-tracking &amp; web helpers</sub>
+      <sub><b>Privacy &amp; Utilities</b> — calmer, safer everyday browsing</sub>
     </td>
-    <td width="52%" valign="top" align="center">
+    <td width="50%" valign="top" align="center">
       <img src="assets/screenshots/sync-light.png" alt="Account & Sync" width="100%"><br>
-      <sub><b>Account &amp; Sync</b> — Google Drive / GitHub Gist E2EE sync</sub>
+      <sub><b>Account &amp; Sync</b> — keep everything ready on every PC</sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## Author
+## Creator
 
 <p>
-  Created and maintained by <strong>Nguyễn Lợi</strong> ·
+  Designed and maintained by <strong>Nguyễn Lợi</strong> ·
   <a href="https://theloi.io.vn/">theloi.io.vn</a> ·
   <a href="https://theloi.dev/">theloi.dev</a> ·
   <a href="https://www.facebook.com/lowji194/">Facebook</a>
