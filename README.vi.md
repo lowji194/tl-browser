@@ -18,6 +18,16 @@
 
 ---
 
+## Giới thiệu nhanh (Ảnh động & Video)
+
+<p align="center">
+  <img src="assets/screenshots/tl-browser-showcase.gif" alt="TL Browser — Ảnh động giới thiệu tính năng" width="100%">
+  <br>
+  <sub>Trình diễn Trang chủ, Đa phiên, Proxy, Chặn quảng cáo 100%, Tốc độ tải &amp; Cookie 1 chạm, Quyền riêng tư &amp; Đồng bộ E2EE · <a href="assets/screenshots/tl-browser-demo.mp4">Xem video HD MP4 (0.9 MB)</a></sub>
+</p>
+
+---
+
 ## Điểm nổi bật
 
 - **Đa phiên cô lập (`chrome://tl-sessions/`):** tách riêng cookie và đăng nhập theo từng phiên công việc, nhóm theo tên miền, hỗ trợ quy tắc tự mở, kịch bản tự động và modal xác nhận trước khi xóa phiên. Hồ sơ mới luôn khởi tạo sạch sẽ.

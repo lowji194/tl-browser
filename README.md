@@ -18,6 +18,16 @@
 
 ---
 
+## Interactive Feature Tour
+
+<p align="center">
+  <img src="assets/screenshots/tl-browser-showcase.gif" alt="TL Browser — Animated Feature Showcase" width="100%">
+  <br>
+  <sub>Animated tour of Home, Multi-Session, Proxy Manager, 100% Ad Blocking, Native Speed &amp; Cookie Copy, Privacy &amp; E2EE Sync · <a href="assets/screenshots/tl-browser-demo.mp4">Watch HD MP4 (0.9 MB)</a></sub>
+</p>
+
+---
+
 ## Key Features
 
 - **Isolated Multi-Session (`chrome://tl-sessions/`):** keep cookies and sign-ins completely separated across work, store, or personal sessions. Supports domain grouping, auto-open rules, automation workflows, and themed deletion confirmation modals. New profiles start completely clean.
