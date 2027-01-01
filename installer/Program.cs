@@ -161,6 +161,137 @@ internal static class Program
     }
 }
 
+internal static class ProcessGuard
+{
+    private static readonly string[] TargetProcNames =
+    {
+        "TLBrowser", "chrome", "chrome_proxy", "chrome_pwa_launcher",
+        "notification_helper", "elevation_service"
+    };
+
+    public static List<Process> FindRunningInDir(string targetDir)
+    {
+        var matches = new List<Process>();
+        if (string.IsNullOrWhiteSpace(targetDir)) return matches;
+        string normTarget = Path.GetFullPath(targetDir).TrimEnd('\\') + "\\";
+        int selfPid = Process.GetCurrentProcess().Id;
+
+        foreach (string name in TargetProcNames)
+        {
+            foreach (var p in Process.GetProcessesByName(name))
+            {
+                bool keep = false;
+                try
+                {
+                    if (p.Id == selfPid) continue;
+                    string? path = p.MainModule?.FileName;
+                    if (!string.IsNullOrEmpty(path) &&
+                        Path.GetFullPath(path).StartsWith(normTarget, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matches.Add(p);
+                        keep = true;
+                    }
+                }
+                catch { }
+                finally
+                {
+                    if (!keep) p.Dispose();
+                }
+            }
+        }
+        return matches;
+    }
+
+    public static bool EnsureClosedBeforeInstall(string targetDir, bool askUser, IProgress<string>? status)
+    {
+        var running = FindRunningInDir(targetDir);
+        if (running.Count == 0) return true;
+        foreach (var p in running) p.Dispose();
+
+        if (askUser)
+        {
+            var ans = MessageBox.Show(
+                "TL Browser đang mở trên máy.\n\nBạn có muốn đóng TL Browser để tiếp tục cài đặt không? (Dữ liệu cá nhân của bạn sẽ được giữ nguyên an toàn.)",
+                "Đóng TL Browser để tiếp tục",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (ans != DialogResult.Yes) return false;
+        }
+
+        status?.Report("Đang đóng phiên TL Browser cũ...|Vui lòng chờ trong giây lát");
+        ForceStopInDir(targetDir, graceMs: 2500);
+        return true;
+    }
+
+    public static void ForceStopInDir(string targetDir, int graceMs = 2000)
+    {
+        // Step 1: polite window close request
+        var first = FindRunningInDir(targetDir);
+        foreach (var p in first)
+        {
+            try { if (p.MainWindowHandle != nint.Zero) p.CloseMainWindow(); } catch { }
+            p.Dispose();
+        }
+
+        var graceDeadline = DateTime.UtcNow.AddMilliseconds(graceMs);
+        while (DateTime.UtcNow < graceDeadline)
+        {
+            var left = FindRunningInDir(targetDir);
+            int count = left.Count;
+            foreach (var p in left) p.Dispose();
+            if (count == 0) return;
+            Thread.Sleep(200);
+        }
+
+        // Step 2: terminate remaining processes strictly inside targetDir
+        var stuck = FindRunningInDir(targetDir);
+        foreach (var p in stuck)
+        {
+            try { p.Kill(entireProcessTree: true); } catch { }
+            try { p.WaitForExit(3000); } catch { }
+            p.Dispose();
+        }
+
+        // Step 3: brief settle for Windows file handle release
+        var finalDeadline = DateTime.UtcNow.AddSeconds(6);
+        while (DateTime.UtcNow < finalDeadline)
+        {
+            var left = FindRunningInDir(targetDir);
+            int count = left.Count;
+            foreach (var p in left) p.Dispose();
+            if (count == 0) break;
+            Thread.Sleep(250);
+        }
+    }
+
+    public static void CopyFileWithRetry(string srcFile, string dstFile, string targetDir)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(dstFile)!);
+        for (int attempt = 0; attempt < 8; attempt++)
+        {
+            try
+            {
+                File.Copy(srcFile, dstFile, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 1)
+                {
+                    // Retry stopping any late-spawned process holding the file
+                    ForceStopInDir(targetDir, graceMs: 800);
+                }
+                if (attempt == 7)
+                {
+                    throw new IOException(
+                        "Không thể cập nhật tệp vì TL Browser vẫn đang được sử dụng.\nVui lòng đóng hoàn toàn trình duyệt rồi thử lại.");
+                }
+                Thread.Sleep(350);
+            }
+        }
+    }
+}
+
 internal sealed class InstallerEngine : IDisposable
 {
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(10) };
@@ -177,8 +308,16 @@ internal sealed class InstallerEngine : IDisposable
         bool launchAfter,
         IProgress<int>? progress,
         IProgress<string>? status,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool silent = true)
     {
+        string installDir = Program.InstallDir;
+        bool canContinue = ProcessGuard.EnsureClosedBeforeInstall(installDir, askUser: !silent, status);
+        if (!canContinue)
+        {
+            throw new OperationCanceledException("Người dùng đã chọn chưa đóng TL Browser.");
+        }
+
         string tempDir = Path.Combine(Path.GetTempPath(), "TLBrowserSetup_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(tempDir);
         string zipPath = Path.Combine(tempDir, Program.PortableZipName);
@@ -188,21 +327,21 @@ internal sealed class InstallerEngine : IDisposable
             string? offlineZip = FindOfflinePackage(explicitZip);
             if (offlineZip != null)
             {
-                status?.Report("Đang chuẩn bị cài đặt...");
+                status?.Report("Đang chuẩn bị cài đặt...|Đang đọc gói có sẵn");
                 progress?.Report(25);
                 zipPath = offlineZip;
             }
             else
             {
-                status?.Report("Đang kiểm tra phiên bản mới nhất...");
+                status?.Report("Đang kiểm tra phiên bản mới nhất...|Đang kết nối máy chủ");
                 progress?.Report(6);
                 string downloadUrl = await ResolveDownloadUrlAsync(ct);
 
-                status?.Report("Đang tải TL Browser...");
+                status?.Report("Đang tải TL Browser...|Đang bắt đầu tải xuống");
                 await DownloadWithProgressAsync(downloadUrl, zipPath, progress, status, ct);
             }
 
-            status?.Report("Đang chuẩn bị dữ liệu trên máy...");
+            status?.Report("Đang chuẩn bị dữ liệu trên máy...|Vui lòng giữ cửa sổ mở");
             progress?.Report(78);
 
             string staging = Path.Combine(tempDir, "extracted");
@@ -224,9 +363,12 @@ internal sealed class InstallerEngine : IDisposable
                 throw new InvalidDataException("Gói cài đặt chưa đầy đủ. Vui lòng thử tải lại.");
             }
 
-            status?.Report("Đang hoàn tất cài đặt...");
+            status?.Report("Đang đóng phiên TL Browser cũ...|Đảm bảo thay thế tệp an toàn");
+            progress?.Report(84);
+            await Task.Run(() => ProcessGuard.ForceStopInDir(installDir, graceMs: 1500), ct);
+
+            status?.Report("Đang hoàn tất cài đặt...|Sắp xong rồi");
             progress?.Report(88);
-            string installDir = Program.InstallDir;
             Directory.CreateDirectory(installDir);
             await Task.Run(() => CopyDirectoryOverwrite(sourceRoot, installDir), ct);
 
@@ -363,7 +505,7 @@ internal sealed class InstallerEngine : IDisposable
         foreach (string file in Directory.GetFiles(sourceDir))
         {
             string dest = Path.Combine(targetDir, Path.GetFileName(file));
-            File.Copy(file, dest, overwrite: true);
+            ProcessGuard.CopyFileWithRetry(file, dest, targetDir);
         }
         foreach (string dir in Directory.GetDirectories(sourceDir))
         {
@@ -737,6 +879,113 @@ internal sealed class BrandProgressBar : Control
     }
 }
 
+internal sealed class RotatingHintBanner : Control
+{
+    private static readonly string[] Hints =
+    {
+        "Dùng nhiều tài khoản song song, không bao giờ bị lẫn",
+        "Lướt web sạch quảng cáo ngay từ lần mở đầu tiên",
+        "Mở nhanh các trang quen dùng ngay ở thanh bên phải",
+        "Xem tốc độ tải trang và sao chép nhanh một chạm",
+        "Chuyển đổi mạng làm việc linh hoạt theo từng phiên",
+        "Đồng bộ dấu trang, cài đặt và tiện ích gọn nhẹ"
+    };
+
+    private int _index;
+    private float _alpha = 1f;
+    private int _phase; // 0=hold, 1=fadeOut, 2=fadeIn
+    private int _holdTicks;
+    private readonly System.Windows.Forms.Timer _timer;
+
+    public RotatingHintBanner()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.UserPaint |
+                 ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent;
+        Font = new Font("Segoe UI", 9.15f, FontStyle.Regular);
+        _timer = new System.Windows.Forms.Timer { Interval = 24 };
+        _timer.Tick += OnTick;
+        _timer.Start();
+    }
+
+    private void OnTick(object? sender, EventArgs e)
+    {
+        if (_phase == 0)
+        {
+            _holdTicks++;
+            if (_holdTicks >= 125) // ~3.0s hold
+            {
+                _holdTicks = 0;
+                _phase = 1;
+            }
+        }
+        else if (_phase == 1)
+        {
+            _alpha -= 0.09f;
+            if (_alpha <= 0f)
+            {
+                _alpha = 0f;
+                _index = (_index + 1) % Hints.Length;
+                _phase = 2;
+            }
+            Invalidate();
+        }
+        else
+        {
+            _alpha += 0.09f;
+            if (_alpha >= 1f)
+            {
+                _alpha = 1f;
+                _phase = 0;
+            }
+            Invalidate();
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _timer.Dispose();
+        base.Dispose(disposing);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        int textAlpha = Math.Clamp((int)(_alpha * 255), 0, 255);
+        using var textBrush = new SolidBrush(Color.FromArgb(textAlpha, 71, 85, 105));
+        using var sf = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Near,
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+        g.DrawString(Hints[_index], Font, textBrush, new RectangleF(8, 0, Width - 16, 20), sf);
+
+        // Subtle animated carousel indicator dots
+        const float dot = 4.5f;
+        const float activeW = 14f;
+        const float gap = 5f;
+        float totalW = activeW + (Hints.Length - 1) * dot + (Hints.Length - 1) * gap;
+        float x = (Width - totalW) / 2f;
+        float y = 25f;
+        for (int i = 0; i < Hints.Length; i++)
+        {
+            bool active = (i == _index);
+            float w = active ? activeW : dot;
+            Color c = active ? Color.FromArgb(29, 78, 216) : Color.FromArgb(203, 213, 225);
+            using var b = new SolidBrush(c);
+            BrandAssets.DrawRoundedRect(g, new RectangleF(x, y, w, dot), dot / 2f, b);
+            x += w + gap;
+        }
+    }
+}
+
 internal sealed class SetupForm : Form
 {
     private readonly string? _localZip;
@@ -795,15 +1044,10 @@ internal sealed class SetupForm : Form
         };
         Controls.Add(title);
 
-        var tagline = new Label
+        var tagline = new RotatingHintBanner
         {
-            Text = "Nhanh gọn, riêng tư và đồng bộ dễ dàng",
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
-            ForeColor = Color.FromArgb(71, 85, 105),
-            TextAlign = ContentAlignment.MiddleCenter,
-            BackColor = Color.Transparent,
-            Location = new Point(24, 138),
-            Size = new Size(ClientSize.Width - 48, 24)
+            Location = new Point(24, 139),
+            Size = new Size(ClientSize.Width - 48, 34)
         };
         Controls.Add(tagline);
 
@@ -908,7 +1152,7 @@ internal sealed class SetupForm : Form
         try
         {
             using var engine = new InstallerEngine();
-            await engine.RunAsync(_localZip, _launchAfter, progress, status, _cts.Token);
+            await engine.RunAsync(_localZip, _launchAfter, progress, status, _cts.Token, silent: false);
             _bar.AnimateShimmer = false;
             await Task.Delay(500);
             Close();
@@ -946,7 +1190,19 @@ internal sealed class UpdateEngine : IDisposable
         status?.Report("Đang chuẩn bị cập nhật...");
         progress?.Report(10);
 
-        await Task.Run(() => WaitForProcessesToExit(waitPid, targetDir), ct);
+        await Task.Run(() =>
+        {
+            if (waitPid > 0)
+            {
+                try
+                {
+                    using var p = Process.GetProcessById(waitPid);
+                    p.WaitForExit(8000);
+                }
+                catch { }
+            }
+            ProcessGuard.ForceStopInDir(targetDir, graceMs: 2500);
+        }, ct);
 
         status?.Report("Đang cập nhật TL Browser...");
         progress?.Report(40);
@@ -985,46 +1241,6 @@ internal sealed class UpdateEngine : IDisposable
         }
     }
 
-    private static void WaitForProcessesToExit(int waitPid, string targetDir)
-    {
-        if (waitPid > 0)
-        {
-            try
-            {
-                using var p = Process.GetProcessById(waitPid);
-                p.WaitForExit(30000);
-            }
-            catch { }
-        }
-
-        string normTarget = Path.GetFullPath(targetDir).TrimEnd('\\') + "\\";
-        var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (DateTime.UtcNow < deadline)
-        {
-            bool anyAlive = false;
-            foreach (var name in new[] { "TLBrowser", "chrome" })
-            {
-                foreach (var p in Process.GetProcessesByName(name))
-                {
-                    try
-                    {
-                        if (p.Id == Process.GetCurrentProcess().Id) continue;
-                        string? path = p.MainModule?.FileName;
-                        if (!string.IsNullOrEmpty(path) &&
-                            Path.GetFullPath(path).StartsWith(normTarget, StringComparison.OrdinalIgnoreCase))
-                        {
-                            anyAlive = true;
-                        }
-                    }
-                    catch { }
-                    finally { p.Dispose(); }
-                }
-            }
-            if (!anyAlive) break;
-            Thread.Sleep(250);
-        }
-    }
-
     private static void CopyUpdateFiles(string sourceDir, string targetDir, string selfFull, IProgress<int>? progress)
     {
         string[] allFiles = Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories);
@@ -1041,23 +1257,7 @@ internal sealed class UpdateEngine : IDisposable
                 done++;
                 continue;
             }
-            Directory.CreateDirectory(Path.GetDirectoryName(dstFile)!);
-            for (int attempt = 0; attempt < 6; attempt++)
-            {
-                try
-                {
-                    File.Copy(srcFile, dstFile, overwrite: true);
-                    break;
-                }
-                catch (IOException) when (attempt < 5)
-                {
-                    Thread.Sleep(300);
-                }
-                catch (UnauthorizedAccessException) when (attempt < 5)
-                {
-                    Thread.Sleep(300);
-                }
-            }
+            ProcessGuard.CopyFileWithRetry(srcFile, dstFile, targetDir);
             done++;
             progress?.Report(40 + (int)(50.0 * done / total));
         }
@@ -1128,13 +1328,13 @@ internal sealed class UpdateForm : Form
         Text = "Cập nhật TL Browser";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(460, 246);
+        ClientSize = new Size(460, 258);
         BackColor = Color.FromArgb(248, 250, 252);
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
         DoubleBuffered = true;
         try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { }
 
-        const int heroH = 148;
+        const int heroH = 160;
 
         var title = new Label
         {
@@ -1148,15 +1348,10 @@ internal sealed class UpdateForm : Form
         };
         Controls.Add(title);
 
-        var sub = new Label
+        var sub = new RotatingHintBanner
         {
-            Text = "Trình duyệt sẽ tự động mở lại trong giây lát",
-            Font = new Font("Segoe UI", 9f),
-            ForeColor = Color.FromArgb(71, 85, 105),
-            TextAlign = ContentAlignment.MiddleCenter,
-            BackColor = Color.Transparent,
-            Location = new Point(24, 120),
-            Size = new Size(ClientSize.Width - 48, 20)
+            Location = new Point(24, 118),
+            Size = new Size(ClientSize.Width - 48, 34)
         };
         Controls.Add(sub);
 
