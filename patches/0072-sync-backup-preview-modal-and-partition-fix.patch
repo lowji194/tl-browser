@@ -1,0 +1,957 @@
+From e7b07071809bdadccfa81abb23fe2bdf962cabd1 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 15:03:27 +0700
+Subject: [PATCH] crb: add backup preview modal and fix crb_container partition
+ domain (0072)
+
+---
+ chrome/browser/crb_containers/crb_i18n.h      |  29 +
+ chrome/browser/crb_containers/sync_manager.cc | 515 +++++++++++++++++-
+ chrome/browser/crb_containers/sync_manager.h  |   8 +
+ chrome/browser/crb_containers/sync_ui.cc      | 291 +++++++++-
+ 4 files changed, 841 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/crb_i18n.h b/chrome/browser/crb_containers/crb_i18n.h
+index 48c2f98f99..b783b6ef8c 100644
+--- a/chrome/browser/crb_containers/crb_i18n.h
++++ b/chrome/browser/crb_containers/crb_i18n.h
+@@ -358,6 +358,21 @@ inline constexpr char kCrbEnI18nJs[] = R"JS(
+     "Phiên, Quy tắc & Proxy": "Sessions, Rules & Proxy",
+     "Cookie & Local Storage (theo phiên)": "Cookies & Local Storage (per session)",
+     "Dữ liệu & tiện ích nhà phát triển": "Extension data & developer extensions",
++    "Xem chi tiết": "View details",
++    "Chi tiết dữ liệu sẽ sao lưu": "Backup contents preview",
++    "Chỉ hiển thị thống kê & danh sách mục — không hiển thị mật khẩu hay giá trị cookie.": "Shows counts and item lists only — never displays passwords or cookie values.",
++    "Đang tổng hợp dữ liệu...": "Preparing preview...",
++    "Tính theo các mục đang tích chọn bên ngoài.": "Calculated from the selected sync options.",
++    "Không thể đọc thông tin sao lưu lúc này.": "Could not load backup preview right now.",
++    "Nhóm dữ liệu đang chọn": "Selected categories",
++    "Ước tính sau mã hóa": "Estimated encrypted size",
++    "Dung lượng gói đám mây": "Cloud bundle usage",
++    "Sẽ sao lưu": "Included",
++    "Bỏ qua": "Skipped",
++    "Chưa có dữ liệu trong mục này.": "No data in this category.",
++    "Có proxy": "Has proxy",
++    "Thiếu thư mục": "Missing folder",
++    "Lưu trữ trang (Local Storage)": "Site storage (Local Storage)",
+     "Tiện ích sẽ đồng bộ từ cửa hàng": "Extensions to sync from Store",
+     "Chưa có tiện ích nào cài từ Chrome Web Store.": "No Chrome Web Store extensions installed yet.",
+     "Nhập mã xác nhận này trên trang GitHub vừa mở:": "Enter this code on the GitHub page that just opened:",
+@@ -446,6 +461,20 @@ inline constexpr char kCrbEnI18nJs[] = R"JS(
+     if ((m = t.match(/^(\d+) luồng$/))) return raw.replace(t, m[1] + " threads");
+     if ((m = t.match(/^(\d+) bước$/))) return raw.replace(t, m[1] + (m[1] === "1" ? " step" : " steps"));
+     if ((m = t.match(/^(\d+) phiên$/))) return raw.replace(t, m[1] + (m[1] === "1" ? " session" : " sessions"));
++    if ((m = t.match(/^(\d+) cửa hàng · (\d+) tích hợp$/))) return raw.replace(t, m[1] + " store · " + m[2] + " built-in");
++    if ((m = t.match(/^(\d+) mục$/))) return raw.replace(t, m[1] + (m[1] === "1" ? " item" : " items"));
++    if ((m = t.match(/^Giao diện:\s*(.+)$/))) return raw.replace(t, "Theme: " + m[1]);
++    if ((m = t.match(/^(\d+) phiên · (\d+) quy tắc$/))) return raw.replace(t, m[1] + " sessions · " + m[2] + " rules");
++    if ((m = t.match(/^(\d+) trang web$/))) return raw.replace(t, m[1] + (m[1] === "1" ? " site" : " sites"));
++    if ((m = t.match(/^(\d+) tên miền$/))) return raw.replace(t, m[1] + (m[1] === "1" ? " domain" : " domains"));
++    if ((m = t.match(/^(\d+) tệp$/))) return raw.replace(t, m[1] + (m[1] === "1" ? " file" : " files"));
++    if ((m = t.match(/^(\d+) nhà phát triển · (.+)$/))) return raw.replace(t, m[1] + " dev · " + m[2]);
++    if ((m = t.match(/^(\d+) kịch bản$/))) return raw.replace(t, m[1] + " workflows");
++    if ((m = t.match(/^(\d+) cấu hình proxy$/))) return raw.replace(t, m[1] + " proxies");
++    if ((m = t.match(/^Khiên riêng tư:\s*(Bật|Tắt)$/))) return raw.replace(t, "Privacy Shield: " + (m[1] === "Bật" ? "On" : "Off"));
++    if ((m = t.match(/^(\d+) lối tắt trang chủ$/))) return raw.replace(t, m[1] + " home shortcuts");
++    if ((m = t.match(/^(\d+) ngoại lệ$/))) return raw.replace(t, m[1] + " exceptions");
++    if ((m = t.match(/^(\d+) tên miền chặn riêng$/))) return raw.replace(t, m[1] + " custom blocked domains");
+     if ((m = t.match(/^Đã thêm (.+)$/))) return raw.replace(t, "Added " + m[1]);
+     if ((m = t.match(/^Đã sao chép (.+)$/))) return raw.replace(t, "Copied " + m[1]);
+     if ((m = t.match(/^Xóa lối tắt (.+)$/))) return raw.replace(t, "Delete shortcut " + m[1]);
+diff --git a/chrome/browser/crb_containers/sync_manager.cc b/chrome/browser/crb_containers/sync_manager.cc
+index 20c1293915..ae318b0e44 100644
+--- a/chrome/browser/crb_containers/sync_manager.cc
++++ b/chrome/browser/crb_containers/sync_manager.cc
+@@ -91,7 +91,7 @@ constexpr const char* kExtSettingsDirs[] = {
+     "Sync Extension Settings",
+     "Managed Extension Settings",
+ };
+-constexpr char kPartitionDomainSync[] = "crb_containers";
++constexpr char kPartitionDomainSync[] = "crb_container";
+ 
+ constexpr const char* kPrefAllowlist[] = {
+     "intl.accept_languages",
+@@ -2459,4 +2459,517 @@ void ApplySealedBundleString(
+                      std::move(progress), std::move(done)));
+ }
+ 
++namespace {
++
++std::string FriendlyPrefLabel(const char* key) {
++  std::string_view k(key);
++  if (k == "intl.accept_languages") return "Ngôn ngữ hiển thị";
++  if (k == "browser.show_home_button") return "Nút Trang chủ";
++  if (k == "bookmark_bar.show_on_all_tabs") return "Thanh dấu trang";
++  if (k == "homepage") return "Địa chỉ trang chủ";
++  if (k == "homepage_is_newtabpage") return "Trang chủ là tab mới";
++  if (k == "download.prompt_for_download") return "Hỏi vị trí lưu khi tải";
++  if (k == "session.restore_on_startup") return "Khôi phục tab khi mở lại";
++  if (k == "credentials_enable_service") return "Lưu mật khẩu";
++  if (k == "credentials_enable_autosignin") return "Tự động đăng nhập";
++  if (k == "https_only_mode_enabled") return "Ưu tiên kết nối an toàn (HTTPS)";
++  if (k == "safebrowsing.enabled") return "Bảo vệ duyệt web an toàn";
++  if (k == "spellcheck.use_spelling_service") return "Kiểm tra chính tả";
++  return std::string(k);
++}
++
++void CollectBookmarksPreview(const bookmarks::BookmarkNode* node,
++                             const std::string& folder,
++                             int* total_count,
++                             base::ListValue* sample,
++                             bool* truncated) {
++  if (!node) return;
++  for (const auto& child : node->children()) {
++    if (child->is_folder()) {
++      const std::string sub =
++          folder.empty() ? base::UTF16ToUTF8(child->GetTitle())
++                         : folder + " / " + base::UTF16ToUTF8(child->GetTitle());
++      CollectBookmarksPreview(child.get(), sub, total_count, sample, truncated);
++    } else if (child->is_url()) {
++      (*total_count)++;
++      if (sample->size() < 150) {
++        base::DictValue d;
++        d.Set("title", base::UTF16ToUTF8(child->GetTitle()));
++        d.Set("url", child->url().spec());
++        d.Set("folder", folder);
++        sample->Append(std::move(d));
++      } else {
++        *truncated = true;
++      }
++    }
++  }
++}
++
++struct DirStatResult {
++  int files = 0;
++  int64_t bytes = 0;
++};
++
++DirStatResult StatDirRecursive(const base::FilePath& base_dir) {
++  DirStatResult st;
++  if (!base::DirectoryExists(base_dir)) return st;
++  base::FileEnumerator it(base_dir, /*recursive=*/true,
++                          base::FileEnumerator::FILES);
++  for (base::FilePath full = it.Next(); !full.empty(); full = it.Next()) {
++    if (ShouldSkipLevelDbFile(full.BaseName().AsUTF8Unsafe())) continue;
++    st.files++;
++    st.bytes += std::max<int64_t>(0, it.GetInfo().GetSize());
++  }
++  return st;
++}
++
++struct PreviewDiskStats {
++  base::ListValue local_storage_partitions;
++  int64_t local_storage_bytes = 0;
++  int local_storage_files = 0;
++  base::ListValue ext_settings_dirs;
++  int64_t ext_settings_bytes = 0;
++  int ext_settings_files = 0;
++  std::vector<bool> unpacked_exists;
++};
++
++PreviewDiskStats CollectPreviewDiskStatsOnPool(
++    std::vector<std::tuple<std::string, std::string, base::FilePath>> parts,
++    base::FilePath profile_path,
++    std::vector<std::string> unpacked_paths,
++    bool stat_ls,
++    bool stat_ext) {
++  PreviewDiskStats out;
++  if (stat_ls) {
++    for (const auto& [pid, label, ppath] : parts) {
++      const DirStatResult st =
++          StatDirRecursive(ppath.AppendASCII("Local Storage").AppendASCII("leveldb"));
++      if (st.files == 0 && st.bytes == 0) continue;
++      base::DictValue d;
++      d.Set("id", pid);
++      d.Set("label", label);
++      d.Set("files", st.files);
++      d.Set("bytes", static_cast<double>(st.bytes));
++      out.local_storage_partitions.Append(std::move(d));
++      out.local_storage_files += st.files;
++      out.local_storage_bytes += st.bytes;
++    }
++  }
++  if (stat_ext) {
++    for (const char* dir_name : kExtSettingsDirs) {
++      const DirStatResult st = StatDirRecursive(profile_path.AppendASCII(dir_name));
++      base::DictValue d;
++      d.Set("name", dir_name);
++      d.Set("files", st.files);
++      d.Set("bytes", static_cast<double>(st.bytes));
++      out.ext_settings_dirs.Append(std::move(d));
++      out.ext_settings_files += st.files;
++      out.ext_settings_bytes += st.bytes;
++    }
++    for (const auto& up : unpacked_paths) {
++      const base::FilePath p = base::FilePath::FromUTF8Unsafe(up);
++      out.unpacked_exists.push_back(
++          base::DirectoryExists(p) &&
++          base::PathExists(p.AppendASCII("manifest.json")));
++    }
++  }
++  return out;
++}
++
++std::string ExtractCookieDomainKey(const std::string& raw_domain) {
++  std::string d = base::ToLowerASCII(raw_domain);
++  while (!d.empty() && d.front() == '.') d.erase(d.begin());
++  return d.empty() ? raw_domain : d;
++}
++
++class BackupPreviewCollector : public base::RefCounted<BackupPreviewCollector> {
++ public:
++  BackupPreviewCollector(
++      base::WeakPtr<Profile> profile,
++      base::DictValue result,
++      SyncOptions options,
++      std::vector<PartitionTarget> targets,
++      std::map<std::string, std::string> labels,
++      std::vector<std::string> unpacked_paths,
++      int64_t base_json_bytes,
++      base::OnceCallback<void(base::DictValue)> done)
++      : profile_(std::move(profile)),
++        result_(std::move(result)),
++        options_(options),
++        targets_(std::move(targets)),
++        labels_(std::move(labels)),
++        unpacked_paths_(std::move(unpacked_paths)),
++        base_json_bytes_(base_json_bytes),
++        done_(std::move(done)) {
++    for (const auto& t : targets_) {
++      auto it = labels_.find(t.id);
++      const std::string lbl =
++          (it != labels_.end()) ? it->second
++                                : (t.id == "default" ? "Phiên chính" : t.id);
++      part_meta_.emplace_back(t.id, lbl, t.path);
++    }
++  }
++
++  void Start() {
++    if (!options_.cookies_and_storage || targets_.empty()) {
++      FetchDiskStats();
++      return;
++    }
++    pending_ = targets_.size();
++    for (const auto& t : targets_) {
++      auto* cm = t.partition->GetCookieManagerForBrowserProcess();
++      if (!cm) {
++        OnCookies(t.id, {});
++        continue;
++      }
++      cm->GetAllCookies(
++          base::BindOnce(&BackupPreviewCollector::OnCookies, this, t.id));
++    }
++  }
++
++ private:
++  friend class base::RefCounted<BackupPreviewCollector>;
++  ~BackupPreviewCollector() = default;
++
++  void OnCookies(std::string pid,
++                 const std::vector<net::CanonicalCookie>& cookies) {
++    auto it = labels_.find(pid);
++    const std::string label =
++        (it != labels_.end()) ? it->second
++                              : (pid == "default" ? "Phiên chính" : pid);
++    std::map<std::string, int> by_domain;
++    int64_t est_bytes = 0;
++    for (const auto& c : cookies) {
++      by_domain[ExtractCookieDomainKey(c.Domain())]++;
++      // Approximate JSON overhead per cookie (never stores cookie value).
++      est_bytes += static_cast<int64_t>(c.Name().size() + c.Value().size() +
++                                        c.Domain().size() + c.Path().size() + 260);
++    }
++    std::vector<std::pair<std::string, int>> top(by_domain.begin(),
++                                                 by_domain.end());
++    std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) {
++      return a.second != b.second ? a.second > b.second : a.first < b.first;
++    });
++    if (top.size() > 15) top.resize(15);
++
++    base::ListValue dom_list;
++    for (const auto& [dom, cnt] : top) {
++      base::DictValue dd;
++      dd.Set("domain", dom);
++      dd.Set("count", cnt);
++      dom_list.Append(std::move(dd));
++    }
++    base::DictValue pd;
++    pd.Set("id", pid);
++    pd.Set("label", label);
++    pd.Set("count", static_cast<int>(cookies.size()));
++    pd.Set("domains_total", static_cast<int>(by_domain.size()));
++    pd.Set("top_domains", std::move(dom_list));
++    pd.Set("est_bytes", static_cast<double>(est_bytes));
++    cookie_parts_.Append(std::move(pd));
++
++    total_cookies_ += static_cast<int>(cookies.size());
++    cookie_est_bytes_ += est_bytes;
++
++    if (--pending_ == 0) {
++      FetchDiskStats();
++    }
++  }
++
++  void FetchDiskStats() {
++    if (!profile_) {
++      Finish({});
++      return;
++    }
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++        base::BindOnce(&CollectPreviewDiskStatsOnPool, part_meta_,
++                       profile_->GetPath(), unpacked_paths_,
++                       options_.cookies_and_storage, options_.extension_data),
++        base::BindOnce(&BackupPreviewCollector::Finish, this));
++  }
++
++  void Finish(PreviewDiskStats st) {
++    if (options_.cookies_and_storage) {
++      base::DictValue cs;
++      cs.Set("enabled", true);
++      cs.Set("cookies_total", total_cookies_);
++      cs.Set("cookies_cap", static_cast<int>(kMaxSyncCookies));
++      cs.Set("partitions", std::move(cookie_parts_));
++      cs.Set("ls_files", st.local_storage_files);
++      cs.Set("ls_bytes", static_cast<double>(st.local_storage_bytes));
++      cs.Set("ls_cap_bytes", static_cast<double>(kMaxLocalStorageRawBytes));
++      cs.Set("ls_partitions", std::move(st.local_storage_partitions));
++      result_.Set("cookies_and_storage", std::move(cs));
++    } else {
++      base::DictValue cs;
++      cs.Set("enabled", false);
++      result_.Set("cookies_and_storage", std::move(cs));
++    }
++
++    if (options_.extension_data) {
++      if (auto* ed = result_.FindDict("extension_data")) {
++        ed->Set("settings_files", st.ext_settings_files);
++        ed->Set("settings_bytes", static_cast<double>(st.ext_settings_bytes));
++        ed->Set("settings_cap_bytes", static_cast<double>(kMaxExtDataRawBytes));
++        ed->Set("settings_dirs", std::move(st.ext_settings_dirs));
++        if (auto* ul = ed->FindList("unpacked")) {
++          for (size_t i = 0; i < ul->size() && i < st.unpacked_exists.size();
++               ++i) {
++            if ((*ul)[i].is_dict()) {
++              (*ul)[i].GetDict().Set("exists", st.unpacked_exists[i]);
++            }
++          }
++        }
++      }
++    }
++
++    const int64_t ls_capped = std::min<int64_t>(
++        st.local_storage_bytes, static_cast<int64_t>(kMaxLocalStorageRawBytes));
++    const int64_t ext_capped = std::min<int64_t>(
++        st.ext_settings_bytes, static_cast<int64_t>(kMaxExtDataRawBytes));
++    const int64_t raw_total =
++        base_json_bytes_ + cookie_est_bytes_ + ls_capped + ext_capped;
++    // Account for base64 encoding inside JSON (~4/3) + AES-GCM outer base64 (~4/3).
++    const int64_t enc_est =
++        ((base_json_bytes_ + cookie_est_bytes_) * 4) / 3 +
++        ((ls_capped + ext_capped) * 16) / 9 + 1024;
++    result_.Set("estimated_raw_bytes", static_cast<double>(raw_total));
++    result_.Set("estimated_encrypted_bytes", static_cast<double>(enc_est));
++    result_.Set("cloud_limit_bytes",
++                static_cast<double>(kMaxRemoteBundleBytes));
++    std::move(done_).Run(std::move(result_));
++  }
++
++  base::WeakPtr<Profile> profile_;
++  base::DictValue result_;
++  SyncOptions options_;
++  std::vector<PartitionTarget> targets_;
++  std::map<std::string, std::string> labels_;
++  std::vector<std::tuple<std::string, std::string, base::FilePath>> part_meta_;
++  std::vector<std::string> unpacked_paths_;
++  int64_t base_json_bytes_ = 0;
++  base::ListValue cookie_parts_;
++  int total_cookies_ = 0;
++  int64_t cookie_est_bytes_ = 0;
++  size_t pending_ = 0;
++  base::OnceCallback<void(base::DictValue)> done_;
++};
++
++}  // namespace
++
++void BuildBackupPreview(Profile* profile,
++                        const SyncOptions& options,
++                        base::OnceCallback<void(base::DictValue)> done) {
++  base::DictValue out;
++  if (!profile) {
++    out.Set("ok", false);
++    std::move(done).Run(std::move(out));
++    return;
++  }
++  out.Set("ok", true);
++
++  int64_t base_bytes = 512;
++
++  // 1. Extensions (store + bundled)
++  {
++    base::DictValue sec;
++    sec.Set("enabled", options.extensions);
++    if (options.extensions) {
++      base::ListValue store_list;
++      for (const auto& e : CollectWebstoreExtensions(profile)) {
++        base::DictValue d;
++        d.Set("id", e.id);
++        d.Set("name", e.name);
++        d.Set("version", e.version);
++        d.Set("enabled", e.enabled);
++        d.Set("pinned", e.pinned);
++        store_list.Append(std::move(d));
++        base_bytes += 220;
++      }
++      base::ListValue bundled = CollectBundledExtensionStates(profile);
++      base_bytes += static_cast<int64_t>(bundled.size()) * 140;
++      sec.Set("store_count", static_cast<int>(store_list.size()));
++      sec.Set("bundled_count", static_cast<int>(bundled.size()));
++      sec.Set("store", std::move(store_list));
++      sec.Set("bundled", std::move(bundled));
++    }
++    out.Set("extensions", std::move(sec));
++  }
++
++  // 2. Bookmarks
++  {
++    base::DictValue sec;
++    sec.Set("enabled", options.bookmarks);
++    if (options.bookmarks) {
++      int total = 0;
++      bool truncated = false;
++      base::ListValue sample;
++      if (auto* bm = BookmarkModelFactory::GetForBrowserContext(profile);
++          bm && bm->loaded()) {
++        CollectBookmarksPreview(bm->bookmark_bar_node(), "Thanh dấu trang",
++                                &total, &sample, &truncated);
++        CollectBookmarksPreview(bm->other_node(), "Dấu trang khác", &total,
++                                &sample, &truncated);
++      }
++      base_bytes += static_cast<int64_t>(total) * 140;
++      sec.Set("count", total);
++      sec.Set("truncated", truncated);
++      sec.Set("items", std::move(sample));
++    }
++    out.Set("bookmarks", std::move(sec));
++  }
++
++  // 3. Settings & Theme
++  {
++    base::DictValue sec;
++    const bool en = options.settings || options.theme_and_home;
++    sec.Set("enabled", en);
++    if (en) {
++      base::ListValue pref_labels;
++      if (options.settings && profile->GetPrefs()) {
++        PrefService* prefs = profile->GetPrefs();
++        for (const char* key : kPrefAllowlist) {
++          if (const PrefService::Preference* p = prefs->FindPreference(key);
++              p && !p->IsDefaultValue()) {
++            pref_labels.Append(FriendlyPrefLabel(key));
++            base_bytes += 80;
++          }
++        }
++      }
++      const M5Config cfg = GetM5Config(profile->GetPath());
++      sec.Set("theme", cfg.theme);
++      sec.Set("shield_enabled", cfg.shield_enabled);
++      sec.Set("shortcuts_count", static_cast<int>(cfg.shortcuts.size()));
++      sec.Set("whitelist_count",
++              static_cast<int>(cfg.shield_whitelist.size()));
++      sec.Set("blocked_count",
++              static_cast<int>(cfg.custom_blocked_domains.size()));
++      sec.Set("pref_labels", std::move(pref_labels));
++      base_bytes +=
++          1200 + static_cast<int64_t>(cfg.shortcuts.size()) * 180 +
++          static_cast<int64_t>(cfg.shield_whitelist.size() +
++                               cfg.custom_blocked_domains.size()) *
++              40;
++    }
++    out.Set("settings", std::move(sec));
++  }
++
++  // 4. Sessions, Rules & Proxy (NO proxy passwords/usernames!)
++  std::map<std::string, std::string> labels;
++  labels["default"] = "Phiên chính";
++  const auto all_containers = GetContainers(profile->GetPath());
++  for (const auto& c : all_containers) {
++    labels[c.id] = (c.icon.empty() ? "" : c.icon + " ") + c.name;
++  }
++  {
++    base::DictValue sec;
++    sec.Set("enabled", options.sessions_and_rules);
++    if (options.sessions_and_rules) {
++      base::ListValue s_list;
++      int proxy_count = 0;
++      for (const auto& c : all_containers) {
++        base::DictValue d;
++        d.Set("id", c.id);
++        d.Set("name", c.name);
++        d.Set("icon", c.icon);
++        d.Set("in_memory", c.in_memory);
++        const bool has_px = !c.proxy_server.empty();
++        d.Set("has_proxy", has_px);
++        if (has_px) proxy_count++;
++        s_list.Append(std::move(d));
++        base_bytes += 260;
++      }
++      const auto rules = GetRules(profile->GetPath());
++      base::ListValue r_list;
++      for (const auto& r : rules) {
++        base::DictValue d;
++        d.Set("pattern", r.pattern);
++        d.Set("action", r.action);
++        d.Set("container_id", r.container_id);
++        r_list.Append(std::move(d));
++        base_bytes += 120;
++      }
++      int wf_count = 0;
++      int global_proxies = 0;
++      std::string raw_c;
++      if (base::ReadFileToString(
++              profile->GetPath().AppendASCII(kContainersFileName), &raw_c)) {
++        if (auto parsed = base::JSONReader::ReadDict(
++                raw_c, base::JSON_PARSE_CHROMIUM_EXTENSIONS)) {
++          if (const auto* wfs = parsed->FindList("workflows")) {
++            wf_count = static_cast<int>(wfs->size());
++            base_bytes += static_cast<int64_t>(wf_count) * 400;
++          }
++          if (const auto* pp = parsed->FindDict("proxy_policy")) {
++            if (const auto* pl = pp->FindList("proxy_list")) {
++              global_proxies = static_cast<int>(pl->size());
++              base_bytes += static_cast<int64_t>(global_proxies) * 160;
++            }
++          }
++        }
++      }
++      sec.Set("sessions_count", static_cast<int>(s_list.size()));
++      sec.Set("rules_count", static_cast<int>(r_list.size()));
++      sec.Set("workflows_count", wf_count);
++      sec.Set("proxy_count", global_proxies + proxy_count);
++      sec.Set("sessions", std::move(s_list));
++      sec.Set("rules", std::move(r_list));
++    }
++    out.Set("sessions", std::move(sec));
++  }
++
++  // 5. Sidebar
++  {
++    base::DictValue sec;
++    sec.Set("enabled", options.sidebar);
++    if (options.sidebar) {
++      const SidebarConfig sb = GetSidebarConfig(profile->GetPath());
++      base::ListValue sites;
++      for (const auto& s : sb.sites) {
++        base::DictValue d;
++        d.Set("title", s.title);
++        d.Set("url", s.url);
++        d.Set("desktop_ua", s.desktop_ua);
++        sites.Append(std::move(d));
++        base_bytes += 140;
++      }
++      sec.Set("sidebar_enabled", sb.enabled);
++      sec.Set("count", static_cast<int>(sites.size()));
++      sec.Set("sites", std::move(sites));
++    }
++    out.Set("sidebar", std::move(sec));
++  }
++
++  // 6. Extension data & unpacked dev extensions (metadata + path list)
++  std::vector<std::string> unpacked_paths;
++  {
++    base::DictValue sec;
++    sec.Set("enabled", options.extension_data);
++    if (options.extension_data) {
++      base::ListValue unpacked = CollectUnpackedExtensions(profile);
++      for (const auto& v : unpacked) {
++        if (const auto* d = v.GetIfDict()) {
++          if (const auto* p = d->FindString("path")) {
++            unpacked_paths.push_back(*p);
++          }
++        }
++        base_bytes += 180;
++      }
++      sec.Set("unpacked_count", static_cast<int>(unpacked.size()));
++      sec.Set("unpacked", std::move(unpacked));
++    }
++    out.Set("extension_data", std::move(sec));
++  }
++
++  auto targets = options.cookies_and_storage
++                     ? CollectPartitionTargets(profile)
++                     : std::vector<PartitionTarget>();
++  auto collector = base::MakeRefCounted<BackupPreviewCollector>(
++      profile->GetWeakPtr(), std::move(out), options, std::move(targets),
++      std::move(labels), std::move(unpacked_paths), base_bytes,
++      std::move(done));
++  collector->Start();
++}
++
+ }  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/sync_manager.h b/chrome/browser/crb_containers/sync_manager.h
+index 6e9efc9d89..474f2f767f 100644
+--- a/chrome/browser/crb_containers/sync_manager.h
++++ b/chrome/browser/crb_containers/sync_manager.h
+@@ -11,6 +11,7 @@
+ 
+ #include "base/files/file_path.h"
+ #include "base/functional/callback.h"
++#include "base/values.h"
+ 
+ class Profile;
+ 
+@@ -164,6 +165,13 @@ void ApplySealedBundleString(
+     base::RepeatingCallback<void(const std::string&)> progress,
+     base::OnceCallback<void(SyncSummary)> done);
+ 
++// Builds a secret-free summary dictionary describing exactly what data will be
++// included in a backup for |options|. Never exposes cookie values, proxy
++// passwords, tokens, or passphrases.
++void BuildBackupPreview(Profile* profile,
++                        const SyncOptions& options,
++                        base::OnceCallback<void(base::DictValue)> done);
++
+ }  // namespace crb_containers
+ 
+ #endif  // CHROME_BROWSER_CRB_CONTAINERS_SYNC_MANAGER_H_
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index 9ca2e9ff36..2678781de2 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -253,6 +253,42 @@ input[type="text"]:focus, input[type="password"]:focus { border-color: var(--acc
+ .badges { display: flex; gap: 4px; flex-shrink: 0; }
+ .empty { text-align: center; color: var(--muted); font-size: 12.5px; padding: 18px 10px; }
+ .hidden { display: none !important; }
++.card-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 11px; }
++.card-head-row h2 { margin: 0; }
++.btn-xs { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 7px; flex: 0 0 auto; min-width: auto; gap: 5px; }
++.btn-xs svg { width: 13px; height: 13px; }
++.modal-backdrop { position: fixed; inset: 0; z-index: 999; background: rgba(7, 12, 24, 0.56); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 18px; }
++.modal { width: 100%; max-width: 720px; max-height: 86vh; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35); display: flex; flex-direction: column; overflow: hidden; }
++.modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); background: var(--surface-subtle); flex-shrink: 0; }
++.modal-title { font-size: 15px; font-weight: 700; margin: 0; }
++.modal-sub { font-size: 12px; color: var(--muted); margin: 2px 0 0; }
++.modal-close { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 18px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
++.modal-close:hover { border-color: var(--accent); color: var(--accent); }
++.modal-body { padding: 14px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1 1 auto; }
++.modal-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--border); background: var(--surface-subtle); flex-shrink: 0; }
++.pv-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; flex-shrink: 0; }
++@media (max-width: 560px) { .pv-kpis { grid-template-columns: 1fr; } }
++.pv-kpi { background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; }
++.pv-kpi b { display: block; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); }
++.pv-kpi span { font-size: 11.5px; color: var(--muted); }
++.pv-bar { height: 6px; border-radius: 999px; background: var(--surface-subtle); border: 1px solid var(--border); overflow: hidden; flex-shrink: 0; }
++.pv-bar > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #0284c7, #1d4ed8); border-radius: 999px; transition: width 0.25s ease; }
++.pv-bar.warn > i { background: linear-gradient(90deg, #d97706, #f59e0b); }
++.pv-bar.over > i { background: linear-gradient(90deg, #b91c1c, #ef4444); }
++.pv-sec { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; flex-shrink: 0; }
++.pv-sec summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: var(--surface-subtle); font-weight: 600; font-size: 12.5px; user-select: none; min-height: 40px; }
++.pv-sec summary::-webkit-details-marker { display: none; }
++.pv-sec summary .pv-sum-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
++.pv-sec-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; border-top: 1px solid var(--border); }
++.pv-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 9px; border-radius: 7px; background: var(--surface-subtle); font-size: 12px; flex-shrink: 0; }
++.pv-row-main { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
++.pv-row-sub { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
++.pv-chips { display: flex; flex-wrap: wrap; gap: 5px; }
++.pv-chip { padding: 3px 8px; border-radius: 999px; font-size: 11.5px; background: var(--surface-subtle); border: 1px solid var(--border); color: var(--text-2); }
++.pv-note { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
++.pv-note.warn { color: #b45309; }
++@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .pv-note.warn { color: #fbbf24; } }
++:root[data-theme="dark"] .pv-note.warn { color: #fbbf24; }
+ 
+ body {
+   background-image:
+@@ -424,7 +460,10 @@ body {
+ 
+   <div class="grid">
+     <section class="card accent-blue" style="margin-bottom:0;">
+-      <h2>Dữ liệu được đồng bộ</h2>
++      <div class="card-head-row">
++        <h2>Dữ liệu được đồng bộ</h2>
++        <button type="button" class="btn ghost btn-xs" id="btn-preview-backup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>Xem chi tiết</button>
++      </div>
+       <div class="opts">
+         <label class="opt"><input type="checkbox" id="opt-ext" checked /> Tiện ích mở rộng</label>
+         <label class="opt"><input type="checkbox" id="opt-bm" checked /> Dấu trang</label>
+@@ -442,6 +481,29 @@ body {
+     </section>
+   </div>
+ </div>
++
++<div id="backup-preview-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pv-title">
++  <div class="modal">
++    <div class="modal-head">
++      <div>
++        <h3 class="modal-title" id="pv-title">Chi tiết dữ liệu sẽ sao lưu</h3>
++        <p class="modal-sub">Chỉ hiển thị thống kê &amp; danh sách mục — không hiển thị mật khẩu hay giá trị cookie.</p>
++      </div>
++      <button type="button" class="modal-close" id="btn-pv-close" aria-label="Đóng">&times;</button>
++    </div>
++    <div class="modal-body" id="pv-body">
++      <div class="empty">Đang tổng hợp dữ liệu...</div>
++    </div>
++    <div class="modal-foot">
++      <span class="pv-note" id="pv-foot-note">Tính theo các mục đang tích chọn bên ngoài.</span>
++      <div style="display:flex;gap:8px;">
++        <button type="button" class="btn ghost" id="btn-pv-close-2" style="height:32px;">Đóng</button>
++        <button type="button" class="btn indigo hidden" id="btn-pv-backup-now" style="height:32px;flex:0 0 auto;min-width:auto;">Sao lưu ngay</button>
++      </div>
++    </div>
++  </div>
++</div>
++
+ <script>
+ const send = (action, payload = {}) => chrome.send("crbSyncAction", [action, JSON.stringify(payload)]);
+ let activeProvider = "none";
+@@ -740,6 +802,220 @@ document.getElementById("btn-signout").onclick = () => {
+   setBusy(true);
+   send("signout", {});
+ };
++
++function fmtBytes(n) {
++  const b = Math.max(0, Number(n) || 0);
++  if (b < 1024) return b + " B";
++  if (b < 1024 * 1024) return (b / 1024).toFixed(1) + " KB";
++  return (b / (1024 * 1024)).toFixed(2) + " MB";
++}
++function el(tag, cls, text) {
++  const node = document.createElement(tag);
++  if (cls) node.className = cls;
++  if (text !== undefined && text !== null) node.textContent = text;
++  return node;
++}
++function makePreviewSec(title, enabled, badgeText, openByDefault, buildBody) {
++  const d = document.createElement("details");
++  d.className = "pv-sec";
++  if (enabled && openByDefault) d.open = true;
++  const s = document.createElement("summary");
++  s.appendChild(el("span", "", title));
++  const r = el("span", "pv-sum-right");
++  if (badgeText) r.appendChild(el("span", "badge", badgeText));
++  r.appendChild(el("span", "badge " + (enabled ? "on" : "off"), enabled ? "Sẽ sao lưu" : "Bỏ qua"));
++  s.appendChild(r);
++  d.appendChild(s);
++  if (enabled) {
++    const body = el("div", "pv-sec-body");
++    buildBody(body);
++    if (!body.childNodes.length) body.appendChild(el("div", "pv-note", "Chưa có dữ liệu trong mục này."));
++    d.appendChild(body);
++  }
++  return d;
++}
++function makePvRow(mainText, subText, badgeText, badgeCls) {
++  const row = el("div", "pv-row");
++  const left = el("div", "", "");
++  left.style.minWidth = "0";
++  left.appendChild(el("div", "pv-row-main", mainText));
++  if (subText) left.appendChild(el("div", "pv-row-sub", subText));
++  row.appendChild(left);
++  if (badgeText) row.appendChild(el("span", "badge " + (badgeCls || ""), badgeText));
++  return row;
++}
++function closePreviewModal() {
++  document.getElementById("backup-preview-modal").classList.add("hidden");
++}
++document.getElementById("btn-preview-backup").onclick = () => {
++  const modal = document.getElementById("backup-preview-modal");
++  const body = document.getElementById("pv-body");
++  body.innerHTML = "";
++  body.appendChild(el("div", "empty", "Đang tổng hợp dữ liệu..."));
++  const backupBtn = document.getElementById("btn-pv-backup-now");
++  if (activeProvider && activeProvider !== "none") backupBtn.classList.remove("hidden");
++  else backupBtn.classList.add("hidden");
++  modal.classList.remove("hidden");
++  send("preview_backup", { options: readOpts() });
++};
++document.getElementById("btn-pv-close").onclick = closePreviewModal;
++document.getElementById("btn-pv-close-2").onclick = closePreviewModal;
++document.getElementById("backup-preview-modal").addEventListener("click", (ev) => {
++  if (ev.target.id === "backup-preview-modal") closePreviewModal();
++});
++document.addEventListener("keydown", (ev) => {
++  if (ev.key === "Escape") closePreviewModal();
++});
++document.getElementById("btn-pv-backup-now").onclick = () => {
++  closePreviewModal();
++  document.getElementById("btn-push").click();
++};
++window.crbReceiveBackupPreview = (p) => {
++  const body = document.getElementById("pv-body");
++  body.innerHTML = "";
++  if (!p || !p.ok) {
++    body.appendChild(el("div", "empty", "Không thể đọc thông tin sao lưu lúc này."));
++    return;
++  }
++  const ex = p.extensions || {};
++  const bm = p.bookmarks || {};
++  const st = p.settings || {};
++  const ss = p.sessions || {};
++  const sb = p.sidebar || {};
++  const cs = p.cookies_and_storage || {};
++  const ed = p.extension_data || {};
++
++  const enabledSections = [ex, bm, st, ss, sb, cs, ed].filter(x => x.enabled).length;
++  const encBytes = Number(p.estimated_encrypted_bytes) || 0;
++  const limitBytes = Number(p.cloud_limit_bytes) || (32 * 1024 * 1024);
++  const pct = Math.min(100, Math.round((encBytes / limitBytes) * 100));
++
++  const kpis = el("div", "pv-kpis");
++  const k1 = el("div", "pv-kpi"); k1.append(el("b", "", enabledSections + "/7"), el("span", "", "Nhóm dữ liệu đang chọn"));
++  const k2 = el("div", "pv-kpi"); k2.append(el("b", "", "~" + fmtBytes(encBytes)), el("span", "", "Ước tính sau mã hóa"));
++  const k3 = el("div", "pv-kpi"); k3.append(el("b", "", pct + "% / " + fmtBytes(limitBytes)), el("span", "", "Dung lượng gói đám mây"));
++  kpis.append(k1, k2, k3);
++  body.appendChild(kpis);
++
++  const bar = el("div", "pv-bar" + (pct >= 95 ? " over" : (pct >= 70 ? " warn" : "")));
++  const fill = document.createElement("i");
++  fill.style.width = Math.max(2, pct) + "%";
++  bar.appendChild(fill);
++  body.appendChild(bar);
++
++  if (encBytes > limitBytes) {
++    body.appendChild(el("div", "pv-note warn", "Gói ước tính vượt giới hạn 32 MB của tài khoản đám mây. Hãy cân nhắc bỏ chọn bớt Cookie hoặc dữ liệu tiện ích."));
++  }
++
++  // 1. Extensions
++  body.appendChild(makePreviewSec("Tiện ích mở rộng", !!ex.enabled,
++    ex.enabled ? ((ex.store_count || 0) + " cửa hàng · " + (ex.bundled_count || 0) + " tích hợp") : "",
++    true, (b) => {
++      for (const e of (ex.store || [])) {
++        b.appendChild(makePvRow(e.name || e.id, "v" + (e.version || "?") + (e.pinned ? " · Đã ghim" : ""),
++          e.enabled ? "Đang bật" : "Đang tắt", e.enabled ? "on" : "off"));
++      }
++      for (const e of (ex.bundled || [])) {
++        b.appendChild(makePvRow((e.name || e.id) + " (tích hợp)", e.pinned ? "Đã ghim" : "",
++          e.enabled ? "Đang bật" : "Đang tắt", e.enabled ? "on" : "off"));
++      }
++    }));
++
++  // 2. Bookmarks
++  body.appendChild(makePreviewSec("Dấu trang", !!bm.enabled,
++    bm.enabled ? ((bm.count || 0) + " mục") : "", false, (b) => {
++      for (const item of (bm.items || [])) {
++        b.appendChild(makePvRow(item.title || item.url, (item.folder ? item.folder + " · " : "") + item.url));
++      }
++      if (bm.truncated) b.appendChild(el("div", "pv-note", "Chỉ hiển thị 150 mục đầu tiên; khi sao lưu vẫn lấy đủ toàn bộ " + bm.count + " dấu trang."));
++    }));
++
++  // 3. Settings & Privacy
++  body.appendChild(makePreviewSec("Cài đặt & Quyền riêng tư", !!st.enabled,
++    st.enabled ? ("Giao diện: " + (st.theme || "auto")) : "", false, (b) => {
++      const chips = el("div", "pv-chips");
++      chips.appendChild(el("span", "pv-chip", "Khiên riêng tư: " + (st.shield_enabled ? "Bật" : "Tắt")));
++      chips.appendChild(el("span", "pv-chip", (st.shortcuts_count || 0) + " lối tắt trang chủ"));
++      chips.appendChild(el("span", "pv-chip", (st.whitelist_count || 0) + " ngoại lệ"));
++      chips.appendChild(el("span", "pv-chip", (st.blocked_count || 0) + " tên miền chặn riêng"));
++      b.appendChild(chips);
++      if ((st.pref_labels || []).length) {
++        const pc = el("div", "pv-chips");
++        for (const lbl of st.pref_labels) pc.appendChild(el("span", "pv-chip", lbl));
++        b.appendChild(pc);
++      }
++    }));
++
++  // 4. Sessions, Rules & Proxy
++  body.appendChild(makePreviewSec("Phiên, Quy tắc & Proxy", !!ss.enabled,
++    ss.enabled ? ((ss.sessions_count || 0) + " phiên · " + (ss.rules_count || 0) + " quy tắc") : "",
++    false, (b) => {
++      const chips = el("div", "pv-chips");
++      chips.appendChild(el("span", "pv-chip", (ss.workflows_count || 0) + " kịch bản"));
++      chips.appendChild(el("span", "pv-chip", (ss.proxy_count || 0) + " cấu hình proxy"));
++      b.appendChild(chips);
++      for (const s of (ss.sessions || [])) {
++        b.appendChild(makePvRow((s.icon ? s.icon + " " : "") + s.name,
++          s.in_memory ? "Phiên tạm" : "Phiên lâu dài",
++          s.has_proxy ? "Có proxy" : "Mạng gốc", s.has_proxy ? "on" : ""));
++      }
++      for (const r of (ss.rules || [])) {
++        b.appendChild(makePvRow(r.pattern, r.action === "ask" ? "Luôn hỏi phiên" : "Tự mở vào phiên"));
++      }
++    }));
++
++  // 5. Sidebar
++  body.appendChild(makePreviewSec("Thanh bên phải", !!sb.enabled,
++    sb.enabled ? ((sb.count || 0) + " trang web") : "", false, (b) => {
++      for (const s of (sb.sites || [])) {
++        b.appendChild(makePvRow(s.title || s.url, s.url, s.desktop_ua ? "Máy tính" : "Di động"));
++      }
++    }));
++
++  // 6. Cookies & Local Storage
++  body.appendChild(makePreviewSec("Cookie & Local Storage (theo phiên)", !!cs.enabled,
++    cs.enabled ? ((cs.cookies_total || 0) + " cookie · " + fmtBytes(cs.ls_bytes || 0)) : "",
++    true, (b) => {
++      for (const part of (cs.partitions || [])) {
++        b.appendChild(makePvRow(part.label || part.id,
++          (part.domains_total || 0) + " tên miền",
++          (part.count || 0) + " cookie", "on"));
++        if ((part.top_domains || []).length) {
++          const dc = el("div", "pv-chips");
++          for (const d of part.top_domains) dc.appendChild(el("span", "pv-chip", d.domain + " (" + d.count + ")"));
++          b.appendChild(dc);
++        }
++      }
++      if ((cs.ls_files || 0) > 0) {
++        const capped = (cs.ls_bytes || 0) > (cs.ls_cap_bytes || (8 * 1024 * 1024));
++        b.appendChild(makePvRow("Lưu trữ trang (Local Storage)",
++          (cs.ls_files || 0) + " tệp" + (capped ? " · vượt ngưỡng 8 MB sẽ tự cắt bớt" : ""),
++          fmtBytes(cs.ls_bytes || 0), capped ? "off" : ""));
++      }
++      if ((cs.cookies_total || 0) > (cs.cookies_cap || 12000)) {
++        b.appendChild(el("div", "pv-note warn", "Tổng số cookie vượt ngưỡng " + (cs.cookies_cap || 12000) + "; gói sao lưu sẽ giữ tối đa " + (cs.cookies_cap || 12000) + " cookie."));
++      }
++    }));
++
++  // 7. Extension data & unpacked developer extensions
++  body.appendChild(makePreviewSec("Dữ liệu & tiện ích nhà phát triển", !!ed.enabled,
++    ed.enabled ? ((ed.unpacked_count || 0) + " nhà phát triển · " + fmtBytes(ed.settings_bytes || 0)) : "",
++    true, (b) => {
++      for (const u of (ed.unpacked || [])) {
++        b.appendChild(makePvRow(u.name || u.id, u.path || "",
++          u.exists === false ? "Thiếu thư mục" : (u.enabled ? "Đang bật" : "Đang tắt"),
++          u.exists === false ? "off" : (u.enabled ? "on" : "")));
++      }
++      for (const dir of (ed.settings_dirs || [])) {
++        if ((dir.files || 0) === 0 && (dir.bytes || 0) === 0) continue;
++        b.appendChild(makePvRow(dir.name, (dir.files || 0) + " tệp", fmtBytes(dir.bytes || 0)));
++      }
++      const capped = (ed.settings_bytes || 0) > (ed.settings_cap_bytes || (10 * 1024 * 1024));
++      if (capped) {
++        b.appendChild(el("div", "pv-note warn", "Dữ liệu tiện ích vượt ngưỡng 10 MB; gói sao lưu sẽ giữ tối đa 10 MB."));
++      }
++    }));
++};
+ send("get_state");
+ </script>
+ <script src="i18n.js"></script>
+@@ -966,6 +1242,12 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+     OnDone("gh_signin", std::move(s));
+   }
+ 
++  void OnBackupPreviewReady(base::DictValue preview) {
++    if (!IsJavascriptAllowed()) return;
++    CallJavascriptFunction("window.crbReceiveBackupPreview",
++                           base::Value(std::move(preview)));
++  }
++
+   void OnSignOutDone() {
+     SyncSummary s;
+     s.ok = true;
+@@ -995,6 +1277,13 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+       PushState();
+       return;
+     }
++    if (action == "preview_backup") {
++      BuildBackupPreview(
++          profile, ParseOptions(p.FindDict("options")),
++          base::BindOnce(&SyncMessageHandler::OnBackupPreviewReady,
++                         weak_factory_.GetWeakPtr()));
++      return;
++    }
+     if (action == "gd_signin") {
+       const std::string pw =
+           p.FindString("passphrase") ? *p.FindString("passphrase") : "";
+-- 
+2.55.0.windows.3
+
