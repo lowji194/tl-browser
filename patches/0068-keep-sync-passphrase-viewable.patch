@@ -1,0 +1,175 @@
+From 44c97d5f42b45de1957295e4f2f3886d94d7fc80 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 14:17:56 +0700
+Subject: [PATCH] tl: keep saved sync passphrase populated in chrome://tl-sync
+ so Show can reveal it anytime
+
+---
+ chrome/browser/crb_containers/crb_i18n.h      |  1 +
+ .../crb_containers/github_gist_sync.cc        |  8 ++++++
+ .../browser/crb_containers/github_gist_sync.h |  3 +++
+ .../crb_containers/google_drive_sync.cc       |  8 ++++++
+ .../crb_containers/google_drive_sync.h        |  3 +++
+ chrome/browser/crb_containers/sync_ui.cc      | 27 ++++++++++++++++---
+ 6 files changed, 46 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/crb_i18n.h b/chrome/browser/crb_containers/crb_i18n.h
+index b825e97d94..e4f3a1e485 100644
+--- a/chrome/browser/crb_containers/crb_i18n.h
++++ b/chrome/browser/crb_containers/crb_i18n.h
+@@ -339,6 +339,7 @@ inline constexpr char kCrbEnI18nJs[] = R"JS(
+     "Nhập mật khẩu (tối thiểu 6 ký tự)": "Enter passphrase (min 6 characters)",
+     "Mật khẩu bảo vệ dữ liệu": "Encryption passphrase",
+     "Đã lưu mật khẩu (nhập mới để đổi)": "Passphrase saved (enter new to change)",
++    "Đã lưu mật khẩu — bấm Hiện để xem lại bất cứ lúc nào.": "Passphrase saved — click Show to view it anytime.",
+     "Đã lưu mật khẩu — sẵn sàng tự đồng bộ mỗi ngày.": "Passphrase saved — ready for daily auto-sync.",
+     "Nhập mật khẩu để bảo vệ dữ liệu đồng bộ.": "Enter a passphrase to protect your sync data.",
+     "2. Chọn tài khoản đồng bộ": "2. Choose sync account",
+diff --git a/chrome/browser/crb_containers/github_gist_sync.cc b/chrome/browser/crb_containers/github_gist_sync.cc
+index 309b0431d7..cf5f2c4b38 100644
+--- a/chrome/browser/crb_containers/github_gist_sync.cc
++++ b/chrome/browser/crb_containers/github_gist_sync.cc
+@@ -995,6 +995,14 @@ GitHubSyncConfig GetGitHubSyncConfig(const base::FilePath& profile_path) {
+   return c;
+ }
+ 
++std::string GetSavedGitHubPassphrase(const base::FilePath& profile_path) {
++  const base::DictValue d = LoadRawGh(profile_path);
++  if (const auto* pp = d.FindString("passphrase_dpapi"); pp && !pp->empty()) {
++    return DecryptSecretDpapi(*pp);
++  }
++  return std::string();
++}
++
+ void ConnectGitHubWithToken(
+     Profile* profile,
+     const std::string& raw_token,
+diff --git a/chrome/browser/crb_containers/github_gist_sync.h b/chrome/browser/crb_containers/github_gist_sync.h
+index 51679d2bd7..0ef2ebbc4e 100644
+--- a/chrome/browser/crb_containers/github_gist_sync.h
++++ b/chrome/browser/crb_containers/github_gist_sync.h
+@@ -35,6 +35,9 @@ struct GitHubSyncConfig {
+ 
+ GitHubSyncConfig GetGitHubSyncConfig(const base::FilePath& profile_path);
+ 
++// Returns the DPAPI-decrypted saved sync passphrase for UI reveal, or empty.
++std::string GetSavedGitHubPassphrase(const base::FilePath& profile_path);
++
+ // Validates token via GET /user, fetches real GitHub name + avatar image,
+ // saves DPAPI-encrypted token, and caches avatar into crb_github_avatar.img.
+ void ConnectGitHubWithToken(
+diff --git a/chrome/browser/crb_containers/google_drive_sync.cc b/chrome/browser/crb_containers/google_drive_sync.cc
+index c609136c9e..cf6a206a3f 100644
+--- a/chrome/browser/crb_containers/google_drive_sync.cc
++++ b/chrome/browser/crb_containers/google_drive_sync.cc
+@@ -1146,6 +1146,14 @@ void RunAutoGDriveSyncNow(base::WeakPtr<Profile> profile_weak) {
+ 
+ }  // namespace
+ 
++std::string GetSavedGoogleDrivePassphrase(const base::FilePath& profile_path) {
++  const base::DictValue d = LoadRawGDrive(profile_path);
++  if (const auto* pp = d.FindString("passphrase_dpapi"); pp && !pp->empty()) {
++    return DecryptSecretDpapi(*pp);
++  }
++  return std::string();
++}
++
+ bool SaveGoogleDriveOAuthConfig(const base::FilePath& profile_path,
+                                 const std::string& client_id,
+                                 const std::string& client_secret,
+diff --git a/chrome/browser/crb_containers/google_drive_sync.h b/chrome/browser/crb_containers/google_drive_sync.h
+index 0fcfcb31ba..06c87d6696 100644
+--- a/chrome/browser/crb_containers/google_drive_sync.h
++++ b/chrome/browser/crb_containers/google_drive_sync.h
+@@ -17,6 +17,9 @@ class Profile;
+ 
+ namespace crb_containers {
+ 
++// Returns the DPAPI-decrypted saved sync passphrase for UI reveal, or empty.
++std::string GetSavedGoogleDrivePassphrase(const base::FilePath& profile_path);
++
+ // Saves optional Desktop OAuth Client ID/Secret override (stored with DPAPI)
+ // and Google Drive auto-sync preferences.
+ bool SaveGoogleDriveOAuthConfig(const base::FilePath& profile_path,
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index cc5e23df8a..ea1395a555 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -497,7 +497,15 @@ window.crbReceiveSyncState = (s) => {
+     }
+     const passIp = document.getElementById("sync-pass");
+     const passHint = document.getElementById("pass-hint");
+-    if (a.has_saved_passphrase) {
++    if (a.saved_passphrase) {
++      if (!passIp.dataset.dirty || document.activeElement !== passIp) {
++        passIp.value = a.saved_passphrase;
++        passIp.dataset.dirty = "";
++      }
++      passIp.placeholder = "Nhập mật khẩu (tối thiểu 6 ký tự)";
++      passHint.textContent = "Đã lưu mật khẩu — bấm Hiện để xem lại bất cứ lúc nào.";
++      passHint.style.color = "var(--ok)";
++    } else if (a.has_saved_passphrase) {
+       passIp.placeholder = "Đã lưu mật khẩu (nhập mới để đổi)";
+       passHint.textContent = "Đã lưu mật khẩu — sẵn sàng tự đồng bộ mỗi ngày.";
+       passHint.style.color = "var(--ok)";
+@@ -592,10 +600,8 @@ window.crbSyncDone = (r) => {
+   } else if (op === "signout") {
+     showBox("login-status", "Đã đăng xuất tài khoản đồng bộ.", "");
+   } else if (op === "save_pass") {
+-    document.getElementById("sync-pass").value = "";
+     showBox("sync-status", "Đã lưu mật khẩu mã hóa trên máy này.", "ok");
+   } else if (op === "push") {
+-    document.getElementById("sync-pass").value = "";
+     showBox("sync-status",
+             "Đã sao lưu: " + r.extensions_total + " tiện ích, " +
+             r.bookmarks_imported + " dấu trang, " + r.sessions_count + " phiên, " +
+@@ -668,6 +674,9 @@ document.getElementById("btn-gh-cancel").onclick = () => {
+   setBusy(false);
+   showBox("login-status", "Đã hủy đăng nhập GitHub.", "");
+ };
++document.getElementById("sync-pass").addEventListener("input", () => {
++  document.getElementById("sync-pass").dataset.dirty = "1";
++});
+ document.getElementById("btn-eye").onclick = () => {
+   const ip = document.getElementById("sync-pass");
+   const isPw = ip.type === "password";
+@@ -675,11 +684,13 @@ document.getElementById("btn-eye").onclick = () => {
+   document.getElementById("btn-eye").lastChild.textContent = isPw ? "Ẩn" : "Hiện";
+ };
+ document.getElementById("btn-save-pass").onclick = () => {
+-  const pw = document.getElementById("sync-pass").value;
++  const ip = document.getElementById("sync-pass");
++  const pw = ip.value;
+   if (pw.length < 6) {
+     showBox("sync-status", "Vui lòng nhập mật khẩu mã hóa (tối thiểu 6 ký tự).", "err");
+     return;
+   }
++  ip.dataset.dirty = "";
+   setBusy(true);
+   send("save_pass", { passphrase: pw });
+ };
+@@ -825,6 +836,10 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+       a.Set("auto_sync_enabled", g.auto_sync_enabled);
+       a.Set("include_proxy_passwords", g.include_proxy_passwords);
+       a.Set("has_saved_passphrase", g.has_saved_passphrase);
++      if (g.has_saved_passphrase) {
++        a.Set("saved_passphrase",
++              GetSavedGoogleDrivePassphrase(profile->GetPath()));
++      }
+       a.Set("last_sync_status", g.last_sync_status);
+       a.Set("last_sync_message", g.last_sync_message);
+       if (g.has_avatar_file) {
+@@ -837,6 +852,10 @@ class SyncMessageHandler : public content::WebUIMessageHandler {
+       a.Set("auto_sync_enabled", gh.auto_sync_enabled);
+       a.Set("include_proxy_passwords", gh.include_proxy_passwords);
+       a.Set("has_saved_passphrase", gh.has_saved_passphrase);
++      if (gh.has_saved_passphrase) {
++        a.Set("saved_passphrase",
++              GetSavedGitHubPassphrase(profile->GetPath()));
++      }
+       a.Set("last_sync_status", gh.last_sync_status);
+       a.Set("last_sync_message", gh.last_sync_message);
+       if (gh.has_avatar_file) {
+-- 
+2.55.0.windows.3
+
