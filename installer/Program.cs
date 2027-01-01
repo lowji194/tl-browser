@@ -81,11 +81,16 @@ internal static class Program
 
     private static string? GetArgValue(string[] args, string name)
     {
-        for (int i = 0; i < args.Length - 1; i++)
+        string prefix = name + "=";
+        for (int i = 0; i < args.Length; i++)
         {
-            if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
+            if (args[i].StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
-                return args[i + 1];
+                return args[i].Substring(prefix.Length).Trim('"');
+            }
+            if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                return args[i + 1].Trim('"');
             }
         }
         return null;
