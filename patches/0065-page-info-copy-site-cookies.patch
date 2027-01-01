@@ -1,0 +1,247 @@
+From 9ee8c7023a4ac73fa10ad1b33eb09314c81e9cd7 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 12:05:35 +0700
+Subject: [PATCH] tl: add one-click Copy cookies (header & JSON, incl.
+ HttpOnly) in Page Info cookies subpage
+
+---
+ .../page_info_cookies_content_view.cc         | 148 ++++++++++++++++++
+ .../page_info_cookies_content_view.h          |  10 ++
+ components/page_info/page_info.h              |   1 +
+ 3 files changed, 159 insertions(+)
+
+diff --git a/chrome/browser/ui/views/page_info/page_info_cookies_content_view.cc b/chrome/browser/ui/views/page_info/page_info_cookies_content_view.cc
+index c449dbf2fb..ce01a32da6 100644
+--- a/chrome/browser/ui/views/page_info/page_info_cookies_content_view.cc
++++ b/chrome/browser/ui/views/page_info/page_info_cookies_content_view.cc
+@@ -5,8 +5,13 @@
+ #include "chrome/browser/ui/views/page_info/page_info_cookies_content_view.h"
+ 
+ #include "base/check.h"
++#include "base/json/json_writer.h"
+ #include "base/metrics/histogram_functions.h"
++#include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+@@ -16,9 +21,18 @@
+ #include "components/content_settings/core/common/cookie_controls_enforcement.h"
+ #include "components/content_settings/core/common/cookie_controls_state.h"
+ #include "components/content_settings/core/common/features.h"
++#include "components/page_info/page_info.h"
+ #include "components/strings/grit/components_strings.h"
+ #include "components/strings/grit/privacy_sandbox_strings.h"
+ #include "components/vector_icons/vector_icons.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/storage_partition.h"
++#include "content/public/browser/web_contents.h"
++#include "net/cookies/canonical_cookie.h"
++#include "net/cookies/cookie_options.h"
++#include "services/network/public/mojom/cookie_manager.mojom.h"
++#include "ui/base/clipboard/clipboard_buffer.h"
++#include "ui/base/clipboard/scoped_clipboard_writer.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/ui_base_features.h"
+@@ -222,6 +236,140 @@ void PageInfoCookiesContentView::InitCookiesDialogButton() {
+       views::style::STYLE_BODY_3_MEDIUM, kColorPageInfoForeground);
+   cookies_dialog_button_->SetSubtitleTextStyleAndColor(
+       views::style::STYLE_BODY_4, kColorPageInfoSubtitleForeground);
++
++  const bool is_en =
++      g_browser_process &&
++      base::StartsWith(g_browser_process->GetApplicationLocale(), "en",
++                       base::CompareCase::INSENSITIVE_ASCII);
++
++  copy_cookies_header_button_ = cookies_buttons_container_view_->AddChildView(
++      std::make_unique<RichHoverButton>(
++          base::BindRepeating(&PageInfoCookiesContentView::CopySiteCookies,
++                              weak_factory_.GetWeakPtr(), /*as_json=*/false),
++          PageInfoViewFactory::GetImageModel(vector_icons::kContentCopyIcon),
++          is_en ? u"Copy cookies (this site)" : u"Sao chép Cookie trang này",
++          is_en ? u"Header format: name=value; ..."
++                : u"Định dạng name=value; ..."));
++  copy_cookies_header_button_->SetTitleTextStyleAndColor(
++      views::style::STYLE_BODY_3_MEDIUM, kColorPageInfoForeground);
++  copy_cookies_header_button_->SetSubtitleTextStyleAndColor(
++      views::style::STYLE_BODY_4, kColorPageInfoSubtitleForeground);
++
++  copy_cookies_json_button_ = cookies_buttons_container_view_->AddChildView(
++      std::make_unique<RichHoverButton>(
++          base::BindRepeating(&PageInfoCookiesContentView::CopySiteCookies,
++                              weak_factory_.GetWeakPtr(), /*as_json=*/true),
++          PageInfoViewFactory::GetImageModel(vector_icons::kContentCopyIcon),
++          is_en ? u"Copy cookies (JSON)" : u"Sao chép Cookie (JSON)",
++          is_en ? u"Includes HttpOnly, Secure & expiry"
++                : u"Đầy đủ thuộc tính (HttpOnly, Secure...)"));
++  copy_cookies_json_button_->SetTitleTextStyleAndColor(
++      views::style::STYLE_BODY_3_MEDIUM, kColorPageInfoForeground);
++  copy_cookies_json_button_->SetSubtitleTextStyleAndColor(
++      views::style::STYLE_BODY_4, kColorPageInfoSubtitleForeground);
++}
++
++void PageInfoCookiesContentView::CopySiteCookies(bool as_json) {
++  const bool is_en =
++      g_browser_process &&
++      base::StartsWith(g_browser_process->GetApplicationLocale(), "en",
++                       base::CompareCase::INSENSITIVE_ASCII);
++  RichHoverButton* target =
++      as_json ? copy_cookies_json_button_.get()
++              : copy_cookies_header_button_.get();
++  content::WebContents* wc = presenter_ ? presenter_->web_contents() : nullptr;
++  const GURL url = wc ? wc->GetLastCommittedURL() : GURL();
++  if (!wc || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
++    if (target) {
++      target->SetSubtitleText(is_en ? u"Not available on this page"
++                                    : u"Không khả dụng trên trang này");
++    }
++    return;
++  }
++  content::StoragePartition* sp =
++      wc->GetPrimaryMainFrame() ? wc->GetPrimaryMainFrame()->GetStoragePartition()
++                                : nullptr;
++  auto* cookie_manager = sp ? sp->GetCookieManagerForBrowserProcess() : nullptr;
++  if (!cookie_manager) {
++    return;
++  }
++  net::CookieOptions options = net::CookieOptions::MakeAllInclusive();
++  cookie_manager->GetCookieList(
++      url, options, net::CookiePartitionKeyCollection::ContainsAll(),
++      base::BindOnce(
++          [](base::WeakPtr<PageInfoCookiesContentView> view, bool as_json,
++             bool is_en,
++             const net::CookieAccessResultList& cookies,
++             const net::CookieAccessResultList& /*excluded*/) {
++            if (!view) {
++              return;
++            }
++            RichHoverButton* btn = as_json
++                                       ? view->copy_cookies_json_button_.get()
++                                       : view->copy_cookies_header_button_.get();
++            if (cookies.empty()) {
++              if (btn) {
++                btn->SetSubtitleText(is_en ? u"No cookies found for this site"
++                                           : u"Không có cookie nào");
++              }
++              return;
++            }
++            std::string out;
++            if (!as_json) {
++              for (size_t i = 0; i < cookies.size(); ++i) {
++                if (i > 0) {
++                  out += "; ";
++                }
++                out += cookies[i].cookie.Name() + "=" +
++                       cookies[i].cookie.Value();
++              }
++            } else {
++              base::ListValue list;
++              for (const auto& entry : cookies) {
++                const net::CanonicalCookie& c = entry.cookie;
++                base::DictValue d;
++                d.Set("domain", c.Domain());
++                d.Set("name", c.Name());
++                d.Set("value", c.Value());
++                d.Set("path", c.Path());
++                d.Set("secure", c.SecureAttribute());
++                d.Set("httpOnly", c.IsHttpOnly());
++                std::string ss = "unspecified";
++                switch (c.SameSite()) {
++                  case net::CookieSameSite::NO_RESTRICTION:
++                    ss = "no_restriction";
++                    break;
++                  case net::CookieSameSite::LAX_MODE:
++                    ss = "lax";
++                    break;
++                  case net::CookieSameSite::STRICT_MODE:
++                    ss = "strict";
++                    break;
++                  default:
++                    break;
++                }
++                d.Set("sameSite", ss);
++                if (c.IsPersistent()) {
++                  d.Set("expirationDate",
++                        c.ExpiryDate().InSecondsFSinceUnixEpoch());
++                }
++                list.Append(std::move(d));
++              }
++              base::JSONWriter::WriteWithOptions(
++                  list, base::JSONWriter::OPTIONS_PRETTY_PRINT, &out);
++            }
++            {
++              ui::ScopedClipboardWriter scw(ui::ClipboardBuffer::kCopyPaste);
++              scw.WriteText(base::UTF8ToUTF16(out));
++            }
++            if (btn) {
++              const std::string n = base::NumberToString(cookies.size());
++              btn->SetSubtitleText(
++                  base::UTF8ToUTF16(is_en ? ("✓ Copied " + n + " cookies")
++                                          : ("✓ Đã sao chép " + n + " cookie")));
++            }
++          },
++          weak_factory_.GetWeakPtr(), as_json, is_en));
+ }
+ 
+ void PageInfoCookiesContentView::CookiesSettingsLinkClicked(
+diff --git a/chrome/browser/ui/views/page_info/page_info_cookies_content_view.h b/chrome/browser/ui/views/page_info/page_info_cookies_content_view.h
+index a02d0c805c..fec333fa30 100644
+--- a/chrome/browser/ui/views/page_info/page_info_cookies_content_view.h
++++ b/chrome/browser/ui/views/page_info/page_info_cookies_content_view.h
+@@ -5,6 +5,7 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_PAGE_INFO_PAGE_INFO_COOKIES_CONTENT_VIEW_H_
+ #define CHROME_BROWSER_UI_VIEWS_PAGE_INFO_PAGE_INFO_COOKIES_CONTENT_VIEW_H_
+ 
++#include "base/memory/weak_ptr.h"
+ #include "chrome/browser/ui/views/controls/rich_controls_container_view.h"
+ #include "chrome/browser/ui/views/controls/rich_hover_button.h"
+ #include "components/page_info/page_info_ui.h"
+@@ -57,6 +58,11 @@ class PageInfoCookiesContentView : public views::View, public PageInfoUI {
+   // information if necessary.
+   void InitCookiesDialogButton();
+ 
++  // Copies all cookies for the current site (including HttpOnly, respecting
++  // isolated session StoragePartition) as either a Cookie header string or
++  // JSON array, and shows feedback on the corresponding button subtitle.
++  void CopySiteCookies(bool as_json);
++
+   // Sets `third_party_cookies_title_` and `third_party_cookies_description_`
+   // text using:
+   // `controls_state`: state of controls to display
+@@ -113,6 +119,8 @@ class PageInfoCookiesContentView : public views::View, public PageInfoUI {
+ 
+   // The button that opens Cookie Dialog and displays a number of allowed sites.
+   raw_ptr<RichHoverButton> cookies_dialog_button_ = nullptr;
++  raw_ptr<RichHoverButton> copy_cookies_header_button_ = nullptr;
++  raw_ptr<RichHoverButton> copy_cookies_json_button_ = nullptr;
+ 
+   // The StyledLabel that appears above |third_party_cookies_container|.
+   raw_ptr<views::StyledLabel> cookies_description_label_ = nullptr;
+@@ -150,6 +158,8 @@ class PageInfoCookiesContentView : public views::View, public PageInfoUI {
+   raw_ptr<views::ToggleButton> third_party_cookies_toggle_ = nullptr;
+   raw_ptr<views::ImageView> third_party_cookies_enforced_icon_ = nullptr;
+   raw_ptr<views::Label> third_party_cookies_toggle_subtitle_ = nullptr;
++
++  base::WeakPtrFactory<PageInfoCookiesContentView> weak_factory_{this};
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_PAGE_INFO_PAGE_INFO_COOKIES_CONTENT_VIEW_H_
+diff --git a/components/page_info/page_info.h b/components/page_info/page_info.h
+index 4972c46b29..a07e62ae94 100644
+--- a/components/page_info/page_info.h
++++ b/components/page_info/page_info.h
+@@ -295,6 +295,7 @@ class PageInfo : private content_settings::CookieControlsObserver,
+   }
+ 
+   const GURL& site_url() const { return site_url_; }
++  content::WebContents* web_contents() const { return web_contents_.get(); }
+ 
+   // For most sites, this returns a human-friendly string based on site origin,
+   // without scheme, the username and password, the path or trivial subdomains.
+-- 
+2.55.0.windows.3
+
