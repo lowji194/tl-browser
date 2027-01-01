@@ -1,0 +1,441 @@
+From bdf3ae6a0c54694a60265344a9d63e0bd4dd70c9 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Sat, 2 Jan 2027 01:22:03 +0700
+Subject: [PATCH] crb: show real public exit IP in omnibox chip and load cached
+ sync avatar/name immediately
+
+---
+ .../crb_containers/github_gist_sync.cc        |   4 +-
+ .../crb_containers/google_drive_sync.cc       |   8 +-
+ chrome/browser/crb_containers/proxy_ui.cc     |   5 +
+ .../crb_containers/session_chip_view.cc       | 199 +++++++++++++++++-
+ .../crb_containers/session_chip_view.h        |  37 +++-
+ 5 files changed, 239 insertions(+), 14 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/github_gist_sync.cc b/chrome/browser/crb_containers/github_gist_sync.cc
+index cf5f2c4b38..a4f560a024 100644
+--- a/chrome/browser/crb_containers/github_gist_sync.cc
++++ b/chrome/browser/crb_containers/github_gist_sync.cc
+@@ -924,7 +924,7 @@ void ApplyCachedGhAvatar(base::WeakPtr<Profile> profile,
+   const base::FilePath p =
+       profile->GetPath().AppendASCII(kGitHubAvatarFileName);
+   base::ThreadPool::PostTaskAndReplyWithResult(
+-      FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
++      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+       base::BindOnce(
+           [](base::FilePath fp) -> std::string {
+             std::string raw;
+@@ -1111,6 +1111,8 @@ void MaybeAutoGitHubSyncOnStartup(Profile* profile) {
+   if (!profile) return;
+   const GitHubSyncConfig cfg = GetGitHubSyncConfig(profile->GetPath());
+   if (!cfg.connected) return;
++  ApplyGhIdentityToProfile(profile, cfg.display_name, cfg.avatar_url,
++                           SkBitmap());
+   ApplyCachedGhAvatar(profile->GetWeakPtr(), cfg.display_name, cfg.avatar_url);
+   if (!cfg.has_saved_passphrase) return;
+   const base::DictValue raw = LoadRawGh(profile->GetPath());
+diff --git a/chrome/browser/crb_containers/google_drive_sync.cc b/chrome/browser/crb_containers/google_drive_sync.cc
+index cf6a206a3f..ac74071854 100644
+--- a/chrome/browser/crb_containers/google_drive_sync.cc
++++ b/chrome/browser/crb_containers/google_drive_sync.cc
+@@ -234,7 +234,7 @@ void ApplyCachedAvatarFromDisk(base::WeakPtr<Profile> profile,
+   const base::FilePath path =
+       profile->GetPath().AppendASCII(kGDriveAvatarFileName);
+   base::ThreadPool::PostTaskAndReplyWithResult(
+-      FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
++      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+       base::BindOnce(
+           [](base::FilePath p) -> std::string {
+             std::string raw;
+@@ -1309,8 +1309,10 @@ void MaybeAutoGoogleDriveSyncOnStartup(Profile* profile) {
+   if (!profile) return;
+   const GoogleDriveStatus st = GetGoogleDriveStatus(profile->GetPath());
+   if (!st.connected) return;
+-  // Always hydrate the real Gmail avatar & display name on startup so existing
+-  // signed-in profiles show their photo immediately.
++  // Always hydrate the real Gmail avatar & display name immediately on startup
++  // so existing signed-in profiles show their name/photo without delay.
++  ApplyGoogleIdentityToProfileEntry(profile, st.display_name, st.picture_url,
++                                    SkBitmap());
+   ApplyCachedAvatarFromDisk(profile->GetWeakPtr(), st.display_name,
+                             st.picture_url);
+   // Auto-sync runs ONLY on the first browser open of each local calendar day
+diff --git a/chrome/browser/crb_containers/proxy_ui.cc b/chrome/browser/crb_containers/proxy_ui.cc
+index 19cfa08a75..16c3c3d57c 100644
+--- a/chrome/browser/crb_containers/proxy_ui.cc
++++ b/chrome/browser/crb_containers/proxy_ui.cc
+@@ -26,6 +26,7 @@
+ #include "chrome/browser/crb_containers/proxy_auth_bridge.h"
+ #include "chrome/browser/crb_containers/proxy_crypto_win.h"
+ #include "chrome/browser/crb_containers/proxy_webui_assets.h"
++#include "chrome/browser/crb_containers/session_chip_view.h"
+ #include "chrome/browser/crb_containers/warp_manager.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -521,6 +522,10 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+         res.Set("ip", ip);
+         res.Set("country", country);
+         res.Set("latency_ms", static_cast<int>(ms));
++        if (Profile* profile = Profile::FromWebUI(web_ui())) {
++          SetCachedExitIpForChip(profile->GetPath(),
++                                 GetDefaultRouteKeyForChip(profile), ip);
++        }
+       }
+     }
+     if (IsJavascriptAllowed()) {
+diff --git a/chrome/browser/crb_containers/session_chip_view.cc b/chrome/browser/crb_containers/session_chip_view.cc
+index 86a85d13d3..6ad13bdb5b 100644
+--- a/chrome/browser/crb_containers/session_chip_view.cc
++++ b/chrome/browser/crb_containers/session_chip_view.cc
+@@ -5,9 +5,15 @@
+ #include "chrome/browser/crb_containers/session_chip_view.h"
+ 
+ #include <algorithm>
++#include <map>
++#include <memory>
++#include <optional>
+ #include <string>
++#include <string_view>
+ 
+ #include "base/functional/bind.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/time/time.h"
+@@ -17,6 +23,7 @@
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/container_tab_data.h"
+ #include "chrome/browser/crb_containers/sync_status.h"
++#include "chrome/browser/crb_containers/warp_manager.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_attributes_entry.h"
+ #include "chrome/browser/profiles/profile_attributes_storage.h"
+@@ -25,7 +32,14 @@
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "components/prefs/pref_service.h"
+ #include "components/proxy_config/proxy_config_pref_names.h"
++#include "content/public/browser/storage_partition.h"
++#include "content/public/browser/storage_partition_config.h"
+ #include "content/public/browser/web_contents.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/mojom/fetch_api.mojom.h"
++#include "url/gurl.h"
+ #include "ui/base/accelerators/accelerator.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/models/image_model.h"
+@@ -47,9 +61,63 @@ namespace crb_containers {
+ 
+ namespace {
+ 
+-constexpr int kChipMaxWidth = 396;
++constexpr int kChipMaxWidth = 420;
+ constexpr int kChipLeftPadding = 26;
+ constexpr int kChipRightPadding = 10;
++constexpr base::TimeDelta kExitIpCacheTtl = base::Minutes(5);
++constexpr base::TimeDelta kExitIpRetryTtl = base::Seconds(12);
++
++struct CachedExitIp {
++  std::string ip;
++  base::TimeTicks fetched_at;
++  bool failed = false;
++};
++
++using ExitIpMap = std::map<std::string, CachedExitIp>;
++
++ExitIpMap& GetExitIpCache() {
++  static base::NoDestructor<ExitIpMap> instance;
++  return *instance;
++}
++
++base::RepeatingCallbackList<void(const base::FilePath&)>&
++GetExitIpUpdatedCallbacks() {
++  static base::NoDestructor<
++      base::RepeatingCallbackList<void(const base::FilePath&)>>
++      instance;
++  return *instance;
++}
++
++std::string MakeCacheKey(const base::FilePath& profile_path,
++                         const std::string& route_key) {
++  return profile_path.AsUTF8Unsafe() + "\n" + route_key;
++}
++
++std::string ParseTraceIp(std::string_view body) {
++  for (std::string_view line : base::SplitStringPiece(
++           body, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    if (base::StartsWith(line, "ip=")) {
++      return std::string(line.substr(3));
++    }
++  }
++  return std::string();
++}
++
++std::string LookupCachedExitIp(const base::FilePath& profile_path,
++                               const std::string& route_key,
++                               bool* needs_refresh) {
++  auto& cache = GetExitIpCache();
++  const auto it = cache.find(MakeCacheKey(profile_path, route_key));
++  if (it == cache.end()) {
++    *needs_refresh = true;
++    return std::string();
++  }
++  const base::TimeDelta age = base::TimeTicks::Now() - it->second.fetched_at;
++  const base::TimeDelta ttl =
++      it->second.failed ? kExitIpRetryTtl : kExitIpCacheTtl;
++  *needs_refresh = (age >= ttl);
++  return it->second.ip;
++}
+ 
+ std::string GetProfileDisplayName(Profile* profile) {
+   if (!profile) {
+@@ -124,6 +192,33 @@ std::string GetDefaultProfileProxyServer(Profile* profile) {
+ 
+ }  // namespace
+ 
++void SetCachedExitIpForChip(const base::FilePath& profile_path,
++                            const std::string& route_key,
++                            const std::string& exit_ip) {
++  if (exit_ip.empty() || route_key.empty()) {
++    return;
++  }
++  auto& cache = GetExitIpCache();
++  cache[MakeCacheKey(profile_path, route_key)] =
++      CachedExitIp{exit_ip, base::TimeTicks::Now(), /*failed=*/false};
++  GetExitIpUpdatedCallbacks().Notify(profile_path);
++}
++
++std::string GetDefaultRouteKeyForChip(Profile* profile) {
++  if (!profile) {
++    return "direct";
++  }
++  const ProxyPolicy pp = GetProxyPolicy(profile->GetPath());
++  if (pp.mode == "warp" && IsWarpRunning()) {
++    return "warp:" + std::to_string(GetWarpPort());
++  }
++  const std::string server = GetDefaultProfileProxyServer(profile);
++  if (!server.empty()) {
++    return "proxy:" + FormatProxyIpForChip(server);
++  }
++  return "direct";
++}
++
+ SessionChipView::SessionChipView(BrowserWindowInterface* browser)
+     : views::LabelButton(
+           base::BindRepeating(&SessionChipView::OnChipPressed,
+@@ -147,6 +242,14 @@ SessionChipView::SessionChipView(BrowserWindowInterface* browser)
+     browser_->GetTabStripModel()->AddObserver(this);
+   }
+   AddRegistryObserver(this);
++  ip_cache_sub_ = GetExitIpUpdatedCallbacks().Add(base::BindRepeating(
++      [](SessionChipView* self, const base::FilePath& updated_path) {
++        if (self->browser_ && self->browser_->GetProfile() &&
++            self->browser_->GetProfile()->GetPath() == updated_path) {
++          self->RefreshActiveTab();
++        }
++      },
++      base::Unretained(this)));
+   if (g_browser_process && g_browser_process->profile_manager()) {
+     g_browser_process->profile_manager()
+         ->GetProfileAttributesStorage()
+@@ -339,7 +442,9 @@ void SessionChipView::UpdateForWebContents(content::WebContents* web_contents) {
+   }
+ 
+   std::string text = GetProfileDisplayName(profile);
+-  std::string proxy_label;
++  std::string route_key;
++  content::StoragePartition* partition = nullptr;
++  std::string fallback_saved_ip;
+   has_active_session_ = false;
+ 
+   if (web_contents) {
+@@ -352,16 +457,44 @@ void SessionChipView::UpdateForWebContents(content::WebContents* web_contents) {
+       const std::string raw_proxy = GetProxyServerForPartitionPath(
+           profile->GetPath(),
+           ComputePartitionRelativePath(data->container_id()));
+-      proxy_label = FormatProxyIpForChip(raw_proxy);
++      if (!raw_proxy.empty()) {
++        route_key = "session:" + data->container_id() + ":" +
++                    FormatProxyIpForChip(raw_proxy);
++        const content::StoragePartitionConfig cfg =
++            content::StoragePartitionConfig::Create(
++                profile, kPartitionDomain, data->container_id(),
++                data->in_memory());
++        partition = profile->GetStoragePartition(cfg, /*can_create=*/false);
++      }
++    }
++  }
++
++  if (route_key.empty()) {
++    route_key = GetDefaultRouteKeyForChip(profile);
++    partition = profile->GetDefaultStoragePartition();
++    const ProxyPolicy pp = GetProxyPolicy(profile->GetPath());
++    if (pp.mode == "proxy" && !pp.active_proxy_id.empty()) {
++      for (const auto& item : pp.proxy_list) {
++        if (item.id == pp.active_proxy_id && !item.exit_ip.empty()) {
++          fallback_saved_ip = item.exit_ip;
++          break;
++        }
++      }
+     }
+   }
+ 
+-  if (!has_active_session_) {
+-    proxy_label = FormatProxyIpForChip(GetDefaultProfileProxyServer(profile));
++  bool needs_refresh = false;
++  std::string display_ip =
++      LookupCachedExitIp(profile->GetPath(), route_key, &needs_refresh);
++  if (display_ip.empty() && !fallback_saved_ip.empty()) {
++    display_ip = fallback_saved_ip;
++  }
++  if (needs_refresh && partition) {
++    MaybeFetchExitIp(profile->GetPath(), route_key, partition);
+   }
+ 
+-  if (!proxy_label.empty()) {
+-    text += " | " + proxy_label;
++  if (!display_ip.empty()) {
++    text += " | " + display_ip;
+   }
+ 
+   const std::u16string text16 = base::UTF8ToUTF16(text);
+@@ -388,6 +521,58 @@ void SessionChipView::UpdateForWebContents(content::WebContents* web_contents) {
+   }
+ }
+ 
++void SessionChipView::MaybeFetchExitIp(const base::FilePath& profile_path,
++                                       const std::string& route_key,
++                                       content::StoragePartition* partition) {
++  if (!partition || (ip_loader_ && inflight_route_key_ == route_key)) {
++    return;
++  }
++  inflight_route_key_ = route_key;
++
++  auto req = std::make_unique<network::ResourceRequest>();
++  req->url = GURL("https://cloudflare.com/cdn-cgi/trace");
++  req->method = "GET";
++  req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++
++  const net::NetworkTrafficAnnotationTag tag =
++      net::DefineNetworkTrafficAnnotation("crb_chip_exit_ip", R"(
++        semantics {
++          sender: "TL Browser Identity Chip"
++          description: "Resolves the active public IP address shown inside the omnibox identity chip."
++          trigger: "User opens a tab, switches sessions, or changes proxy/WARP mode."
++          data: "None."
++          destination: OTHER
++        }
++        policy {
++          cookies_allowed: NO
++          setting: "Controlled by the Show profile, session and proxy chip setting."
++          policy_exception_justification: "Only reads public exit IP for user visibility."
++        })");
++
++  ip_loader_ = network::SimpleURLLoader::Create(std::move(req), tag);
++  ip_loader_->SetTimeoutDuration(base::Seconds(8));
++  ip_loader_->DownloadToString(
++      partition->GetURLLoaderFactoryForBrowserProcess().get(),
++      base::BindOnce(&SessionChipView::OnExitIpFetched,
++                     weak_factory_.GetWeakPtr(), profile_path, route_key),
++      4096);
++}
++
++void SessionChipView::OnExitIpFetched(base::FilePath profile_path,
++                                      std::string route_key,
++                                      std::optional<std::string> body) {
++  ip_loader_.reset();
++  inflight_route_key_.clear();
++  const std::string ip = (body && !body->empty()) ? ParseTraceIp(*body) : "";
++  if (!ip.empty()) {
++    SetCachedExitIpForChip(profile_path, route_key, ip);
++    return;
++  }
++  auto& cache = GetExitIpCache();
++  cache[MakeCacheKey(profile_path, route_key)] =
++      CachedExitIp{"", base::TimeTicks::Now(), /*failed=*/true};
++}
++
+ void SessionChipView::OnChipPressed() {
+   bubble_.Toggle(this, browser_);
+ }
+diff --git a/chrome/browser/crb_containers/session_chip_view.h b/chrome/browser/crb_containers/session_chip_view.h
+index 3c7709dbcc..1e2a9f9eb8 100644
+--- a/chrome/browser/crb_containers/session_chip_view.h
++++ b/chrome/browser/crb_containers/session_chip_view.h
+@@ -5,7 +5,13 @@
+ #ifndef CHROME_BROWSER_CRB_CONTAINERS_SESSION_CHIP_VIEW_H_
+ #define CHROME_BROWSER_CRB_CONTAINERS_SESSION_CHIP_VIEW_H_
+ 
++#include <memory>
++#include <optional>
++#include <string>
++
++#include "base/callback_list.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
+ #include "base/timer/timer.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/container_toolbar_button.h"
+@@ -17,15 +23,30 @@
+ class BrowserWindowInterface;
+ 
+ namespace content {
++class StoragePartition;
+ class WebContents;
+ }  // namespace content
+ 
++namespace network {
++class SimpleURLLoader;
++}  // namespace network
++
+ namespace crb_containers {
+ 
++// Updates the in-memory public exit IP cache used by the omnibox session chip
++// and refreshes all open chips for |profile_path|.
++void SetCachedExitIpForChip(const base::FilePath& profile_path,
++                            const std::string& route_key,
++                            const std::string& exit_ip);
++
++// Computes the stable cache key for the default profile's current network
++// route ("direct", "warp:<port>", or "proxy:<server>").
++std::string GetDefaultRouteKeyForChip(Profile* profile);
++
+ // Identity chip rendered inside the left side of the omnibox:
+-//   - Session tab: "<Profile Name> | <Session Name>[ | <Proxy IP>]"
+-//   - Default tab: "<Profile Name>[ | <Proxy IP>]"
+-// Updates dynamically whenever the active tab changes.
++//   - Session tab: "<Profile Name> | <Session Name>[ | <Public Exit IP>]"
++//   - Default tab: "<Profile Name>[ | <Public Exit IP>]"
++// Updates dynamically whenever the active tab or network route changes.
+ class SessionChipView : public views::LabelButton,
+                         public TabStripModelObserver,
+                         public ContainerRegistryObserver,
+@@ -67,13 +88,23 @@ class SessionChipView : public views::LabelButton,
+   void RefreshActiveTab();
+   void OnChipPressed();
+   void ScheduleSnapshotSave();
++  void MaybeFetchExitIp(const base::FilePath& profile_path,
++                        const std::string& route_key,
++                        content::StoragePartition* partition);
++  void OnExitIpFetched(base::FilePath profile_path,
++                       std::string route_key,
++                       std::optional<std::string> body);
+ 
+   raw_ptr<BrowserWindowInterface> browser_;
+   SkColor current_accent_ = SkColorSetRGB(79, 70, 229);
+   bool has_active_session_ = false;
+   bool accel_registered_ = false;
+   base::OneShotTimer save_timer_;
++  base::CallbackListSubscription ip_cache_sub_;
++  std::unique_ptr<network::SimpleURLLoader> ip_loader_;
++  std::string inflight_route_key_;
+   SessionsBubbleController bubble_;
++  base::WeakPtrFactory<SessionChipView> weak_factory_{this};
+ };
+ 
+ }  // namespace crb_containers
+-- 
+2.55.0.windows.3
+
