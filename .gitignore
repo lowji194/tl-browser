@@ -1,5 +1,6 @@
 .runtime/
 dist/
+evidence/
 __pycache__/
 *.pyc
 *.tmp

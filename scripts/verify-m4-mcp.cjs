@@ -3,7 +3,7 @@ const fs = require("fs");
 const http = require("http");
 const path = require("path");
 const readline = require("readline");
-const { chromium } = require("C:/Users/Admin/AppData/Roaming/npm/node_modules/playwright");
+const { chromium } = require(require("path").join(process.env.APPDATA || "", "npm", "node_modules", "playwright"));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const root = path.resolve(__dirname, "..");

@@ -1,4 +1,0 @@
-=== CRBrowser M1 Admin Prerequisites (2026-12-31T09:38:34.3289032+07:00) ===
-LongPathsEnabled = 1
-Chạy: "C:\Program Files (x86)\Microsoft Visual Studio\Installer\setup.exe" modify --installPath C:\Program Files\Microsoft Visual Studio\18\Community --add Microsoft.VisualStudio.Workload.NativeDesktop --add Microsoft.VisualStudio.Component.VC.ATLMFC --add Microsoft.VisualStudio.Component.Windows11SDK.28000 --includeRecommended --quiet --norestart
-VS setup.exe exit code: 

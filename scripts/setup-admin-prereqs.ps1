@@ -1,5 +1,5 @@
-﻿# Chạy script này trong PowerShell với quyền Administrator:
-#   pwsh -NoProfile -ExecutionPolicy Bypass -File "C:\Users\Admin\.gemini\antigravity\scratch\cr-browser\scripts\setup-admin-prereqs.ps1"
+# Chạy script này trong PowerShell với quyền Administrator:
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File "<REPO_ROOT>\scripts\setup-admin-prereqs.ps1"
 $ErrorActionPreference = 'Stop'
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(

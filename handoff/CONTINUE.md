@@ -4,7 +4,7 @@
 - **Mục tiêu:** Triển khai trình duyệt Windows x64 riêng trên **nền mã nguồn Chromium gốc (`//chrome`)**. Kiến trúc đã chốt (**ADR-009**): **1 cửa sổ, 1 `Profile`, 1 thanh tab duy nhất**, mỗi tab gắn 1 session native riêng (`StoragePartitionConfig` + `SiteInstance::CreateForFixedStoragePartition`), không dùng `shim.js` chặn `ServiceWorker`.
 - **Trạng thái hiện tại:** **M1** và **M2-v2 (`crb/159-m2-containers`)** đã PASS 7/7 bằng chứng thực tế.
 - **Đường dẫn thật:**
-  - `PROJECT_ROOT`: `C:\Users\Admin\.gemini\antigravity\scratch\cr-browser`
+  - `PROJECT_ROOT`: `<REPO_ROOT>`
   - `CHROMIUM_ROOT`: `D:\cr\src` (nhánh `crb/159-m2-containers`, commit `286e8615b1`, patch xuất ở `patches/`)
   - Binary Release: `D:\cr\src\out\Release\chrome.exe` (build tăng dần ~28–75s)
 - **Bằng chứng M2-v2:** `evidence/m2-v2-acceptance-report.md`, `evidence/m2-containers-tests.json`, `evidence/m2-containers-window.png`.

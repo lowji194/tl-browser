@@ -1,7 +1,11 @@
 ﻿param(
   [string]$ReleaseDir = "D:\cr\src\out\Release",
-  [string]$OutDir = "C:\Users\Admin\.gemini\antigravity\scratch\cr-browser\dist\portable"
+  [string]$OutDir = ""
 )
+
+if (-not $OutDir) {
+  $OutDir = Join-Path (Split-Path -Parent $PSScriptRoot) "dist\portable"
+}
 $ErrorActionPreference = "Stop"
 
 if (-not (Test-Path "$ReleaseDir\chrome.exe")) {
@@ -83,7 +87,7 @@ foreach ($dirName in @("MEIPreload", "PrivacySandboxAttestationsPreloaded", "tl_
 
 # Portable copy named TLBrowser.exe (chrome.exe kept alongside for subprocess compatibility).
 Copy-Item (Join-Path $ReleaseDir "chrome.exe") -Destination (Join-Path $OutDir "TLBrowser.exe") -Force
-$brandIco = "C:\Users\Admin\.gemini\antigravity\scratch\cr-browser\assets\branding\tl-browser.ico"
+$brandIco = Join-Path (Split-Path -Parent $PSScriptRoot) "assets\branding\tl-browser.ico"
 if (Test-Path $brandIco) {
   Copy-Item $brandIco -Destination (Join-Path $OutDir "tl-browser.ico") -Force
 }

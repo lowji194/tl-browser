@@ -1,58 +1,103 @@
-# CRBrowser (tên kỹ thuật tạm) — Trình duyệt Windows x64 từ Chromium và Banana
+<p align="center">
+  <img src="assets/screenshots/hero-mockup.png" alt="TL Browser — Overview" width="100%">
+</p>
 
-Workspace dự án độc lập phục vụ phát triển trình duyệt Windows x64 cá nhân hóa trên nền **Chromium đầy đủ (`//chrome`)**, kết hợp chuyển đổi chọn lọc các tính năng phù hợp từ **Banana Browser** (`e6f4e61b8e84039f6c901b23eac85c417eadd514`).
+<h1 align="center">TL Browser</h1>
 
-> **Tên thương hiệu tạm:** `CRBrowser` chỉ là mã kỹ thuật trung tính trong giai đoạn nền, chưa phải tên sản phẩm đã được duyệt.
+<p align="center">
+  A personalized Windows x64 browser built on <strong>Chromium 159</strong> — engineered for speed, isolated multi-session browsing, one-click Proxy &amp; Cookie workflows, built-in 100% ad blocking, and end-to-end encrypted sync.
+</p>
 
-## Đường dẫn thực tế
+<p align="center">
+  <b>English</b> · <a href="README.vi.md">Tiếng Việt</a>
+  <br>
+  <a href="https://theloi.io.vn/">theloi.io.vn</a> ·
+  <a href="https://theloi.dev/">theloi.dev</a> ·
+  <a href="https://www.facebook.com/lowji194/">Facebook</a>
+</p>
 
-- `PROJECT_ROOT`: `C:\Users\Admin\.gemini\antigravity\scratch\cr-browser`
-- `CHROMIUM_ROOT` *(đề xuất, chờ người dùng duyệt ổ đĩa)*: `D:\cr\src` (SSD SATA, trống ~287,7 GiB)
-- `DEPOT_TOOLS` *(đề xuất)*: `D:\cr\depot_tools`
-- `BACKUP_ROOT` *(đề xuất cho snapshot/archive lớn)*: `E:\cr-backups` (HDD, trống ~766,0 GiB)
-- Đầu vào khảo sát lịch sử (chỉ đọc, không sửa): `C:\Users\Admin\Documents\Codex\2026-12-31\ki-m-tra-nh-gi-ti`
+---
 
-## Revision đã ghim
+## Key Features
 
-Chi tiết đầy đủ tại [`configs/pins.json`](configs/pins.json) và [`docs/UPSTREAM.md`](docs/UPSTREAM.md):
+- **Isolated Multi-Session (`chrome://tl-sessions/`):** keep cookies and sign-ins completely separated across work, store, or personal sessions. Supports domain grouping, auto-open rules, automation workflows, and themed deletion confirmation modals. New profiles start completely clean.
+- **Smart Proxy Manager (`chrome://tl-proxy/`):** manage multiple HTTP, HTTPS, and SOCKS5 proxies with instant auto-detection for `ip:port:user:pass` and `user:pass@host:port`. Assign proxies globally or per session, filter by status (`All` / `Active` / `Error`), and inspect exit IP, country, and latency.
+- **One-Click Cookie Copy:** built right into the address bar's *Cookies and site data* popover — copy either the raw `name=value; ...` header or a full JSON array (including `HttpOnly`, `Secure`, `SameSite`, and expiry) scoped to the active session.
+- **Native Page Load Speed Chip:** lightweight address-bar chip color-coded for fast/medium/slow loads with zero JavaScript injection into websites. Click it to view `Load complete`, `DOMContentLoaded`, the tab's last 5 loads, and a one-click hard reload (`Ctrl+F5`).
+- **Built-in Ad & Tracker Blocking:** ships with **Origin uBlock Pro** and privacy guards active out of the box — verified at **100% (130 / 130 blocked)** on `adblock.turtlecute.org`.
+- **Privacy & Web Utilities (`chrome://tl-shield/`):** block Facebook Pixel, send GPC/DNT signals, guard against clickjacking, hide Messenger/Facebook seen & typing indicators and suggested posts, unlock right-click & text selection, and automatically format JSON (VI/EN).
+- **Smart Right Sidebar (`chrome://tl-sidebar/`):** keep Zalo, YouTube, ChatGPT, Messenger, Facebook, Telegram, and custom web apps a click away with mobile-first rendering, a spacious default width (500 px), and real live favicons.
+- **End-to-End Encrypted Sync (`chrome://tl-sync/`):** sync settings, home shortcuts, sidebar sites, sessions, proxies, bookmarks, extensions, and domain extension profiles via Google Drive or GitHub Gist (AES-256-GCM). Automatically reflects your synced display name and avatar on the profile picker.
+- **Built-in Productivity Suite:** per-session Cookie Manager (`chrome://tl-cookies/`), Memory & Tab Manager (`chrome://tl-memory/`), multi-threaded Downloads (`chrome://tl-downloads/`), MCP automation bridge (`chrome://tl-mcp/`), plus bundled **Fast Video Downloader** and **Smart PiP**.
+- **Consistent Light / Dark Theme & Bilingual UI:** styled around the TheLoi Studio aesthetic with subtle hover elevation and full support for English (`en-US`) and Vietnamese (`vi`).
 
-- **Chromium (`chromium/src`)**: tag `159.0.8154.113` — commit `d5259508ce2741a8a95a777bc5322901f84ffbf2` (trùng phiên bản Google Chrome đang cài trên máy để đối chứng baseline)
-- **`depot_tools`**: `5155865cca5e79641f6f1c731279a428e2aa1b63`
-- **Banana Browser**: `e6f4e61b8e84039f6c901b23eac85c417eadd514` (MIT)
+---
 
-## Cấu trúc thư mục
+## Ad Blocking Test
 
-- `configs/`: cấu hình ghim revision và GN args mẫu cho `debug` / `release`
-- `docs/`: tài liệu sản phẩm, kiến trúc, quyết định, bảng port Banana, bảo mật, nghiệm thu, upstream và tiến độ
-- `scripts/`: kiểm tra môi trường, cài prerequisites (dry-run mặc định), fetch/build/chạy Chromium, đo tài nguyên và kiểm thử fixture
-- `tests/fixtures/`: server thử đa origin (form draft, tách kho dữ liệu, popup, tải tệp, MCP DOM) và extension fixture MV3
-- `evidence/`: dữ liệu thô JSON/log theo mốc
-- `handoff/CONTINUE.md`: điểm tiếp tục phiên
+Tested on a fresh **TL Browser** profile with default built-in settings at [adblock.turtlecute.org](https://adblock.turtlecute.org/): **130 / 130 blocked (100%)**, **0 not blocked**.
 
-## Quy trình nhanh M1
+<p align="center">
+  <img src="assets/screenshots/adblock-test.png" alt="TL Browser — 100% Ad Blocker Test (130/130 blocked)" width="88%">
+</p>
 
-1. Khảo sát môi trường và xuất bằng chứng:
-   ```powershell
-   pwsh -File scripts/check-env.ps1
-   ```
-2. Kiểm tra lệnh cài prerequisites (mặc định dry-run, không sửa hệ thống):
-   ```powershell
-   pwsh -File scripts/install-prereqs.ps1
-   ```
-3. Kiểm chứng bộ fixture cục bộ:
-   ```powershell
-   node scripts/verify-fixtures.cjs
-   ```
-4. Sau khi người dùng duyệt ổ đĩa & cài Windows 11 SDK + `VC.ATLMFC` + Debugging Tools + `depot_tools`:
-   ```powershell
-   pwsh -File scripts/fetch-chromium.ps1 -ChromiumRoot D:\cr\src -DepotTools D:\cr\depot_tools -Apply
-   pwsh -File scripts/build-chromium.ps1 -ChromiumRoot D:\cr\src -DepotTools D:\cr\depot_tools -Config debug
-   pwsh -File scripts/build-chromium.ps1 -ChromiumRoot D:\cr\src -DepotTools D:\cr\depot_tools -Config release
-   pwsh -File scripts/run-chromium.ps1 -ExePath D:\cr\src\out\Release\chrome.exe
-   node scripts/benchmark-m1.cjs --exe D:\cr\src\out\Release\chrome.exe --label cr-baseline-release
-   ```
+---
 
-## An toàn dữ liệu
+## Screenshots
 
-- Mọi script chạy trình duyệt luôn ép `--user-data-dir` riêng trong `PROJECT_ROOT/.runtime/user-data/...`, tuyệt đối không chạm profile Chrome/Cốc Cốc/Edge/Banana đang chạy.
-- Không tự đóng tiến trình trình duyệt hiện có của người dùng.
+### Home Page (Light Mode)
+
+<p align="center">
+  <img src="assets/screenshots/home-light.png" alt="TL Browser Home (Light Mode)" width="100%">
+</p>
+
+### Session Manager & Proxy Manager
+
+<table>
+  <tr>
+    <td width="48%" valign="top" align="center">
+      <img src="assets/screenshots/sessions-light.png" alt="Session Manager" width="100%"><br>
+      <sub><b>Session Manager</b> — isolated cookies, rules &amp; delete confirmation</sub>
+    </td>
+    <td width="52%" valign="top" align="center">
+      <img src="assets/screenshots/proxy-dark.png" alt="Proxy Manager" width="100%"><br>
+      <sub><b>Proxy Manager</b> — multi-proxy list, status filters &amp; latency probes</sub>
+    </td>
+  </tr>
+</table>
+
+### Address Bar: Load Speed Chip & One-Click Cookie Copy
+
+<table>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <img src="assets/screenshots/load-speed-bubble.png" alt="Native load speed chip" width="100%"><br>
+      <sub><b>Load Speed Chip</b> — native timing, last 5 loads &amp; Ctrl+F5</sub>
+    </td>
+    <td width="50%" valign="top" align="center">
+      <img src="assets/screenshots/copy-cookies-menu.png" alt="Copy site cookies popover" width="100%"><br>
+      <sub><b>One-Click Cookie Copy</b> — Header &amp; JSON (including HttpOnly)</sub>
+    </td>
+  </tr>
+</table>
+
+### Privacy Utilities & E2EE Sync
+
+<table>
+  <tr>
+    <td width="48%" valign="top" align="center">
+      <img src="assets/screenshots/shield-dark.png" alt="Privacy & Utilities" width="100%"><br>
+      <sub><b>Privacy &amp; Utilities</b> — anti-tracking &amp; web helpers</sub>
+    </td>
+    <td width="52%" valign="top" align="center">
+      <img src="assets/screenshots/sync-light.png" alt="Account & Sync" width="100%"><br>
+      <sub><b>Account &amp; Sync</b> — Google Drive / GitHub Gist E2EE sync</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Author
+
+Created and maintained by **Nguyễn Lợi** — [theloi.io.vn](https://theloi.io.vn/) · [theloi.dev](https://theloi.dev/) · [Facebook](https://www.facebook.com/lowji194/)

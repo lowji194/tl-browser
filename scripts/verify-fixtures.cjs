@@ -1,7 +1,7 @@
 const cp = require("child_process");
 const fs = require("fs");
 const path = require("path");
-const { chromium } = require("C:/Users/Admin/AppData/Roaming/npm/node_modules/playwright");
+const { chromium } = require(require("path").join(process.env.APPDATA || "", "npm", "node_modules", "playwright"));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

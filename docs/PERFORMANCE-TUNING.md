@@ -57,6 +57,6 @@
 
 ## 7. Cách Rollback
 ```powershell
-pwsh -NoProfile -File "C:\Users\Admin\.gemini\antigravity\scratch\cr-browser\scripts\rollback-perf-profile.ps1"
+pwsh -NoProfile -File "<REPO_ROOT>\scripts\rollback-perf-profile.ps1"
 ```
 (Hoặc mở `chrome://flags` → bấm **Reset all**.)

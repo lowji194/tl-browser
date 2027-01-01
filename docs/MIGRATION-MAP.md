@@ -2,7 +2,7 @@
 
 - **Nguồn khảo sát:** `https://github.com/duongbirken2510/Banana-Browser`
 - **Commit ghim:** `e6f4e61b8e84039f6c901b23eac85c417eadd514` (v1.0.1, MIT License)
-- **Đường dẫn cục bộ chỉ đọc:** `C:\Users\Admin\Documents\Codex\2026-12-31\ki-m-tra-nh-gi-ti\work\Banana-Browser`
+- **Đường dẫn cục bộ chỉ đọc:** `<LEGACY_LOCAL_REF>`
 
 ## 1. Phân loại toàn bộ 16 file trong `src/`
 
