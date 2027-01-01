@@ -61,7 +61,20 @@ Get-ChildItem $ReleaseDir -Filter "*.manifest" -File | ForEach-Object {
   Copy-Item $_.FullName -Destination $OutDir -Force
 }
 
-foreach ($dirName in @("locales", "MEIPreload", "PrivacySandboxAttestationsPreloaded", "crb_extensions")) {
+# Copy ONLY Vietnamese (vi) and English (en-US) locale packs (strips 220+ unused languages).
+$localesSrc = Join-Path $ReleaseDir "locales"
+$localesDst = Join-Path $OutDir "locales"
+if (Test-Path $localesSrc) {
+  New-Item -ItemType Directory -Path $localesDst -Force | Out-Null
+  foreach ($loc in @("vi.pak", "vi.pak.info", "en-US.pak", "en-US.pak.info")) {
+    $lf = Join-Path $localesSrc $loc
+    if (Test-Path $lf) {
+      Copy-Item $lf -Destination $localesDst -Force
+    }
+  }
+}
+
+foreach ($dirName in @("MEIPreload", "PrivacySandboxAttestationsPreloaded", "crb_extensions")) {
   $srcDir = Join-Path $ReleaseDir $dirName
   if (Test-Path $srcDir) {
     Copy-Item $srcDir -Destination (Join-Path $OutDir $dirName) -Recurse -Force
