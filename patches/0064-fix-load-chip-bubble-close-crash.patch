@@ -1,0 +1,59 @@
+From 7ba6139c7f813c52e161215906b658af0a8761ca Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 11:59:06 +0700
+Subject: [PATCH] tl: defer load speed bubble teardown in OnBubbleClosed to
+ prevent close crash
+
+---
+ .../views/location_bar/location_bar_view.cc   | 21 ++++++++++++++-----
+ 1 file changed, 16 insertions(+), 5 deletions(-)
+
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 111e14d0b3..948fa98403 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -418,8 +418,8 @@ class CrbLoadTimeBubbleContent : public views::View {
+     if (wc_) {
+       wc_->GetController().Reload(content::ReloadType::BYPASSING_CACHE, true);
+     }
+-    if (auto* widget = GetWidget()) {
+-      widget->Close();
++    if (auto* widget = GetWidget(); widget && !widget->IsClosed()) {
++      widget->CloseWithReason(views::Widget::ClosedReason::kUnspecified);
+     }
+   }
+ 
+@@ -601,7 +601,8 @@ class CrbLoadTimeChip : public views::Button {
+ 
+   void OnPressed() {
+     if (bubble_widget_ && !bubble_widget_->IsClosed()) {
+-      bubble_widget_->Close();
++      bubble_widget_->CloseWithReason(
++          views::Widget::ClosedReason::kUnspecified);
+       return;
+     }
+     content::WebContents* wc = observed_wc_.get();
+@@ -633,8 +634,18 @@ class CrbLoadTimeChip : public views::Button {
+   }
+ 
+   void OnBubbleClosed(views::Widget::ClosedReason /*reason*/) {
+-    bubble_widget_.reset();
+-    bubble_delegate_.reset();
++    // Defer teardown until after the deactivation call stack unwinds;
++    // destroying the widget synchronously here crashes the browser.
++    if (bubble_widget_) {
++      bubble_widget_->Hide();
++    }
++    auto task_runner = base::SingleThreadTaskRunner::GetCurrentDefault();
++    if (bubble_widget_) {
++      task_runner->DeleteSoon(FROM_HERE, std::move(bubble_widget_));
++    }
++    if (bubble_delegate_) {
++      task_runner->DeleteSoon(FROM_HERE, std::move(bubble_delegate_));
++    }
+   }
+ 
+   static std::u16string FormatDuration(int64_t ms) {
+-- 
+2.55.0.windows.3
+
