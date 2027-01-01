@@ -1,0 +1,54 @@
+From 1aabd137d598a3ce7fafb4bdb04bba31832e996c Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 10:09:43 +0700
+Subject: [PATCH] crb: restrict Settings Add languages list to vi and en-US
+ only
+
+---
+ .../settings/languages_page/languages_page.html.ts     |  2 +-
+ .../settings/languages_page/languages_page.ts          | 10 ++++++++--
+ 2 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/chrome/browser/resources/settings/languages_page/languages_page.html.ts b/chrome/browser/resources/settings/languages_page/languages_page.html.ts
+index 74fa2376ad..3d3c66c75f 100644
+--- a/chrome/browser/resources/settings/languages_page/languages_page.html.ts
++++ b/chrome/browser/resources/settings/languages_page/languages_page.html.ts
+@@ -16,7 +16,7 @@ export function getHtml(this: SettingsLanguagesPageElement) {
+         <div class="secondary">$i18n{preferredLanguagesDesc}</div>
+       </div>
+       <cr-button id="addLanguages" class="cr-button-gap header-aligned-button"
+-          ?disabled="${!this.canEnableSomeSupportedLanguage_}"
++          ?hidden="${!this.canEnableSomeSupportedLanguage_}"
+           @click="${this.onAddLanguagesClick_}">
+         $i18n{addLanguages}
+       </cr-button>
+diff --git a/chrome/browser/resources/settings/languages_page/languages_page.ts b/chrome/browser/resources/settings/languages_page/languages_page.ts
+index f451ff77fa..23443197ec 100644
+--- a/chrome/browser/resources/settings/languages_page/languages_page.ts
++++ b/chrome/browser/resources/settings/languages_page/languages_page.ts
+@@ -144,14 +144,20 @@ export class SettingsLanguagesPageElement extends
+     }
+   }
+ 
++  private isAllowedLanguage_(
++      language: chrome.languageSettingsPrivate.Language): boolean {
++    return language.code === 'vi' || language.code === 'en-US';
++  }
++
+   private onLanguagesChanged_(languages: LanguagesModel) {
+-    this.supportedLanguages_ = languages.supported;
++    this.supportedLanguages_ =
++        languages.supported.filter(language => this.isAllowedLanguage_(language));
+     this.enabledLanguages_ = languages.enabled;
+     this.translateTarget_ = languages.translateTarget;
+     // <if expr="is_win">
+     this.prospectiveUILanguage_ = languages.prospectiveUILanguage ?? '';
+     // </if>
+-    this.canEnableSomeSupportedLanguage_ = languages.supported.some(
++    this.canEnableSomeSupportedLanguage_ = this.supportedLanguages_.some(
+         language => this.languageHelper_.canEnableLanguage(language));
+   }
+ 
+-- 
+2.55.0.windows.3
+
