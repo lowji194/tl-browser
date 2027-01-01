@@ -1,0 +1,1040 @@
+From 0f4790e791e56845633925759c8811962d9309a7 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 14:57:21 +0700
+Subject: [PATCH] crb: dedupe Streamflow icon and add
+ cookies/LocalStorage/extension-data sync (0071)
+
+---
+ chrome/browser/crb_containers/crb_i18n.h      |   2 +
+ .../browser/crb_containers/ext_manager_ui.cc  |   3 +-
+ chrome/browser/crb_containers/sync_manager.cc | 740 ++++++++++++++++--
+ chrome/browser/crb_containers/sync_manager.h  |   8 +-
+ chrome/browser/crb_containers/sync_ui.cc      |  42 +-
+ .../ui/toolbar/toolbar_actions_model.cc       |   6 +
+ 6 files changed, 750 insertions(+), 51 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/crb_i18n.h b/chrome/browser/crb_containers/crb_i18n.h
+index 82431ba112..48c2f98f99 100644
+--- a/chrome/browser/crb_containers/crb_i18n.h
++++ b/chrome/browser/crb_containers/crb_i18n.h
+@@ -356,6 +356,8 @@ inline constexpr char kCrbEnI18nJs[] = R"JS(
+     "Dữ liệu được đồng bộ": "Synced data",
+     "Cài đặt & Quyền riêng tư": "Settings & Privacy",
+     "Phiên, Quy tắc & Proxy": "Sessions, Rules & Proxy",
++    "Cookie & Local Storage (theo phiên)": "Cookies & Local Storage (per session)",
++    "Dữ liệu & tiện ích nhà phát triển": "Extension data & developer extensions",
+     "Tiện ích sẽ đồng bộ từ cửa hàng": "Extensions to sync from Store",
+     "Chưa có tiện ích nào cài từ Chrome Web Store.": "No Chrome Web Store extensions installed yet.",
+     "Nhập mã xác nhận này trên trang GitHub vừa mở:": "Enter this code on the GitHub page that just opened:",
+diff --git a/chrome/browser/crb_containers/ext_manager_ui.cc b/chrome/browser/crb_containers/ext_manager_ui.cc
+index 0c3c75801f..117f45c03e 100644
+--- a/chrome/browser/crb_containers/ext_manager_ui.cc
++++ b/chrome/browser/crb_containers/ext_manager_ui.cc
+@@ -343,8 +343,9 @@ class ExtManagerMessageHandler : public content::WebUIMessageHandler {
+       std::vector<const extensions::Extension*> sorted;
+       for (const auto& ext : all) {
+         if (!ext) continue;
++        // Tải Video Nhanh is surfaced exclusively in the omnibox green button.
++        if (ext->id() == "kfcgagcfelbicgdbdgjbgfdoahajccbb") continue;
+         const bool is_crb_visible =
+-            ext->id() == "kfcgagcfelbicgdbdgjbgfdoahajccbb" ||
+             ext->id() == "lodjcgificjaphiejbnnpbgcelackefm";
+         if (!is_crb_visible &&
+             !extensions::ui_util::ShouldDisplayInExtensionSettings(*ext)) {
+diff --git a/chrome/browser/crb_containers/sync_manager.cc b/chrome/browser/crb_containers/sync_manager.cc
+index 25c4e2f3ce..20c1293915 100644
+--- a/chrome/browser/crb_containers/sync_manager.cc
++++ b/chrome/browser/crb_containers/sync_manager.cc
+@@ -16,6 +16,7 @@
+ 
+ #include "base/base64.h"
+ #include "base/containers/span.h"
++#include "base/files/file_enumerator.h"
+ #include "base/files/file_util.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+@@ -44,6 +45,7 @@
+ #include "components/prefs/pref_service.h"
+ #include "components/version_info/version_info.h"
+ #include "content/public/browser/storage_partition.h"
++#include "content/public/browser/storage_partition_config.h"
+ #include "crypto/aead.h"
+ #include "crypto/random.h"
+ #include "extensions/browser/crx_installer.h"
+@@ -51,16 +53,21 @@
+ #include "extensions/browser/extension_registrar.h"
+ #include "extensions/browser/extension_registry.h"
+ #include "extensions/browser/install/crx_install_error.h"
++#include "extensions/browser/unpacked_installer.h"
+ #include "extensions/common/extension.h"
+ #include "extensions/common/extension_set.h"
+ #include "extensions/common/extension_urls.h"
+ #include "extensions/common/manifest.h"
+ #include "extensions/common/manifest_handlers/manifest_url_handlers.h"
+ #include "extensions/common/mojom/manifest.mojom.h"
++#include "net/cookies/canonical_cookie.h"
++#include "net/cookies/cookie_options.h"
++#include "net/cookies/cookie_partition_key.h"
+ #include "net/http/http_response_headers.h"
+ #include "net/traffic_annotation/network_traffic_annotation.h"
+ #include "services/network/public/cpp/resource_request.h"
+ #include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/mojom/cookie_manager.mojom.h"
+ #include "services/network/public/mojom/url_response_head.mojom.h"
+ #include "third_party/boringssl/src/include/openssl/evp.h"
+ #include "url/gurl.h"
+@@ -70,12 +77,21 @@ namespace crb_containers {
+ namespace {
+ 
+ constexpr char kSyncFormat[] = "crbsync-v1";
+-constexpr char kSyncAad[] = "crbsync-v1|schema=5";
++constexpr char kSyncAad[] = "crbsync-v1|schema=6";
+ constexpr uint32_t kPbkdf2Iterations = 600000;
+ constexpr size_t kSaltBytes = 32;
+ constexpr size_t kNonceBytes = 12;
+ constexpr size_t kKeyBytes = 32;
+ constexpr size_t kMaxCrxBytes = 64 * 1024 * 1024;  // 64 MB safety cap
++constexpr size_t kMaxLocalStorageRawBytes = 8 * 1024 * 1024;   // 8 MB cap
++constexpr size_t kMaxExtDataRawBytes = 10 * 1024 * 1024;       // 10 MB cap
++constexpr size_t kMaxSyncCookies = 12000;
++constexpr const char* kExtSettingsDirs[] = {
++    "Local Extension Settings",
++    "Sync Extension Settings",
++    "Managed Extension Settings",
++};
++constexpr char kPartitionDomainSync[] = "crb_containers";
+ 
+ constexpr const char* kPrefAllowlist[] = {
+     "intl.accept_languages",
+@@ -557,7 +573,7 @@ int ApplyBundledExtensionStates(Profile* profile,
+   return applied;
+ }
+ 
+-std::string SerializeProfilePayloadInternal(Profile* profile,
++base::DictValue SerializeProfilePayloadDict(Profile* profile,
+                                             const SyncOptions& options,
+                                             SyncSummary* summary) {
+   const int64_t ts_ms =
+@@ -711,9 +727,526 @@ std::string SerializeProfilePayloadInternal(Profile* profile,
+     summary->bundled_extensions_synced = static_cast<int>(bundled.size());
+     root.Set("bundled_extensions", std::move(bundled));
+   }
+-  std::string payload_json;
+-  base::JSONWriter::Write(root, &payload_json);
+-  return payload_json;
++  return root;
++}
++
++bool IsSafeRelativePath(const std::string& rel) {
++  if (rel.empty() || rel.find('\0') != std::string::npos ||
++      rel.find(':') != std::string::npos || rel[0] == '/' || rel[0] == '\\') {
++    return false;
++  }
++  size_t pos = 0;
++  while (pos <= rel.size()) {
++    size_t slash = rel.find_first_of("/\\", pos);
++    const std::string seg =
++        slash == std::string::npos ? rel.substr(pos) : rel.substr(pos, slash - pos);
++    if (seg.empty() || seg == "." || seg == "..") {
++      return false;
++    }
++    if (slash == std::string::npos) break;
++    pos = slash + 1;
++  }
++  return true;
++}
++
++base::FilePath AppendSafeRelativePath(const base::FilePath& root,
++                                      const std::string& rel) {
++  base::FilePath out = root;
++  size_t pos = 0;
++  while (pos <= rel.size()) {
++    size_t slash = rel.find_first_of("/\\", pos);
++    const std::string seg =
++        slash == std::string::npos ? rel.substr(pos) : rel.substr(pos, slash - pos);
++    out = out.Append(base::FilePath::FromUTF8Unsafe(seg));
++    if (slash == std::string::npos) break;
++    pos = slash + 1;
++  }
++  return out;
++}
++
++bool ShouldSkipLevelDbFile(const std::string& base_name) {
++  return base_name == "LOCK" || base_name == "LOG.old";
++}
++
++struct PartitionTarget {
++  std::string id;  // "default" or container id
++  base::FilePath path;
++  raw_ptr<content::StoragePartition> partition = nullptr;
++};
++
++std::vector<PartitionTarget> CollectPartitionTargets(Profile* profile) {
++  std::vector<PartitionTarget> out;
++  if (!profile) return out;
++  if (auto* def = profile->GetDefaultStoragePartition()) {
++    out.push_back({"default", def->GetPath(), def});
++  }
++  for (const auto& c : GetContainers(profile->GetPath())) {
++    if (c.in_memory || c.id.empty() || c.id == "default") continue;
++    const content::StoragePartitionConfig cfg =
++        content::StoragePartitionConfig::Create(profile, kPartitionDomainSync,
++                                                c.id, /*in_memory=*/false);
++    if (auto* part = profile->GetStoragePartition(cfg, /*can_create=*/true)) {
++      out.push_back({c.id, part->GetPath(), part});
++    }
++  }
++  return out;
++}
++
++content::StoragePartition* FindPartitionById(Profile* profile,
++                                             const std::string& pid) {
++  if (!profile) return nullptr;
++  if (pid.empty() || pid == "default") {
++    return profile->GetDefaultStoragePartition();
++  }
++  const content::StoragePartitionConfig cfg =
++      content::StoragePartitionConfig::Create(profile, kPartitionDomainSync,
++                                              pid, /*in_memory=*/false);
++  return profile->GetStoragePartition(cfg, /*can_create=*/true);
++}
++
++base::DictValue CookieToDict(const net::CanonicalCookie& c) {
++  base::DictValue d;
++  d.Set("name", c.Name());
++  d.Set("value", c.Value());
++  d.Set("domain", c.Domain());
++  d.Set("path", c.Path());
++  d.Set("creation_us",
++        base::NumberToString(c.CreationDate().ToDeltaSinceWindowsEpoch().InMicroseconds()));
++  d.Set("expiry_us",
++        base::NumberToString(c.ExpiryDate().ToDeltaSinceWindowsEpoch().InMicroseconds()));
++  d.Set("last_access_us",
++        base::NumberToString(c.LastAccessDate().ToDeltaSinceWindowsEpoch().InMicroseconds()));
++  d.Set("last_update_us",
++        base::NumberToString(c.LastUpdateDate().ToDeltaSinceWindowsEpoch().InMicroseconds()));
++  d.Set("secure", c.IsSecure());
++  d.Set("http_only", c.IsHttpOnly());
++  d.Set("same_site", static_cast<int>(c.SameSite()));
++  d.Set("priority", static_cast<int>(c.Priority()));
++  d.Set("source_scheme", static_cast<int>(c.SourceScheme()));
++  d.Set("source_port", c.SourcePort());
++  d.Set("source_type", static_cast<int>(c.SourceType()));
++  if (c.PartitionKey()) {
++    auto ser = net::CookiePartitionKey::Serialize(c.PartitionKey());
++    if (ser.has_value()) {
++      d.Set("partition_site", ser->TopLevelSite());
++      d.Set("partition_cross_site", ser->has_cross_site_ancestor());
++    }
++  }
++  return d;
++}
++
++std::unique_ptr<net::CanonicalCookie> DictToCookie(const base::DictValue& d,
++                                                   GURL* out_source_url) {
++  const auto* name = d.FindString("name");
++  const auto* value = d.FindString("value");
++  const auto* domain = d.FindString("domain");
++  const auto* path = d.FindString("path");
++  if (!name || !value || !domain || !path || domain->empty()) {
++    return nullptr;
++  }
++  auto parse_time = [&](const char* key) -> base::Time {
++    const auto* s = d.FindString(key);
++    int64_t us = 0;
++    if (!s || !base::StringToInt64(*s, &us) || us <= 0) {
++      return base::Time();
++    }
++    return base::Time::FromDeltaSinceWindowsEpoch(base::Microseconds(us));
++  };
++  const base::Time creation = parse_time("creation_us");
++  const base::Time expiry = parse_time("expiry_us");
++  const base::Time last_access = parse_time("last_access_us");
++  const base::Time last_update = parse_time("last_update_us");
++  const bool secure = d.FindBool("secure").value_or(false);
++  const bool http_only = d.FindBool("http_only").value_or(false);
++  const auto same_site = static_cast<net::CookieSameSite>(
++      d.FindInt("same_site").value_or(static_cast<int>(net::CookieSameSite::LAX_MODE)));
++  const auto priority = static_cast<net::CookiePriority>(
++      d.FindInt("priority").value_or(static_cast<int>(net::CookiePriority::COOKIE_PRIORITY_MEDIUM)));
++  const auto source_scheme = static_cast<net::CookieSourceScheme>(
++      d.FindInt("source_scheme").value_or(static_cast<int>(net::CookieSourceScheme::kUnset)));
++  const int source_port = d.FindInt("source_port").value_or(-1);
++  const auto source_type = static_cast<net::CookieSourceType>(
++      d.FindInt("source_type").value_or(static_cast<int>(net::CookieSourceType::kOther)));
++
++  std::optional<net::CookiePartitionKey> partition_key;
++  if (const auto* ps = d.FindString("partition_site"); ps && !ps->empty()) {
++    const bool cross = d.FindBool("partition_cross_site").value_or(false);
++    auto pk = net::CookiePartitionKey::FromStorage(*ps, cross);
++    if (!pk.has_value()) {
++      return nullptr;
++    }
++    partition_key = std::move(*pk);
++  }
++
++  auto cc = net::CanonicalCookie::FromStorage(
++      *name, *value, *domain, *path, creation, expiry, last_access, last_update,
++      secure, http_only, same_site, priority, std::move(partition_key),
++      source_scheme, source_port, source_type,
++      net::CanonicalCookieFromStorageCallSite::kCookieManager);
++  if (!cc) return nullptr;
++
++  std::string host = *domain;
++  if (!host.empty() && host.front() == '.') host.erase(host.begin());
++  const std::string scheme =
++      (secure || source_scheme == net::CookieSourceScheme::kSecure) ? "https" : "http";
++  GURL src(scheme + "://" + host + *path);
++  if (!src.is_valid()) {
++    src = GURL(scheme + "://" + host + "/");
++  }
++  if (!src.is_valid()) return nullptr;
++  *out_source_url = src;
++  return cc;
++}
++
++base::ListValue CollectUnpackedExtensions(Profile* profile) {
++  base::ListValue out;
++  if (!profile) return out;
++  auto* reg = extensions::ExtensionRegistry::Get(profile);
++  if (!reg) return out;
++  auto* toolbar = ToolbarActionsModel::Get(profile);
++  auto collect = [&](const extensions::ExtensionSet& set, bool is_enabled) {
++    for (const auto& ext : set) {
++      if (!ext || ext->GetType() != extensions::Manifest::Type::kExtension) {
++        continue;
++      }
++      if (ext->location() != extensions::mojom::ManifestLocation::kUnpacked) {
++        continue;
++      }
++      base::DictValue d;
++      d.Set("id", ext->id());
++      d.Set("name", ext->name());
++      d.Set("path", ext->path().AsUTF8Unsafe());
++      d.Set("enabled", is_enabled);
++      d.Set("pinned", toolbar ? toolbar->IsActionPinned(ext->id()) : false);
++      out.Append(std::move(d));
++    }
++  };
++  collect(reg->enabled_extensions(), true);
++  collect(reg->disabled_extensions(), false);
++  return out;
++}
++
++void ReadDirRecursiveToList(const base::FilePath& base_dir,
++                            const std::string& prefix,
++                            size_t max_bytes,
++                            size_t* used_bytes,
++                            base::ListValue* out_files,
++                            int* out_count) {
++  if (!base::DirectoryExists(base_dir) || *used_bytes >= max_bytes) return;
++  base::FileEnumerator it(base_dir, /*recursive=*/true,
++                          base::FileEnumerator::FILES);
++  for (base::FilePath full = it.Next(); !full.empty(); full = it.Next()) {
++    if (*used_bytes >= max_bytes) break;
++    const std::string bname = full.BaseName().AsUTF8Unsafe();
++    if (ShouldSkipLevelDbFile(bname)) continue;
++    base::FilePath rel_fp;
++    if (!base_dir.AppendRelativePath(full, &rel_fp)) continue;
++    std::string rel = rel_fp.AsUTF8Unsafe();
++    base::ReplaceChars(rel, "\\", "/", &rel);
++    if (!prefix.empty()) rel = prefix + "/" + rel;
++    if (!IsSafeRelativePath(rel)) continue;
++
++    const size_t remaining = max_bytes - *used_bytes;
++    std::string data;
++    if (!base::ReadFileToStringWithMaxSize(full, &data, remaining)) {
++      continue;
++    }
++    *used_bytes += data.size();
++    base::DictValue f;
++    f.Set("path", std::move(rel));
++    f.Set("data_b64", base::Base64Encode(base::as_byte_span(data)));
++    out_files->Append(std::move(f));
++    (*out_count)++;
++  }
++}
++
++struct DiskExportResult {
++  base::ListValue local_storage;
++  int localstorage_files = 0;
++  base::ListValue ext_settings_files;
++  int ext_data_files = 0;
++};
++
++DiskExportResult ReadDiskSyncDataOnPool(
++    std::vector<std::pair<std::string, base::FilePath>> partition_paths,
++    base::FilePath profile_path,
++    bool read_local_storage,
++    bool read_ext_data) {
++  DiskExportResult res;
++  if (read_local_storage) {
++    size_t used = 0;
++    for (const auto& [pid, ppath] : partition_paths) {
++      if (used >= kMaxLocalStorageRawBytes) break;
++      base::FilePath ls_dir =
++          ppath.AppendASCII("Local Storage").AppendASCII("leveldb");
++      base::ListValue files;
++      int cnt = 0;
++      ReadDirRecursiveToList(ls_dir, "", kMaxLocalStorageRawBytes, &used,
++                             &files, &cnt);
++      if (!files.empty()) {
++        base::DictValue entry;
++        entry.Set("partition", pid);
++        entry.Set("files", std::move(files));
++        res.local_storage.Append(std::move(entry));
++        res.localstorage_files += cnt;
++      }
++    }
++  }
++  if (read_ext_data) {
++    size_t used = 0;
++    for (const char* dir_name : kExtSettingsDirs) {
++      if (used >= kMaxExtDataRawBytes) break;
++      ReadDirRecursiveToList(profile_path.AppendASCII(dir_name), dir_name,
++                             kMaxExtDataRawBytes, &used,
++                             &res.ext_settings_files, &res.ext_data_files);
++    }
++  }
++  return res;
++}
++
++bool IsAllowedExtSettingsRelPath(const std::string& rel) {
++  if (!IsSafeRelativePath(rel)) return false;
++  for (const char* dir_name : kExtSettingsDirs) {
++    const std::string prefix = std::string(dir_name) + "/";
++    if (base::StartsWith(rel, prefix, base::CompareCase::SENSITIVE)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++struct FileToWrite {
++  base::FilePath target_path;
++  std::string data_b64;
++};
++
++void WriteFilesOnPool(std::vector<FileToWrite> files) {
++  for (const auto& f : files) {
++    if (f.target_path.empty()) continue;
++    const std::string bname = f.target_path.BaseName().AsUTF8Unsafe();
++    if (ShouldSkipLevelDbFile(bname)) continue;
++    std::string raw;
++    if (!base::Base64Decode(f.data_b64, &raw)) continue;
++    const base::FilePath dir = f.target_path.DirName();
++    if (!dir.empty()) {
++      base::CreateDirectory(dir);
++    }
++    base::WriteFile(f.target_path, raw);
++  }
++}
++
++struct UnpackedRestoreItem {
++  std::string id;
++  std::string path;
++  bool enabled = true;
++  bool pinned = false;
++};
++
++std::vector<UnpackedRestoreItem> FilterExistingUnpackedOnPool(
++    std::vector<UnpackedRestoreItem> items) {
++  std::vector<UnpackedRestoreItem> valid;
++  for (auto& item : items) {
++    if (item.path.empty()) continue;
++    const base::FilePath p = base::FilePath::FromUTF8Unsafe(item.path);
++    if (base::DirectoryExists(p) &&
++        base::PathExists(p.AppendASCII("manifest.json"))) {
++      valid.push_back(std::move(item));
++    }
++  }
++  return valid;
++}
++
++void ApplyUnpackedPostState(base::WeakPtr<Profile> profile_weak,
++                            bool enabled,
++                            bool pinned,
++                            const extensions::Extension* ext,
++                            const base::FilePath& /*path*/,
++                            const std::u16string& /*error*/) {
++  Profile* profile = profile_weak.get();
++  if (!profile || !ext) return;
++  if (auto* registrar = extensions::ExtensionRegistrar::Get(profile)) {
++    if (enabled) {
++      registrar->EnableExtension(ext->id());
++    } else {
++      registrar->DisableExtension(
++          ext->id(), {extensions::disable_reason::DISABLE_USER_ACTION});
++    }
++  }
++  if (auto* toolbar = ToolbarActionsModel::Get(profile)) {
++    toolbar->SetActionVisibility(ext->id(), pinned);
++  }
++}
++
++void LoadUnpackedItemsOnUiThread(base::WeakPtr<Profile> profile_weak,
++                                 std::vector<UnpackedRestoreItem> items) {
++  Profile* profile = profile_weak.get();
++  if (!profile) return;
++  auto* reg = extensions::ExtensionRegistry::Get(profile);
++  if (!reg) return;
++  for (const auto& item : items) {
++    if (!item.id.empty() && reg->GetInstalledExtension(item.id)) {
++      if (auto* registrar = extensions::ExtensionRegistrar::Get(profile)) {
++        if (item.enabled) {
++          registrar->EnableExtension(item.id);
++        } else {
++          registrar->DisableExtension(
++              item.id, {extensions::disable_reason::DISABLE_USER_ACTION});
++        }
++      }
++      if (auto* toolbar = ToolbarActionsModel::Get(profile)) {
++        toolbar->SetActionVisibility(item.id, item.pinned);
++      }
++      continue;
++    }
++    const base::FilePath ext_path = base::FilePath::FromUTF8Unsafe(item.path);
++    auto installer = extensions::UnpackedInstaller::Create(profile);
++    installer->set_be_noisy_on_failure(false);
++    installer->set_completion_callback(base::BindOnce(
++        &ApplyUnpackedPostState, profile_weak, item.enabled, item.pinned));
++    installer->Load(ext_path);
++  }
++}
++
++class AsyncPayloadCollector
++    : public base::RefCounted<AsyncPayloadCollector> {
++ public:
++  AsyncPayloadCollector(
++      base::WeakPtr<Profile> profile,
++      base::DictValue root,
++      SyncOptions options,
++      SyncSummary summary,
++      std::vector<PartitionTarget> targets,
++      base::OnceCallback<void(std::string, SyncSummary)> done)
++      : profile_(std::move(profile)),
++        root_(std::move(root)),
++        options_(options),
++        summary_(std::move(summary)),
++        targets_(std::move(targets)),
++        done_(std::move(done)) {
++    for (const auto& t : targets_) {
++      partition_paths_.emplace_back(t.id, t.path);
++    }
++  }
++
++  void Start() {
++    if (!options_.cookies_and_storage || targets_.empty()) {
++      FetchDiskData();
++      return;
++    }
++    pending_cookies_ = targets_.size();
++    for (const auto& t : targets_) {
++      auto* cm = t.partition->GetCookieManagerForBrowserProcess();
++      if (!cm) {
++        OnPartitionCookies(t.id, {});
++        continue;
++      }
++      cm->GetAllCookies(base::BindOnce(
++          &AsyncPayloadCollector::OnPartitionCookies, this, t.id));
++    }
++  }
++
++ private:
++  friend class base::RefCounted<AsyncPayloadCollector>;
++  ~AsyncPayloadCollector() = default;
++
++  void OnPartitionCookies(std::string pid,
++                          const std::vector<net::CanonicalCookie>& cookies) {
++    base::ListValue list;
++    for (const auto& c : cookies) {
++      if (static_cast<size_t>(summary_.cookies_count) >= kMaxSyncCookies) {
++        break;
++      }
++      list.Append(CookieToDict(c));
++      summary_.cookies_count++;
++    }
++    if (!list.empty()) {
++      cookies_by_partition_.Set(pid, std::move(list));
++    }
++    if (--pending_cookies_ == 0) {
++      FetchDiskData();
++    }
++  }
++
++  void FetchDiskData() {
++    if (!profile_) {
++      Finish();
++      return;
++    }
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++        base::BindOnce(&ReadDiskSyncDataOnPool, partition_paths_,
++                       profile_->GetPath(), options_.cookies_and_storage,
++                       options_.extension_data),
++        base::BindOnce(&AsyncPayloadCollector::OnDiskData, this));
++  }
++
++  void OnDiskData(DiskExportResult res) {
++    if (options_.cookies_and_storage) {
++      if (!cookies_by_partition_.empty()) {
++        root_.Set("cookies_by_partition", std::move(cookies_by_partition_));
++      }
++      if (!res.local_storage.empty()) {
++        root_.Set("local_storage", std::move(res.local_storage));
++      }
++      summary_.localstorage_files = res.localstorage_files;
++    }
++    if (options_.extension_data) {
++      if (!res.ext_settings_files.empty()) {
++        root_.Set("extension_settings_files",
++                  std::move(res.ext_settings_files));
++      }
++      summary_.ext_data_files = res.ext_data_files;
++    }
++    Finish();
++  }
++
++  void Finish() {
++    std::string json;
++    base::JSONWriter::Write(root_, &json);
++    std::move(done_).Run(std::move(json), std::move(summary_));
++  }
++
++  base::WeakPtr<Profile> profile_;
++  base::DictValue root_;
++  SyncOptions options_;
++  SyncSummary summary_;
++  std::vector<PartitionTarget> targets_;
++  std::vector<std::pair<std::string, base::FilePath>> partition_paths_;
++  base::DictValue cookies_by_partition_;
++  size_t pending_cookies_ = 0;
++  base::OnceCallback<void(std::string, SyncSummary)> done_;
++};
++
++void BuildPayloadAsync(
++    Profile* profile,
++    const SyncOptions& options,
++    base::OnceCallback<void(std::string, SyncSummary)> done) {
++  SyncSummary summary;
++  if (!profile) {
++    std::move(done).Run("", std::move(summary));
++    return;
++  }
++  base::DictValue root = SerializeProfilePayloadDict(profile, options, &summary);
++  if (options.extension_data) {
++    base::ListValue unpacked = CollectUnpackedExtensions(profile);
++    summary.unpacked_extensions = static_cast<int>(unpacked.size());
++    if (!unpacked.empty()) {
++      root.Set("unpacked_extensions", std::move(unpacked));
++    }
++  }
++  if (!options.cookies_and_storage && !options.extension_data) {
++    std::string json;
++    base::JSONWriter::Write(root, &json);
++    std::move(done).Run(std::move(json), std::move(summary));
++    return;
++  }
++  auto targets = options.cookies_and_storage
++                     ? CollectPartitionTargets(profile)
++                     : std::vector<PartitionTarget>();
++  auto collector = base::MakeRefCounted<AsyncPayloadCollector>(
++      profile->GetWeakPtr(), std::move(root), options, std::move(summary),
++      std::move(targets), std::move(done));
++  collector->Start();
+ }
+ 
+ std::string BuildCrxDownloadUrl(const std::string& ext_id) {
+@@ -1173,6 +1706,99 @@ void ApplyImportPayloadOnUiThread(
+   }
+   summary.extensions_total = static_cast<int>(exts.size());
+ 
++  // Restore cookies and Local Storage across Default + isolated sessions.
++  if (options.cookies_and_storage) {
++    if (const auto* cbp = root.FindDict("cookies_by_partition")) {
++      const net::CookieOptions copt = net::CookieOptions::MakeAllInclusive();
++      for (const auto [pid, val] : *cbp) {
++        if (!val.is_list()) continue;
++        content::StoragePartition* part = FindPartitionById(profile, pid);
++        auto* cm = part ? part->GetCookieManagerForBrowserProcess() : nullptr;
++        if (!cm) continue;
++        for (const auto& item : val.GetList()) {
++          if (!item.is_dict()) continue;
++          GURL src_url;
++          auto cc = DictToCookie(item.GetDict(), &src_url);
++          if (!cc) continue;
++          cm->SetCanonicalCookie(*cc, src_url, copt, base::DoNothing());
++          summary.cookies_count++;
++        }
++      }
++    }
++    if (const auto* ls_list = root.FindList("local_storage")) {
++      std::vector<FileToWrite> writes;
++      for (const auto& entry_val : *ls_list) {
++        const auto* entry = entry_val.GetIfDict();
++        if (!entry) continue;
++        const auto* pid = entry->FindString("partition");
++        const auto* files = entry->FindList("files");
++        if (!pid || !files) continue;
++        content::StoragePartition* part = FindPartitionById(profile, *pid);
++        if (!part) continue;
++        const base::FilePath ls_dir =
++            part->GetPath().AppendASCII("Local Storage").AppendASCII("leveldb");
++        for (const auto& fval : *files) {
++          const auto* fd = fval.GetIfDict();
++          if (!fd) continue;
++          const auto* rel = fd->FindString("path");
++          const auto* b64 = fd->FindString("data_b64");
++          if (!rel || !b64 || !IsSafeRelativePath(*rel)) continue;
++          writes.push_back({AppendSafeRelativePath(ls_dir, *rel), *b64});
++          summary.localstorage_files++;
++        }
++      }
++      if (!writes.empty()) {
++        base::ThreadPool::PostTask(
++            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++            base::BindOnce(&WriteFilesOnPool, std::move(writes)));
++      }
++    }
++  }
++
++  // Restore extension settings storage and auto-reload unpacked dev extensions.
++  if (options.extension_data) {
++    if (const auto* ef_list = root.FindList("extension_settings_files")) {
++      std::vector<FileToWrite> writes;
++      for (const auto& fval : *ef_list) {
++        const auto* fd = fval.GetIfDict();
++        if (!fd) continue;
++        const auto* rel = fd->FindString("path");
++        const auto* b64 = fd->FindString("data_b64");
++        if (!rel || !b64 || !IsAllowedExtSettingsRelPath(*rel)) continue;
++        writes.push_back(
++            {AppendSafeRelativePath(profile->GetPath(), *rel), *b64});
++        summary.ext_data_files++;
++      }
++      if (!writes.empty()) {
++        base::ThreadPool::PostTask(
++            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++            base::BindOnce(&WriteFilesOnPool, std::move(writes)));
++      }
++    }
++    if (const auto* u_list = root.FindList("unpacked_extensions")) {
++      std::vector<UnpackedRestoreItem> items;
++      for (const auto& uval : *u_list) {
++        const auto* ud = uval.GetIfDict();
++        if (!ud) continue;
++        const auto* path = ud->FindString("path");
++        if (!path || path->empty()) continue;
++        UnpackedRestoreItem item;
++        if (const auto* id = ud->FindString("id")) item.id = *id;
++        item.path = *path;
++        item.enabled = ud->FindBool("enabled").value_or(true);
++        item.pinned = ud->FindBool("pinned").value_or(false);
++        items.push_back(std::move(item));
++      }
++      if (!items.empty()) {
++        summary.unpacked_extensions = static_cast<int>(items.size());
++        base::ThreadPool::PostTaskAndReplyWithResult(
++            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++            base::BindOnce(&FilterExistingUnpackedOnPool, std::move(items)),
++            base::BindOnce(&LoadUnpackedItemsOnUiThread, profile_weak));
++      }
++    }
++  }
++
+   if (exts.empty()) {
+     summary.ok = true;
+     std::move(done).Run(std::move(summary));
+@@ -1239,23 +1865,29 @@ void ExportSyncBundle(Profile* profile,
+                       const std::string& passphrase,
+                       const SyncOptions& options,
+                       base::OnceCallback<void(SyncSummary)> done) {
+-  SyncSummary summary;
+   if (!profile) {
++    SyncSummary summary;
+     summary.error = "Không tìm thấy hồ sơ trình duyệt.";
+     std::move(done).Run(std::move(summary));
+     return;
+   }
+-  std::string payload_json =
+-      SerializeProfilePayloadInternal(profile, options, &summary);
+-  if (payload_json.empty()) {
+-    summary.error = "Không tuần tự hóa được dữ liệu đồng bộ.";
+-    std::move(done).Run(std::move(summary));
+-    return;
+-  }
+-
+-  auto worker = base::MakeRefCounted<SyncExportWorker>();
+-  worker->Run(out_path, std::move(payload_json), passphrase, std::move(summary),
+-              std::move(done));
++  BuildPayloadAsync(
++      profile, options,
++      base::BindOnce(
++          [](base::FilePath out_path, std::string passphrase,
++             base::OnceCallback<void(SyncSummary)> done,
++             std::string payload_json, SyncSummary summary) {
++            if (payload_json.empty()) {
++              summary.error = "Không tuần tự hóa được dữ liệu đồng bộ.";
++              std::move(done).Run(std::move(summary));
++              return;
++            }
++            auto worker = base::MakeRefCounted<SyncExportWorker>();
++            worker->Run(out_path, std::move(payload_json),
++                        std::move(passphrase), std::move(summary),
++                        std::move(done));
++          },
++          out_path, passphrase, std::move(done)));
+ }
+ 
+ void ImportSyncBundle(Profile* profile,
+@@ -1279,12 +1911,6 @@ void ImportSyncBundle(Profile* profile,
+ 
+ namespace {
+ 
+-std::string SerializeProfilePayload(Profile* profile,
+-                                    const SyncOptions& options,
+-                                    SyncSummary* summary) {
+-  return SerializeProfilePayloadInternal(profile, options, summary);
+-}
+-
+ class RemoteSyncClient : public base::RefCounted<RemoteSyncClient> {
+  public:
+   void Push(base::WeakPtr<Profile> profile,
+@@ -1644,18 +2270,29 @@ void PushSyncToRemote(Profile* profile,
+       effective_pass = DecryptSecretDpapi(*p_dpapi);
+     }
+   }
+-  SyncSummary summary;
+-  std::string payload = SerializeProfilePayload(profile, options, &summary);
+-  if (payload.empty()) {
+-    summary.error = "Không tạo được dữ liệu đồng bộ.";
+-    std::move(done).Run(std::move(summary));
+-    return;
+-  }
+-  auto client = base::MakeRefCounted<RemoteSyncClient>();
+-  client->Push(profile->GetWeakPtr(), BuildRemoteBundleUrl(*url_s),
+-               std::move(token), last_etag, force_overwrite,
+-               std::move(payload), std::move(effective_pass),
+-               std::move(summary), std::move(done));
++  BuildPayloadAsync(
++      profile, options,
++      base::BindOnce(
++          [](base::WeakPtr<Profile> profile_weak, std::string bundle_url,
++             std::string token, std::string last_etag, bool force_overwrite,
++             std::string effective_pass,
++             base::OnceCallback<void(SyncSummary)> done, std::string payload,
++             SyncSummary summary) {
++            if (payload.empty()) {
++              summary.error = "Không tạo được dữ liệu đồng bộ.";
++              std::move(done).Run(std::move(summary));
++              return;
++            }
++            auto client = base::MakeRefCounted<RemoteSyncClient>();
++            client->Push(std::move(profile_weak), std::move(bundle_url),
++                         std::move(token), std::move(last_etag),
++                         force_overwrite, std::move(payload),
++                         std::move(effective_pass), std::move(summary),
++                         std::move(done));
++          },
++          profile->GetWeakPtr(), BuildRemoteBundleUrl(*url_s),
++          std::move(token), last_etag, force_overwrite,
++          std::move(effective_pass), std::move(done)));
+ }
+ 
+ void PullSyncFromRemote(
+@@ -1752,23 +2389,32 @@ void SealCurrentProfileForSync(
+     base::OnceCallback<void(std::optional<std::string> sealed_json,
+                             SyncSummary summary,
+                             std::string error)> done) {
+-  SyncSummary summary;
+   if (!profile) {
++    SyncSummary summary;
+     std::move(done).Run(std::nullopt, std::move(summary),
+                         "Không tìm thấy hồ sơ trình duyệt.");
+     return;
+   }
+-  std::string payload = SerializeProfilePayload(profile, options, &summary);
+-  if (payload.empty()) {
+-    std::move(done).Run(std::nullopt, std::move(summary),
+-                        "Không tạo được dữ liệu đồng bộ.");
+-    return;
+-  }
+-  base::ThreadPool::PostTaskAndReplyWithResult(
+-      FROM_HERE, {base::TaskPriority::USER_VISIBLE},
+-      base::BindOnce(&SealStringOnPool, std::move(payload), passphrase),
+-      base::BindOnce(&DeliverSealedResult, std::move(summary),
+-                     std::move(done)));
++  BuildPayloadAsync(
++      profile, options,
++      base::BindOnce(
++          [](std::string passphrase,
++             base::OnceCallback<void(std::optional<std::string>, SyncSummary,
++                                     std::string)> done,
++             std::string payload, SyncSummary summary) {
++            if (payload.empty()) {
++              std::move(done).Run(std::nullopt, std::move(summary),
++                                  "Không tạo được dữ liệu đồng bộ.");
++              return;
++            }
++            base::ThreadPool::PostTaskAndReplyWithResult(
++                FROM_HERE, {base::TaskPriority::USER_VISIBLE},
++                base::BindOnce(&SealStringOnPool, std::move(payload),
++                               std::move(passphrase)),
++                base::BindOnce(&DeliverSealedResult, std::move(summary),
++                               std::move(done)));
++          },
++          passphrase, std::move(done)));
+ }
+ 
+ void RecordSyncWatermarkMs(const base::FilePath& profile_path, int64_t ts_ms) {
+diff --git a/chrome/browser/crb_containers/sync_manager.h b/chrome/browser/crb_containers/sync_manager.h
+index 3213c995bf..6e9efc9d89 100644
+--- a/chrome/browser/crb_containers/sync_manager.h
++++ b/chrome/browser/crb_containers/sync_manager.h
+@@ -16,7 +16,7 @@ class Profile;
+ 
+ namespace crb_containers {
+ 
+-inline constexpr int kSyncSchemaVersion = 5;
++inline constexpr int kSyncSchemaVersion = 6;
+ 
+ struct SyncExtensionItem {
+   std::string id;
+@@ -36,6 +36,8 @@ struct SyncOptions {
+   bool sessions_and_rules = true;
+   bool sidebar = true;
+   bool include_proxy_passwords = false;
++  bool cookies_and_storage = false;
++  bool extension_data = false;
+ };
+ 
+ struct SyncSummary {
+@@ -57,6 +59,10 @@ struct SyncSummary {
+   int sidebar_sites_count = 0;
+   int bundled_extensions_synced = 0;
+   int settings_applied = 0;
++  int cookies_count = 0;
++  int localstorage_files = 0;
++  int ext_data_files = 0;
++  int unpacked_extensions = 0;
+   std::vector<std::string> installed_ids;
+   std::vector<std::string> failed_ids;
+ };
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index ea1395a555..9ca2e9ff36 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -431,6 +431,8 @@ body {
+         <label class="opt"><input type="checkbox" id="opt-settings" checked /> Cài đặt &amp; Quyền riêng tư</label>
+         <label class="opt"><input type="checkbox" id="opt-sessions" checked /> Phiên, Quy tắc &amp; Proxy</label>
+         <label class="opt"><input type="checkbox" id="opt-sidebar" checked /> Thanh bên phải</label>
++        <label class="opt"><input type="checkbox" id="opt-cookies" /> Cookie &amp; Local Storage (theo phiên)</label>
++        <label class="opt"><input type="checkbox" id="opt-ext-data" /> Dữ liệu &amp; tiện ích nhà phát triển</label>
+       </div>
+     </section>
+ 
+@@ -466,9 +468,29 @@ function readOpts() {
+     theme_and_home: document.getElementById("opt-settings").checked,
+     sessions_and_rules: document.getElementById("opt-sessions").checked,
+     sidebar: document.getElementById("opt-sidebar").checked,
++    cookies_and_storage: document.getElementById("opt-cookies").checked,
++    extension_data: document.getElementById("opt-ext-data").checked,
+     include_proxy_passwords: true,
+   };
+ }
++const OPT_IDS = ["opt-ext", "opt-bm", "opt-settings", "opt-sessions", "opt-sidebar", "opt-cookies", "opt-ext-data"];
++try {
++  const saved = JSON.parse(localStorage.getItem("tl_sync_opts") || "{}");
++  for (const id of OPT_IDS) {
++    const el = document.getElementById(id);
++    if (el && typeof saved[id] === "boolean") el.checked = saved[id];
++  }
++} catch (e) {}
++for (const id of OPT_IDS) {
++  const el = document.getElementById(id);
++  if (el) el.addEventListener("change", () => {
++    try {
++      const m = {};
++      for (const k of OPT_IDS) { const e = document.getElementById(k); if (e) m[k] = e.checked; }
++      localStorage.setItem("tl_sync_opts", JSON.stringify(m));
++    } catch (e) {}
++  });
++}
+ window.crbReceiveSyncState = (s) => {
+   if (!s) return;
+   applyTheme(s.theme || "auto");
+@@ -602,22 +624,32 @@ window.crbSyncDone = (r) => {
+   } else if (op === "save_pass") {
+     showBox("sync-status", "Đã lưu mật khẩu mã hóa trên máy này.", "ok");
+   } else if (op === "push") {
++    let extra = "";
++    if (r.cookies_count) extra += ", " + r.cookies_count + " cookie";
++    if (r.localstorage_files) extra += ", " + r.localstorage_files + " tệp lưu trữ trang";
++    if (r.ext_data_files) extra += ", " + r.ext_data_files + " tệp dữ liệu tiện ích";
++    if (r.unpacked_extensions) extra += ", " + r.unpacked_extensions + " tiện ích nhà phát triển";
+     showBox("sync-status",
+             "Đã sao lưu: " + r.extensions_total + " tiện ích, " +
+             r.bookmarks_imported + " dấu trang, " + r.sessions_count + " phiên, " +
+-            r.rules_count + " quy tắc, " + (r.sidebar_sites_count || 0) + " web thanh bên.", "ok");
++            r.rules_count + " quy tắc, " + (r.sidebar_sites_count || 0) + " web thanh bên" + extra + ".", "ok");
+   } else if (op === "pull") {
+     if (r.skipped_older) {
+       showBox("sync-status",
+               "Đã giữ bản trên máy này vì mới hơn bản trên tài khoản đồng bộ.", "ok");
+     } else {
++      let extra = "";
++      if (r.cookies_count) extra += " · cookie " + r.cookies_count;
++      if (r.localstorage_files) extra += " · lưu trữ trang " + r.localstorage_files;
++      if (r.ext_data_files) extra += " · dữ liệu tiện ích " + r.ext_data_files;
++      if (r.unpacked_extensions) extra += " · tiện ích nhà phát triển " + r.unpacked_extensions;
+       showBox("sync-status",
+               "Đồng bộ xong: tiện ích đã cài " + r.extensions_installed +
+               ", có sẵn " + r.extensions_already_present +
+               ", lỗi " + r.extensions_failed +
+               " · dấu trang mới " + r.bookmarks_imported +
+               " · phiên " + r.sessions_count + " · quy tắc " + r.rules_count +
+-              " · thanh bên " + (r.sidebar_sites_count || 0) + ".",
++              " · thanh bên " + (r.sidebar_sites_count || 0) + extra + ".",
+               r.extensions_failed > 0 ? "" : "ok");
+     }
+   }
+@@ -743,6 +775,8 @@ SyncOptions ParseOptions(const base::DictValue* d) {
+   o.theme_and_home = d->FindBool("theme_and_home").value_or(true);
+   o.sessions_and_rules = d->FindBool("sessions_and_rules").value_or(true);
+   o.sidebar = d->FindBool("sidebar").value_or(true);
++  o.cookies_and_storage = d->FindBool("cookies_and_storage").value_or(false);
++  o.extension_data = d->FindBool("extension_data").value_or(false);
+   o.include_proxy_passwords = true;
+   return o;
+ }
+@@ -761,6 +795,10 @@ base::DictValue SummaryToDict(const std::string& op, const SyncSummary& s) {
+   out.Set("rules_count", s.rules_count);
+   out.Set("sidebar_sites_count", s.sidebar_sites_count);
+   out.Set("bundled_extensions_synced", s.bundled_extensions_synced);
++  out.Set("cookies_count", s.cookies_count);
++  out.Set("localstorage_files", s.localstorage_files);
++  out.Set("ext_data_files", s.ext_data_files);
++  out.Set("unpacked_extensions", s.unpacked_extensions);
+   out.Set("skipped_older", s.skipped_older);
+   out.Set("exported_at_ms", static_cast<double>(s.exported_at_ms));
+   return out;
+diff --git a/chrome/browser/ui/toolbar/toolbar_actions_model.cc b/chrome/browser/ui/toolbar/toolbar_actions_model.cc
+index f35b42be33..55e87e9f86 100644
+--- a/chrome/browser/ui/toolbar/toolbar_actions_model.cc
++++ b/chrome/browser/ui/toolbar/toolbar_actions_model.cc
+@@ -348,6 +348,12 @@ void ToolbarActionsModel::OnReady() {
+ 
+ bool ToolbarActionsModel::ShouldAddExtension(
+     const extensions::Extension* extension) {
++  // Tải Video Nhanh is surfaced exclusively via the omnibox green button
++  // (CrbOmniboxIconButton) to avoid duplicating it on the toolbar/puzzle menu.
++  if (extension->id() == "kfcgagcfelbicgdbdgjbgfdoahajccbb") {
++    return false;
++  }
++
+   // In incognito mode, don't add any extensions that aren't incognito-enabled.
+   if (profile_->IsOffTheRecord() &&
+       !extensions::util::IsIncognitoEnabled(extension->id(), profile_)) {
+-- 
+2.55.0.windows.3
+
