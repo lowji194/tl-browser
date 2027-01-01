@@ -1,0 +1,646 @@
+From 80d5ede94e12c1e159329ca8a203d45d5a66355c Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Sat, 2 Jan 2027 01:05:01 +0700
+Subject: [PATCH] fix(warp): IPv4 endpoint failover with live warp=on probe, IP
+ retry, and Job Object cleanup
+
+---
+ chrome/browser/crb_containers/proxy_ui.cc     |  16 +
+ chrome/browser/crb_containers/warp_manager.cc | 469 ++++++++++++------
+ 2 files changed, 347 insertions(+), 138 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/proxy_ui.cc b/chrome/browser/crb_containers/proxy_ui.cc
+index ea612a2b3f..19cfa08a75 100644
+--- a/chrome/browser/crb_containers/proxy_ui.cc
++++ b/chrome/browser/crb_containers/proxy_ui.cc
+@@ -16,6 +16,7 @@
+ #include "base/memory/weak_ptr.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
++#include "base/task/single_thread_task_runner.h"
+ #include "base/task/thread_pool.h"
+ #include "base/time/time.h"
+ #include "base/values.h"
+@@ -372,6 +373,7 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+                     cur.direct_exceptions, cur.proxy_exceptions);
+     if (profile) {
+       ApplyMainProfileProxyPolicy(profile);
++      warp_ip_retries_ = 2;
+       StartIpCheck(profile);
+     }
+     if (IsJavascriptAllowed()) {
+@@ -483,6 +485,19 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+                          std::optional<std::string> body) {
+     const int64_t ms = (base::TimeTicks::Now() - started).InMilliseconds();
+     ip_loader_.reset();
++    if ((!body || body->empty()) && warp_ip_retries_ > 0 && IsWarpRunning()) {
++      warp_ip_retries_--;
++      Profile* profile = Profile::FromWebUI(web_ui());
++      if (profile) {
++        base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++            FROM_HERE,
++            base::BindOnce(&ProxyMessageHandler::StartIpCheck,
++                           weak_factory_.GetWeakPtr(), profile),
++            base::Milliseconds(900));
++        return;
++      }
++    }
++    warp_ip_retries_ = 0;
+     base::DictValue res;
+     if (!body || body->empty()) {
+       res.Set("ok", false);
+@@ -515,6 +530,7 @@ class ProxyMessageHandler : public content::WebUIMessageHandler,
+ 
+   int batch_total_ = 0;
+   int batch_done_ = 0;
++  int warp_ip_retries_ = 0;
+   std::unique_ptr<network::SimpleURLLoader> ip_loader_;
+   base::WeakPtrFactory<ProxyMessageHandler> weak_factory_{this};
+ };
+diff --git a/chrome/browser/crb_containers/warp_manager.cc b/chrome/browser/crb_containers/warp_manager.cc
+index 877ad4f80c..ad91aec616 100644
+--- a/chrome/browser/crb_containers/warp_manager.cc
++++ b/chrome/browser/crb_containers/warp_manager.cc
+@@ -11,6 +11,7 @@
+ #include <ws2tcpip.h>
+ #endif
+ 
++#include <algorithm>
+ #include <cstdint>
+ #include <cstdlib>
+ #include <memory>
+@@ -80,7 +81,11 @@ struct WarpRuntime {
+   base::Process process;
+   int port = 0;
+   base::FilePath active_conf_path;
++#if BUILDFLAG(IS_WIN)
++  HANDLE job_handle = nullptr;
++#endif
+   bool atexit_registered = false;
++  uint64_t generation = 0;
+   std::unique_ptr<network::SimpleURLLoader> reg_loader;
+   std::vector<base::OnceCallback<void(WarpStartResult)>> pending_callbacks;
+   bool starting = false;
+@@ -112,6 +117,21 @@ std::string FormatUtcIso8601NoMs() {
+                             ex.day_of_month, ex.hour, ex.minute, ex.second);
+ }
+ 
++std::string NormalizeEndpoint(const std::string& raw) {
++  std::string ep = std::string(base::TrimWhitespaceASCII(raw, base::TRIM_ALL));
++  if (ep.empty() ||
++      base::StartsWith(ep, "engage.cloudflareclient.com",
++                       base::CompareCase::INSENSITIVE_ASCII)) {
++    // Force IPv4 anycast endpoint so wireproxy never stalls trying flaky IPv6
++    // UDP routes from dual-stack DNS resolution.
++    return "162.159.192.1:2408";
++  }
++  if (base::EndsWith(ep, ":0", base::CompareCase::SENSITIVE)) {
++    ep = ep.substr(0, ep.size() - 2) + ":2408";
++  }
++  return ep;
++}
++
+ std::optional<WarpCreds> LoadCachedCreds(const base::FilePath& profile_path) {
+   std::string content;
+   if (!base::ReadFileToString(profile_path.AppendASCII(kWarpCredsFile),
+@@ -134,7 +154,7 @@ std::optional<WarpCreds> LoadCachedCreds(const base::FilePath& profile_path) {
+   WarpCreds c;
+   c.private_key_b64 = DecryptSecretDpapi(*priv_dpapi);
+   c.peer_public_key = *peer_pub;
+-  c.endpoint = *endpoint;
++  c.endpoint = NormalizeEndpoint(*endpoint);
+   c.v4 = *v4;
+   c.v6 = v6 ? *v6 : "";
+   if (!c.IsValid()) {
+@@ -160,17 +180,6 @@ bool SaveCachedCreds(const base::FilePath& profile_path, const WarpCreds& c) {
+   return base::WriteFile(profile_path.AppendASCII(kWarpCredsFile), json);
+ }
+ 
+-std::string NormalizeEndpoint(const std::string& raw) {
+-  std::string ep = std::string(base::TrimWhitespaceASCII(raw, base::TRIM_ALL));
+-  if (ep.empty()) {
+-    return "engage.cloudflareclient.com:2408";
+-  }
+-  if (base::EndsWith(ep, ":0", base::CompareCase::SENSITIVE)) {
+-    ep = ep.substr(0, ep.size() - 2) + ":2408";
+-  }
+-  return ep;
+-}
+-
+ #if BUILDFLAG(IS_WIN)
+ void EnsureWinsockInit() {
+   static const bool inited = []() {
+@@ -258,21 +267,139 @@ struct SpawnOutcome {
+   std::string error;
+ };
+ 
++#if BUILDFLAG(IS_WIN)
++bool RecvWithTimeout(SOCKET s, char* buf, int cap, int* out_len) {
++  *out_len = recv(s, buf, cap, 0);
++  return *out_len > 0;
++}
++
++bool SendAll(SOCKET s, std::string_view data) {
++  while (!data.empty()) {
++    int n = send(s, data.data(), static_cast<int>(data.size()), 0);
++    if (n <= 0) {
++      return false;
++    }
++    data.remove_prefix(static_cast<size_t>(n));
++  }
++  return true;
++}
++
++// Verifies the real WireGuard tunnel end-to-end by performing a SOCKS5 CONNECT
++// and plain HTTP GET http://cloudflare.com/cdn-cgi/trace looking for warp=on.
++bool VerifyWarpTunnelHttp(int port, int timeout_ms) {
++  EnsureWinsockInit();
++  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
++  if (s == INVALID_SOCKET) {
++    return false;
++  }
++  DWORD tv = static_cast<DWORD>(timeout_ms);
++  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv),
++             sizeof(tv));
++  setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&tv),
++             sizeof(tv));
++
++  sockaddr_in addr = {};
++  addr.sin_family = AF_INET;
++  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++  addr.sin_port = htons(static_cast<u_short>(port));
++  bool ok = false;
++  if (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
++    static constexpr char kGreet[] = {'\x05', '\x01', '\x00'};
++    char reply[16] = {};
++    int rlen = 0;
++    if (SendAll(s, std::string_view(kGreet, 3)) &&
++        RecvWithTimeout(s, reply, 2, &rlen) && rlen == 2 && reply[0] == 0x05 &&
++        reply[1] == 0x00) {
++      static constexpr std::string_view kHost = "cloudflare.com";
++      std::string req;
++      req.push_back(0x05);
++      req.push_back(0x01);  // CONNECT
++      req.push_back(0x00);
++      req.push_back(0x03);  // domain name
++      req.push_back(static_cast<char>(kHost.size()));
++      req.append(kHost);
++      req.push_back(0x00);
++      req.push_back(0x50);  // port 80
++      if (SendAll(s, req) && RecvWithTimeout(s, reply, 10, &rlen) &&
++          rlen >= 2 && reply[0] == 0x05 && reply[1] == 0x00) {
++        static constexpr std::string_view kHttp =
++            "GET /cdn-cgi/trace HTTP/1.1\r\n"
++            "Host: cloudflare.com\r\n"
++            "Connection: close\r\n\r\n";
++        if (SendAll(s, kHttp)) {
++          std::string body;
++          char buf[1024];
++          while (body.size() < 4096) {
++            int n = recv(s, buf, sizeof(buf), 0);
++            if (n <= 0) {
++              break;
++            }
++            body.append(buf, static_cast<size_t>(n));
++            if (body.find("warp=on") != std::string::npos) {
++              ok = true;
++              break;
++            }
++          }
++        }
++      }
++    }
++  }
++  closesocket(s);
++  return ok;
++}
++#else
++bool VerifyWarpTunnelHttp(int port, int /*timeout_ms*/) {
++  return port > 0;
++}
++#endif
++
++std::vector<std::string> BuildCandidateEndpoints(const std::string& preferred) {
++  std::vector<std::string> out;
++  auto push_unique = [&out](const std::string& ep) {
++    if (ep.empty()) {
++      return;
++    }
++    for (const auto& existing : out) {
++      if (existing == ep) {
++        return;
++      }
++    }
++    out.push_back(ep);
++  };
++  push_unique(NormalizeEndpoint(preferred));
++  static constexpr const char* kPool[] = {
++      "162.159.192.4:2408",
++      "162.159.192.2:2408",
++      "162.159.192.5:2408",
++      "162.159.192.6:2408",
++      "162.159.192.1:2408",
++      "162.159.192.3:2408",
++      "162.159.192.7:2408",
++      "162.159.193.1:2408",
++      "162.159.195.1:2408",
++  };
++  for (const char* ep : kPool) {
++    push_unique(ep);
++  }
++  return out;
++}
++
++bool IsGenerationCurrent(uint64_t expected_gen) {
++  auto& rt = GetRuntime();
++  base::AutoLock auto_lock(rt.lock);
++  return rt.generation == expected_gen;
++}
++
+ SpawnOutcome SpawnWireproxyOnWorker(const base::FilePath& profile_path,
+                                     const base::FilePath& binary_path,
+-                                    const WarpCreds& creds) {
++                                    WarpCreds creds,
++                                    uint64_t gen) {
+   SpawnOutcome out;
+   if (binary_path.empty() || !base::PathExists(binary_path)) {
+     out.error = "Không tìm thấy thành phần WARP";
+     return out;
+   }
+ 
+-  const int port = PickFreeLocalPort(kDefaultWarpPort);
+-  if (port <= 0) {
+-    out.error = "Không mở được cổng kết nối cục bộ cho WARP";
+-    return out;
+-  }
+-
+   const base::FilePath conf_dir = profile_path.AppendASCII(kWarpTempDir);
+   if (!base::CreateDirectory(conf_dir)) {
+     out.error = "Không tạo được cấu hình tạm cho WARP";
+@@ -285,138 +412,193 @@ SpawnOutcome SpawnWireproxyOnWorker(const base::FilePath& profile_path,
+     addr_line += ", " + creds.v6 + "/128";
+   }
+ 
+-  const std::string conf =
+-      "[Interface]\n"
+-      "PrivateKey = " + creds.private_key_b64 + "\n"
+-      "Address = " + addr_line + "\n"
+-      "DNS = 1.1.1.1\n"
+-      "MTU = 1280\n"
+-      "\n"
+-      "[Peer]\n"
+-      "PublicKey = " + creds.peer_public_key + "\n"
+-      "Endpoint = " + creds.endpoint + "\n"
+-      "AllowedIPs = 0.0.0.0/0, ::/0\n"
+-      "KeepAlive = 25\n"
+-      "\n"
+-      "[Socks5]\n"
+-      "BindAddress = 127.0.0.1:" + base::NumberToString(port) + "\n";
+-
+-  if (!base::WriteFile(conf_path, conf)) {
+-    out.error = "Không ghi được cấu hình tạm cho WARP";
+-    return out;
+-  }
++  const auto candidates = BuildCandidateEndpoints(creds.endpoint);
++  const size_t max_tries = std::min<size_t>(candidates.size(), 6);
++
++  for (size_t idx = 0; idx < max_tries; ++idx) {
++    if (!IsGenerationCurrent(gen)) {
++      base::DeleteFile(conf_path);
++      out.error = "Đã hủy bật WARP";
++      return out;
++    }
++
++    const int port = PickFreeLocalPort(kDefaultWarpPort);
++    if (port <= 0) {
++      out.error = "Không mở được cổng kết nối cục bộ cho WARP";
++      return out;
++    }
++
++    const std::string& ep = candidates[idx];
++    const std::string conf =
++        "[Interface]\n"
++        "PrivateKey = " + creds.private_key_b64 + "\n"
++        "Address = " + addr_line + "\n"
++        "DNS = 1.1.1.1\n"
++        "MTU = 1280\n"
++        "\n"
++        "[Peer]\n"
++        "PublicKey = " + creds.peer_public_key + "\n"
++        "Endpoint = " + ep + "\n"
++        "AllowedIPs = 0.0.0.0/0, ::/0\n"
++        "KeepAlive = 25\n"
++        "\n"
++        "[Socks5]\n"
++        "BindAddress = 127.0.0.1:" + base::NumberToString(port) + "\n";
++
++    if (!base::WriteFile(conf_path, conf)) {
++      out.error = "Không ghi được cấu hình tạm cho WARP";
++      return out;
++    }
+ 
+-  base::CommandLine cmd(binary_path);
+-  cmd.AppendArg("-s");
+-  cmd.AppendArg("-c");
+-  cmd.AppendArgPath(conf_path);
++    base::CommandLine cmd(binary_path);
++    cmd.AppendArg("-s");
++    cmd.AppendArg("-c");
++    cmd.AppendArgPath(conf_path);
+ 
+ #if BUILDFLAG(IS_WIN)
+-  // Spawn wireproxy detached from console with explicit NUL stdio handles so
+-  // Go runtime inside a GUI parent process never blocks on invalid handles.
+-  SECURITY_ATTRIBUTES sa = {};
+-  sa.nLength = sizeof(sa);
+-  sa.bInheritHandle = TRUE;
+-  HANDLE nul_in = CreateFileW(L"NUL", GENERIC_READ,
+-                              FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+-  HANDLE nul_out = CreateFileW(L"NUL", GENERIC_WRITE,
+-                               FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+-                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+-
+-  STARTUPINFOW si = {};
+-  si.cb = sizeof(si);
+-  si.dwFlags = STARTF_USESHOWWINDOW;
+-  si.wShowWindow = SW_HIDE;
+-  BOOL inherit_handles = FALSE;
+-  if (nul_in != INVALID_HANDLE_VALUE && nul_out != INVALID_HANDLE_VALUE) {
+-    si.dwFlags |= STARTF_USESTDHANDLES;
+-    si.hStdInput = nul_in;
+-    si.hStdOutput = nul_out;
+-    si.hStdError = nul_out;
+-    inherit_handles = TRUE;
+-  }
+-
+-  std::wstring cmdline = cmd.GetCommandLineString();
+-  std::wstring workdir = binary_path.DirName().value();
+-  PROCESS_INFORMATION pi = {};
+-  const DWORD flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+-  const BOOL ok_spawn = CreateProcessW(
+-      nullptr, cmdline.data(), nullptr, nullptr, inherit_handles, flags,
+-      nullptr, workdir.empty() ? nullptr : workdir.c_str(), &si, &pi);
+-
+-  if (nul_in != INVALID_HANDLE_VALUE) {
+-    CloseHandle(nul_in);
+-  }
+-  if (nul_out != INVALID_HANDLE_VALUE) {
+-    CloseHandle(nul_out);
+-  }
++    SECURITY_ATTRIBUTES sa = {};
++    sa.nLength = sizeof(sa);
++    sa.bInheritHandle = TRUE;
++    HANDLE nul_in = CreateFileW(L"NUL", GENERIC_READ,
++                                FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
++                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++    HANDLE nul_out = CreateFileW(L"NUL", GENERIC_WRITE,
++                                 FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
++                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++
++    STARTUPINFOW si = {};
++    si.cb = sizeof(si);
++    si.dwFlags = STARTF_USESHOWWINDOW;
++    si.wShowWindow = SW_HIDE;
++    BOOL inherit_handles = FALSE;
++    if (nul_in != INVALID_HANDLE_VALUE && nul_out != INVALID_HANDLE_VALUE) {
++      si.dwFlags |= STARTF_USESTDHANDLES;
++      si.hStdInput = nul_in;
++      si.hStdOutput = nul_out;
++      si.hStdError = nul_out;
++      inherit_handles = TRUE;
++    }
+ 
+-  base::Process proc;
+-  if (ok_spawn) {
+-    CloseHandle(pi.hThread);
+-    proc = base::Process(pi.hProcess);
+-  }
++    std::wstring cmdline = cmd.GetCommandLineString();
++    std::wstring workdir = binary_path.DirName().value();
++    PROCESS_INFORMATION pi = {};
++    const DWORD flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
++    const BOOL ok_spawn = CreateProcessW(
++        nullptr, cmdline.data(), nullptr, nullptr, inherit_handles, flags,
++        nullptr, workdir.empty() ? nullptr : workdir.c_str(), &si, &pi);
++
++    if (nul_in != INVALID_HANDLE_VALUE) {
++      CloseHandle(nul_in);
++    }
++    if (nul_out != INVALID_HANDLE_VALUE) {
++      CloseHandle(nul_out);
++    }
++
++    base::Process proc;
++    if (ok_spawn) {
++      CloseHandle(pi.hThread);
++      {
++        auto& rt = GetRuntime();
++        base::AutoLock auto_lock(rt.lock);
++        if (!rt.job_handle) {
++          HANDLE job = CreateJobObjectW(nullptr, nullptr);
++          if (job) {
++            JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli = {};
++            jeli.BasicLimitInformation.LimitFlags =
++                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
++            if (SetInformationJobObject(job, JobObjectExtendedLimitInformation,
++                                        &jeli, sizeof(jeli))) {
++              rt.job_handle = job;
++            } else {
++              CloseHandle(job);
++            }
++          }
++        }
++        if (rt.job_handle) {
++          AssignProcessToJobObject(rt.job_handle, pi.hProcess);
++        }
++      }
++      proc = base::Process(pi.hProcess);
++    }
+ #else
+-  base::LaunchOptions opts;
+-  opts.start_hidden = true;
+-  opts.current_directory = binary_path.DirName();
+-  base::Process proc = base::LaunchProcess(cmd, opts);
++    base::LaunchOptions opts;
++    opts.start_hidden = true;
++    opts.current_directory = binary_path.DirName();
++    base::Process proc = base::LaunchProcess(cmd, opts);
+ #endif
+-  if (!proc.IsValid()) {
+-    base::DeleteFile(conf_path);
+-    out.error = "Không thể khởi động WARP";
+-    return out;
+-  }
+-
+-  // Poll TCP loopback until SOCKS5 listener is ready (up to 6s).
+-  bool ready = false;
+-  for (int i = 0; i < 60; ++i) {
+-    int exit_code = 0;
+-    if (proc.WaitForExitWithTimeout(base::TimeDelta(), &exit_code)) {
++    if (!proc.IsValid()) {
+       base::DeleteFile(conf_path);
+-      out.error = "WARP đã dừng bất thường";
++      out.error = "Không thể khởi động WARP";
+       return out;
+     }
+-    if (TryConnectLocal(port)) {
+-      ready = true;
+-      break;
++
++    // Wait for local SOCKS5 listener (up to 3s).
++    bool listening = false;
++    for (int i = 0; i < 30; ++i) {
++      if (!IsGenerationCurrent(gen)) {
++        proc.Terminate(0, /*wait=*/false);
++        base::DeleteFile(conf_path);
++        out.error = "Đã hủy bật WARP";
++        return out;
++      }
++      int exit_code = 0;
++      if (proc.WaitForExitWithTimeout(base::TimeDelta(), &exit_code)) {
++        break;
++      }
++      if (TryConnectLocal(port)) {
++        listening = true;
++        break;
++      }
++      base::PlatformThread::Sleep(base::Milliseconds(100));
+     }
+-    base::PlatformThread::Sleep(base::Milliseconds(100));
+-  }
+ 
+-  if (!ready) {
+-    proc.Terminate(0, /*wait=*/false);
+-    base::DeleteFile(conf_path);
+-    out.error = "WARP phản hồi quá chậm, vui lòng thử lại";
+-    return out;
+-  }
++    // Verify real end-to-end tunnel traffic (warp=on) before accepting.
++    if (listening && VerifyWarpTunnelHttp(port, /*timeout_ms=*/2800)) {
++      if (!IsGenerationCurrent(gen)) {
++        proc.Terminate(0, /*wait=*/false);
++        base::DeleteFile(conf_path);
++        out.error = "Đã hủy bật WARP";
++        return out;
++      }
+ 
+-  // Save active runtime state (stop any prior instance first).
+-  base::Process old_proc;
+-  base::FilePath old_conf;
+-  {
+-    auto& rt = GetRuntime();
+-    base::AutoLock auto_lock(rt.lock);
+-    old_proc = std::move(rt.process);
+-    old_conf = std::move(rt.active_conf_path);
+-    rt.process = std::move(proc);
+-    rt.port = port;
+-    rt.active_conf_path = conf_path;
+-    if (!rt.atexit_registered) {
+-      rt.atexit_registered = true;
+-      std::atexit(&AtExitStopWarp);
++      if (ep != creds.endpoint) {
++        creds.endpoint = ep;
++        SaveCachedCreds(profile_path, creds);
++      }
++
++      base::Process old_proc;
++      base::FilePath old_conf;
++      {
++        auto& rt = GetRuntime();
++        base::AutoLock auto_lock(rt.lock);
++        old_proc = std::move(rt.process);
++        old_conf = std::move(rt.active_conf_path);
++        rt.process = std::move(proc);
++        rt.port = port;
++        rt.active_conf_path = conf_path;
++        if (!rt.atexit_registered) {
++          rt.atexit_registered = true;
++          std::atexit(&AtExitStopWarp);
++        }
++      }
++      if (old_proc.IsValid()) {
++        old_proc.Terminate(0, /*wait=*/false);
++      }
++      if (!old_conf.empty() && old_conf != conf_path) {
++        base::DeleteFile(old_conf);
++      }
++
++      out.ok = true;
++      out.port = port;
++      return out;
+     }
+-  }
+-  if (old_proc.IsValid()) {
+-    old_proc.Terminate(0, /*wait=*/false);
+-  }
+-  if (!old_conf.empty() && old_conf != conf_path) {
+-    base::DeleteFile(old_conf);
++
++    proc.Terminate(0, /*wait=*/false);
++    proc.Close();
++    base::DeleteFile(conf_path);
+   }
+ 
+-  out.ok = true;
+-  out.port = port;
++  out.error = "Không kết nối được máy chủ WARP, vui lòng thử lại";
+   return out;
+ }
+ 
+@@ -436,10 +618,16 @@ void OnSpawnComplete(SpawnOutcome outcome) {
+ 
+ void LaunchWithCreds(const base::FilePath& profile_path,
+                      const WarpCreds& creds) {
++  uint64_t gen = 0;
++  {
++    auto& rt = GetRuntime();
++    base::AutoLock auto_lock(rt.lock);
++    gen = rt.generation;
++  }
+   const base::FilePath binary = GetWarpBinaryPath();
+   base::ThreadPool::PostTaskAndReplyWithResult(
+       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+-      base::BindOnce(&SpawnWireproxyOnWorker, profile_path, binary, creds),
++      base::BindOnce(&SpawnWireproxyOnWorker, profile_path, binary, creds, gen),
+       base::BindOnce(&OnSpawnComplete));
+ }
+ 
+@@ -476,6 +664,7 @@ void OnWarpRegistered(base::FilePath profile_path,
+   const base::DictValue* addrs = iface ? iface->FindDict("addresses") : nullptr;
+ 
+   const std::string* peer_pub = peer0 ? peer0->FindString("public_key") : nullptr;
++  const std::string* ep_v4 = ep_dict ? ep_dict->FindString("v4") : nullptr;
+   const std::string* ep_host = ep_dict ? ep_dict->FindString("host") : nullptr;
+   const std::string* v4 = addrs ? addrs->FindString("v4") : nullptr;
+   const std::string* v6 = addrs ? addrs->FindString("v6") : nullptr;
+@@ -490,7 +679,9 @@ void OnWarpRegistered(base::FilePath profile_path,
+   WarpCreds creds;
+   creds.private_key_b64 = std::move(priv_b64);
+   creds.peer_public_key = *peer_pub;
+-  creds.endpoint = NormalizeEndpoint(ep_host ? *ep_host : "");
++  const std::string preferred_ep =
++      (ep_v4 && !ep_v4->empty()) ? *ep_v4 : (ep_host ? *ep_host : "");
++  creds.endpoint = NormalizeEndpoint(preferred_ep);
+   creds.v4 = *v4;
+   creds.v6 = v6 ? *v6 : "";
+ 
+@@ -642,6 +833,7 @@ void StartWarp(Profile* profile,
+       return;
+     }
+     rt.starting = true;
++    rt.generation++;
+   }
+ 
+   const base::FilePath profile_path = profile->GetPath();
+@@ -666,6 +858,7 @@ void StopWarp() {
+     loader = std::move(rt.reg_loader);
+     rt.port = 0;
+     rt.starting = false;
++    rt.generation++;
+     cbs.swap(rt.pending_callbacks);
+   }
+   loader.reset();
+-- 
+2.55.0.windows.3
+
