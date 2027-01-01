@@ -1,0 +1,268 @@
+From ce835f4e1b9f2ffcc71d9f62d4175220c6cff0bf Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 11:05:10 +0700
+Subject: [PATCH] crb: add subtle TheLoi Studio hover lift & glow transitions
+ across all WebUIs
+
+---
+ chrome/browser/crb_containers/brand_config.h  | 33 +++++++++++++++++++
+ chrome/browser/crb_containers/m5_home_ui.cc   | 12 +++----
+ .../browser/crb_containers/mcp_webui_assets.h | 24 ++++++++++++++
+ .../crb_containers/proxy_webui_assets.h       | 24 ++++++++++++++
+ .../crb_containers/sessions_webui_assets.h    | 24 ++++++++++++++
+ chrome/browser/crb_containers/sidebar_ui.cc   | 24 ++++++++++++++
+ chrome/browser/crb_containers/sync_ui.cc      | 24 ++++++++++++++
+ 7 files changed, 159 insertions(+), 6 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/brand_config.h b/chrome/browser/crb_containers/brand_config.h
+index 22d103a2a7..3667f96a6f 100644
+--- a/chrome/browser/crb_containers/brand_config.h
++++ b/chrome/browser/crb_containers/brand_config.h
+@@ -212,6 +212,39 @@ select {
+   outline: 2px solid var(--accent-ring);
+   outline-offset: 1px;
+ }
++:where(.card, .stat, .kpi, .dl-card, .ext-card, .tab-row, .cookie-row, .item) {
++  transition: transform 170ms var(--ease), border-color 170ms ease, box-shadow 170ms ease;
++}
++:where(.card, .stat, .kpi, .dl-card, .ext-card, .tab-row, .cookie-row, .item):hover {
++  transform: translateY(-2px);
++  border-color: rgba(56, 189, 248, 0.36) !important;
++  box-shadow: 0 10px 24px rgba(30, 58, 138, 0.13), 0 2px 6px rgba(15, 23, 42, 0.05) !important;
++}
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) :where(.card, .stat, .kpi, .dl-card, .ext-card, .tab-row, .cookie-row, .item):hover {
++    border-color: rgba(56, 189, 248, 0.40) !important;
++    box-shadow: 0 12px 28px rgba(2, 6, 23, 0.56), 0 0 0 1px rgba(56, 189, 248, 0.12) !important;
++  }
++}
++:root[data-theme="dark"] :where(.card, .stat, .kpi, .dl-card, .ext-card, .tab-row, .cookie-row, .item):hover {
++  border-color: rgba(56, 189, 248, 0.40) !important;
++  box-shadow: 0 12px 28px rgba(2, 6, 23, 0.56), 0 0 0 1px rgba(56, 189, 248, 0.12) !important;
++}
++:where(.ghost, .ghost-btn, .btn, .danger, .sec-btn, .tab-btn, .tool-link) {
++  transition: transform 140ms var(--ease), border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
++}
++:where(.ghost, .ghost-btn, .btn, .danger, .sec-btn, .tab-btn, .tool-link):hover:not(:disabled) {
++  transform: translateY(-1px);
++  box-shadow: 0 4px 12px rgba(29, 78, 216, 0.14);
++}
++:where(button, .btn, .primary, .btn-primary, .ghost, .ghost-btn, .danger):active:not(:disabled) {
++  transform: translateY(0);
++}
++@media (prefers-reduced-motion: reduce) {
++  :where(.card, .stat, .kpi, .dl-card, .ext-card, .tab-row, .cookie-row, .item, .ghost, .ghost-btn, .btn, .primary, .btn-primary, .danger, .sec-btn, .tab-btn, .tool-link):hover {
++    transform: none !important;
++  }
++}
+ )CSS";
+ 
+ }  // namespace crb_containers
+diff --git a/chrome/browser/crb_containers/m5_home_ui.cc b/chrome/browser/crb_containers/m5_home_ui.cc
+index c11e59274c..4ff4486b9a 100644
+--- a/chrome/browser/crb_containers/m5_home_ui.cc
++++ b/chrome/browser/crb_containers/m5_home_ui.cc
+@@ -391,9 +391,9 @@ body {
+   cursor: pointer;
+ }
+ .tile:hover {
+-  transform: translateY(-1px);
+-  border-color: var(--home-border-strong);
+-  box-shadow: var(--home-shadow-hover);
++  transform: translateY(-3px);
++  border-color: rgba(56, 189, 248, 0.42);
++  box-shadow: 0 12px 26px rgba(14, 165, 233, 0.16), var(--home-shadow-hover);
+ }
+ .tile.tile-add {
+   background: transparent;
+@@ -495,9 +495,9 @@ body {
+ }
+ .tool-card:hover {
+   background: var(--home-card-solid);
+-  border-color: var(--home-accent);
+-  transform: translateY(-1px);
+-  box-shadow: 0 6px 18px rgba(14, 165, 233, 0.14);
++  border-color: rgba(56, 189, 248, 0.45);
++  transform: translateY(-2px);
++  box-shadow: 0 10px 22px rgba(14, 165, 233, 0.18), var(--home-shadow);
+ }
+ .tool-card:hover .t-ico {
+   background: var(--home-accent-soft);
+diff --git a/chrome/browser/crb_containers/mcp_webui_assets.h b/chrome/browser/crb_containers/mcp_webui_assets.h
+index b9ebbb1b80..617e7e663c 100644
+--- a/chrome/browser/crb_containers/mcp_webui_assets.h
++++ b/chrome/browser/crb_containers/mcp_webui_assets.h
+@@ -219,6 +219,30 @@ body {
+ ::-webkit-scrollbar { width: 7px; height: 7px; }
+ ::-webkit-scrollbar-track { background: transparent; }
+ ::-webkit-scrollbar-thumb { background: linear-gradient(180deg, rgba(59,130,246,0.45), rgba(6,182,212,0.45)); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
++
++:where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card) {
++  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), border-color 170ms ease, box-shadow 170ms ease;
++}
++:where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card):hover:not(:disabled) {
++  transform: translateY(-2px);
++  border-color: rgba(56, 189, 248, 0.40);
++  box-shadow: 0 10px 24px rgba(14, 165, 233, 0.15);
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary) {
++  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, border-color 140ms ease, filter 140ms ease;
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):hover:not(:disabled) {
++  transform: translateY(-1px);
++  box-shadow: 0 5px 14px rgba(14, 165, 233, 0.22);
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):active:not(:disabled) {
++  transform: translateY(0);
++}
++@media (prefers-reduced-motion: reduce) {
++  :where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card, .btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):hover {
++    transform: none !important;
++  }
++}
+ )CSS";
+ 
+ inline constexpr char kMcpJs[] = R"JS(
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index 0d3805a867..17aa43f24d 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -656,6 +656,30 @@ body {
+ ::-webkit-scrollbar { width: 7px; height: 7px; }
+ ::-webkit-scrollbar-track { background: transparent; }
+ ::-webkit-scrollbar-thumb { background: linear-gradient(180deg, rgba(59,130,246,0.45), rgba(6,182,212,0.45)); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
++
++:where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card) {
++  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), border-color 170ms ease, box-shadow 170ms ease;
++}
++:where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card):hover:not(:disabled) {
++  transform: translateY(-2px);
++  border-color: rgba(56, 189, 248, 0.40);
++  box-shadow: 0 10px 24px rgba(14, 165, 233, 0.15);
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary) {
++  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, border-color 140ms ease, filter 140ms ease;
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):hover:not(:disabled) {
++  transform: translateY(-1px);
++  box-shadow: 0 5px 14px rgba(14, 165, 233, 0.22);
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):active:not(:disabled) {
++  transform: translateY(0);
++}
++@media (prefers-reduced-motion: reduce) {
++  :where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card, .btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):hover {
++    transform: none !important;
++  }
++}
+ )CSS";
+ 
+ inline constexpr char kProxyJs[] = R"JS(
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index 2e733e4d44..3cc5db145a 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -895,6 +895,30 @@ body {
+ ::-webkit-scrollbar { width: 7px; height: 7px; }
+ ::-webkit-scrollbar-track { background: transparent; }
+ ::-webkit-scrollbar-thumb { background: linear-gradient(180deg, rgba(59,130,246,0.45), rgba(6,182,212,0.45)); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
++
++:where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card) {
++  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), border-color 170ms ease, box-shadow 170ms ease;
++}
++:where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card):hover:not(:disabled) {
++  transform: translateY(-2px);
++  border-color: rgba(56, 189, 248, 0.40);
++  box-shadow: 0 10px 24px rgba(14, 165, 233, 0.15);
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary) {
++  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, border-color 140ms ease, filter 140ms ease;
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):hover:not(:disabled) {
++  transform: translateY(-1px);
++  box-shadow: 0 5px 14px rgba(14, 165, 233, 0.22);
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):active:not(:disabled) {
++  transform: translateY(0);
++}
++@media (prefers-reduced-motion: reduce) {
++  :where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card, .btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):hover {
++    transform: none !important;
++  }
++}
+ )CSS";
+ 
+ inline constexpr char kSessionsJs[] = R"JS(
+diff --git a/chrome/browser/crb_containers/sidebar_ui.cc b/chrome/browser/crb_containers/sidebar_ui.cc
+index fed5ecd599..3122b2146c 100644
+--- a/chrome/browser/crb_containers/sidebar_ui.cc
++++ b/chrome/browser/crb_containers/sidebar_ui.cc
+@@ -210,6 +210,30 @@ body {
+ ::-webkit-scrollbar { width: 7px; height: 7px; }
+ ::-webkit-scrollbar-track { background: transparent; }
+ ::-webkit-scrollbar-thumb { background: linear-gradient(180deg, rgba(59,130,246,0.45), rgba(6,182,212,0.45)); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
++
++:where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card) {
++  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), border-color 170ms ease, box-shadow 170ms ease;
++}
++:where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card):hover:not(:disabled) {
++  transform: translateY(-2px);
++  border-color: rgba(56, 189, 248, 0.40);
++  box-shadow: 0 10px 24px rgba(14, 165, 233, 0.15);
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary) {
++  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, border-color 140ms ease, filter 140ms ease;
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):hover:not(:disabled) {
++  transform: translateY(-1px);
++  box-shadow: 0 5px 14px rgba(14, 165, 233, 0.22);
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):active:not(:disabled) {
++  transform: translateY(0);
++}
++@media (prefers-reduced-motion: reduce) {
++  :where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card, .btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):hover {
++    transform: none !important;
++  }
++}
+ )CSS";
+ 
+ inline constexpr char kSidebarJs[] = R"JS(
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index 8575d22a3b..4084a28166 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -286,6 +286,30 @@ body {
+ ::-webkit-scrollbar { width: 7px; height: 7px; }
+ ::-webkit-scrollbar-track { background: transparent; }
+ ::-webkit-scrollbar-thumb { background: linear-gradient(180deg, rgba(59,130,246,0.45), rgba(6,182,212,0.45)); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
++
++:where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card) {
++  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), border-color 170ms ease, box-shadow 170ms ease;
++}
++:where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card):hover:not(:disabled) {
++  transform: translateY(-2px);
++  border-color: rgba(56, 189, 248, 0.40);
++  box-shadow: 0 10px 24px rgba(14, 165, 233, 0.15);
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary) {
++  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, border-color 140ms ease, filter 140ms ease;
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):hover:not(:disabled) {
++  transform: translateY(-1px);
++  box-shadow: 0 5px 14px rgba(14, 165, 233, 0.22);
++}
++:where(.btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):active:not(:disabled) {
++  transform: translateY(0);
++}
++@media (prefers-reduced-motion: reduce) {
++  :where(.card, .stat, .kpi, .px-card, .session-row, .site-row, .sg-btn, .perm-row, .provider-card, .prov-card, .btn, .btn-primary, .btn-add, .ghost-btn, .ua-btn, .ico-btn, .primary):hover {
++    transform: none !important;
++  }
++}
+ </style>
+ </head>
+ <body>
+-- 
+2.55.0.windows.3
+
