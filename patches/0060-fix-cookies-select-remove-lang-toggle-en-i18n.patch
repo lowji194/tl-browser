@@ -1,0 +1,209 @@
+From 523ecfea5b5bd0f12a0d0ac54ae7399b23dfa621 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 11:15:52 +0700
+Subject: [PATCH] crb: fix clipped dropdown on cards, drop manual VI toggle,
+ complete 11/11 EN i18n
+
+---
+ chrome/browser/crb_containers/brand_config.h  |  3 +--
+ chrome/browser/crb_containers/crb_i18n.h      | 20 +++++++++++++++++++
+ .../browser/crb_containers/m5_cookies_ui.cc   |  5 +++--
+ .../browser/crb_containers/mcp_webui_assets.h |  3 +--
+ .../crb_containers/proxy_webui_assets.h       |  3 +--
+ .../crb_containers/sessions_webui_assets.h    |  6 +-----
+ chrome/browser/crb_containers/sidebar_ui.cc   |  3 +--
+ chrome/browser/crb_containers/sync_ui.cc      |  3 +--
+ 8 files changed, 29 insertions(+), 17 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/brand_config.h b/chrome/browser/crb_containers/brand_config.h
+index 3667f96a6f..10aae6b741 100644
+--- a/chrome/browser/crb_containers/brand_config.h
++++ b/chrome/browser/crb_containers/brand_config.h
+@@ -166,7 +166,6 @@ body {
+ }
+ .card {
+   position: relative;
+-  overflow: hidden;
+   border-color: var(--border) !important;
+   border-top: 1px solid var(--border) !important;
+   border-radius: 13px !important;
+@@ -175,7 +174,7 @@ body {
+ .card::before {
+   content: "";
+   position: absolute;
+-  top: 0; left: 0; right: 0;
++  top: 0; left: 12px; right: 12px;
+   height: 1px;
+   background: linear-gradient(90deg, transparent, rgba(59, 130, 246, 0.50), rgba(6, 182, 212, 0.50), transparent);
+   pointer-events: none;
+diff --git a/chrome/browser/crb_containers/crb_i18n.h b/chrome/browser/crb_containers/crb_i18n.h
+index 89eb2ed7b5..ce75f7a3c5 100644
+--- a/chrome/browser/crb_containers/crb_i18n.h
++++ b/chrome/browser/crb_containers/crb_i18n.h
+@@ -390,6 +390,26 @@ inline constexpr char kCrbEnI18nJs[] = R"JS(
+     "Luôn ghim cửa sổ thanh bên": "Always pin sidebar panel",
+     "Trang mới thêm mặc định mở ở bản di động.": "Newly added sites open in mobile view by default.",
+     "Đã thêm vào thanh bên": "Added to sidebar",
++
++    // Extra audit sweep (sessions, proxy, mcp, ext-manager)
++    "phiên": "sessions",
++    "hoạt động": "active",
++    "tab": "tabs",
++    "Chung": "General",
++    "Yêu thích": "Favorites",
++    "Công việc": "Work",
++    "⭐ Công việc": "⭐ Work",
++    "Nhấn": "Click",
++    "hoặc": "or",
++    "để thiết kế quy trình tự động.": "to design an automated workflow.",
++    "Phân quyền, toàn quyền phiên và kết nối ngoài.": "Permissions, full session control and external access.",
++    "— bật/tắt bảng Quản lý phiên.": "— toggle Session Manager panel.",
++    "Chưa có proxy nào. Nhấn": "No proxies yet. Click",
++    "để bắt đầu.": "to get started.",
++    "Khi ở chế độ": "In mode",
++    ", chỉ các tên miền này đi qua proxy.": ", only these domains use the proxy.",
++    "ip:port:user:pass hoặc socks5://...": "ip:port:user:pass or socks5://...",
++    "Tải Video Nhanh": "Fast Video Downloader",
+   };
+ 
+   const DAYS_EN = {
+diff --git a/chrome/browser/crb_containers/m5_cookies_ui.cc b/chrome/browser/crb_containers/m5_cookies_ui.cc
+index 74df366bb1..02102c759a 100644
+--- a/chrome/browser/crb_containers/m5_cookies_ui.cc
++++ b/chrome/browser/crb_containers/m5_cookies_ui.cc
+@@ -131,7 +131,8 @@ body { margin: 0; min-height: 100vh; font-family: var(--font-ui); font-size: 13p
+ .head-ico { width: 38px; height: 38px; border-radius: 10px; background: var(--amber-soft); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+ .topbar h1 { margin: 0; font-size: 16.5px; font-weight: 700; line-height: 1.25; }
+ .head-sub { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+-.card { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 12px; padding: 13px 15px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow); }
++.card { background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 12px; padding: 13px 15px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow); position: relative; }
++.card:focus-within, .card:has(.cselect-menu:not(.hidden)) { z-index: 40; }
+ .paste-card { border-top-color: var(--green); }
+ .list-card { border-top-color: var(--amber); }
+ .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+@@ -173,7 +174,7 @@ button { font-family: var(--font-ui); }
+ .stat span { font-size: 11.5px; color: var(--muted); }
+ .cselect { position: relative; }
+ .cselect-btn { width: 100%; height: 35px; border: 1px solid var(--border-input); border-radius: 8px; background: var(--surface); color: var(--text); padding: 0 10px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 12.5px; font-weight: 500; }
+-.cselect-menu { position: absolute; top: 39px; left: 0; right: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 4px; box-shadow: 0 10px 24px rgba(0,0,0,0.12); z-index: 30; }
++.cselect-menu { position: absolute; top: 39px; left: 0; right: 0; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; padding: 4px; box-shadow: var(--shadow-pop, 0 12px 28px rgba(0,0,0,0.18)); z-index: 60; }
+ .cselect-opt { width: 100%; border: none; background: transparent; color: var(--text); text-align: left; padding: 7px 9px; border-radius: 7px; cursor: pointer; font-size: 12.5px; }
+ .cselect-opt:hover { background: var(--accent-soft); }
+ .site-list { display: flex; flex-direction: column; gap: 10px; }
+diff --git a/chrome/browser/crb_containers/mcp_webui_assets.h b/chrome/browser/crb_containers/mcp_webui_assets.h
+index 617e7e663c..e3b6bbd2ab 100644
+--- a/chrome/browser/crb_containers/mcp_webui_assets.h
++++ b/chrome/browser/crb_containers/mcp_webui_assets.h
+@@ -200,12 +200,11 @@ body {
+ }
+ .card {
+   position: relative;
+-  overflow: hidden;
+ }
+ .card::before {
+   content: "";
+   position: absolute;
+-  top: 0; left: 0; right: 0; height: 1px;
++  top: 0; left: 12px; right: 12px; height: 1px;
+   background: linear-gradient(90deg, transparent, rgba(59, 130, 246, 0.50), rgba(6, 182, 212, 0.50), transparent);
+   pointer-events: none;
+ }
+diff --git a/chrome/browser/crb_containers/proxy_webui_assets.h b/chrome/browser/crb_containers/proxy_webui_assets.h
+index 17aa43f24d..49bfedd947 100644
+--- a/chrome/browser/crb_containers/proxy_webui_assets.h
++++ b/chrome/browser/crb_containers/proxy_webui_assets.h
+@@ -637,12 +637,11 @@ body {
+ }
+ .card {
+   position: relative;
+-  overflow: hidden;
+ }
+ .card::before {
+   content: "";
+   position: absolute;
+-  top: 0; left: 0; right: 0; height: 1px;
++  top: 0; left: 12px; right: 12px; height: 1px;
+   background: linear-gradient(90deg, transparent, rgba(59, 130, 246, 0.50), rgba(6, 182, 212, 0.50), transparent);
+   pointer-events: none;
+ }
+diff --git a/chrome/browser/crb_containers/sessions_webui_assets.h b/chrome/browser/crb_containers/sessions_webui_assets.h
+index 3cc5db145a..d676ce3be1 100644
+--- a/chrome/browser/crb_containers/sessions_webui_assets.h
++++ b/chrome/browser/crb_containers/sessions_webui_assets.h
+@@ -26,7 +26,6 @@ inline constexpr char kSessionsHtml[] = R"HTML(<!doctype html>
+       </div>
+       <div class="topbar-actions">
+         <button type="button" id="btn-open-studio-top" class="pill-btn" title="Mở Studio toàn màn hình">Studio ↗</button>
+-        <button type="button" id="btn-lang" class="pill-btn" title="Đổi ngôn ngữ">VI</button>
+       </div>
+     </header>
+ 
+@@ -876,12 +875,11 @@ body {
+ }
+ .card {
+   position: relative;
+-  overflow: hidden;
+ }
+ .card::before {
+   content: "";
+   position: absolute;
+-  top: 0; left: 0; right: 0; height: 1px;
++  top: 0; left: 12px; right: 12px; height: 1px;
+   background: linear-gradient(90deg, transparent, rgba(59, 130, 246, 0.50), rgba(6, 182, 212, 0.50), transparent);
+   pointer-events: none;
+ }
+@@ -1532,7 +1530,6 @@ function renderStudio() {
+ function renderProxyTab() {}
+ function renderSettings() {
+   const s = state.settings || {};
+-  document.getElementById("btn-lang").textContent = (s.language || "vi").toUpperCase();
+   document.getElementById("set-chip").checked = s.show_omnibox_chip !== false;
+   document.getElementById("set-color").checked = s.show_tab_color !== false;
+   document.getElementById("set-prefix").checked = s.prefix_tab_title !== false;
+@@ -1652,7 +1649,6 @@ document.getElementById("btn-clear-session-proxy").onclick = () => {
+ };
+ document.getElementById("inp-search").oninput = renderSessions;
+ document.getElementById("chk-site-only").onchange = renderSessions;
+-document.getElementById("btn-lang").onclick = () => send("save_settings", { ...state.settings, language: (state.settings?.language || "vi") === "vi" ? "en" : "vi" });
+ 
+ document.getElementById("form-session").onsubmit = (e) => {
+   e.preventDefault();
+diff --git a/chrome/browser/crb_containers/sidebar_ui.cc b/chrome/browser/crb_containers/sidebar_ui.cc
+index 3122b2146c..1ba7669fae 100644
+--- a/chrome/browser/crb_containers/sidebar_ui.cc
++++ b/chrome/browser/crb_containers/sidebar_ui.cc
+@@ -190,12 +190,11 @@ body {
+ }
+ .card {
+   position: relative;
+-  overflow: hidden;
+ }
+ .card::before {
+   content: "";
+   position: absolute;
+-  top: 0; left: 0; right: 0; height: 1px;
++  top: 0; left: 12px; right: 12px; height: 1px;
+   background: linear-gradient(90deg, transparent, rgba(59, 130, 246, 0.50), rgba(6, 182, 212, 0.50), transparent);
+   pointer-events: none;
+ }
+diff --git a/chrome/browser/crb_containers/sync_ui.cc b/chrome/browser/crb_containers/sync_ui.cc
+index 4084a28166..cc5e23df8a 100644
+--- a/chrome/browser/crb_containers/sync_ui.cc
++++ b/chrome/browser/crb_containers/sync_ui.cc
+@@ -267,12 +267,11 @@ body {
+ }
+ .card {
+   position: relative;
+-  overflow: hidden;
+ }
+ .card::before {
+   content: "";
+   position: absolute;
+-  top: 0; left: 0; right: 0; height: 1px;
++  top: 0; left: 12px; right: 12px; height: 1px;
+   background: linear-gradient(90deg, transparent, rgba(59, 130, 246, 0.50), rgba(6, 182, 212, 0.50), transparent);
+   pointer-events: none;
+ }
+-- 
+2.55.0.windows.3
+
