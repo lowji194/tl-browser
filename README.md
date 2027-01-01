@@ -88,11 +88,11 @@ Tested on a fresh **TL Browser** profile with default built-in settings at [adbl
 
 <table>
   <tr>
-    <td width="48%" valign="top" align="center">
+    <td width="50%" valign="top" align="center">
       <img src="assets/screenshots/sessions-light.png" alt="Session Manager" width="100%"><br>
       <sub><b>Session Manager</b> — isolated cookies, rules &amp; delete confirmation</sub>
     </td>
-    <td width="52%" valign="top" align="center">
+    <td width="50%" valign="top" align="center">
       <img src="assets/screenshots/proxy-dark.png" alt="Proxy Manager" width="100%"><br>
       <sub><b>Proxy Manager</b> — multi-proxy list, status filters &amp; latency probes</sub>
     </td>

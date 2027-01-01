@@ -386,9 +386,9 @@ a:hover {
 
 .pair-img img {
   width: 100%;
-  aspect-ratio: 16 / 11;
+  aspect-ratio: 3 / 2;
   object-fit: cover;
-  object-position: top;
+  object-position: center;
 }
 
 .pair-item h3 {

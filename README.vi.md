@@ -88,11 +88,11 @@ Kiểm thử trực tiếp trên hồ sơ trắng mới của **TL Browser** (c�
 
 <table>
   <tr>
-    <td width="48%" valign="top" align="center">
+    <td width="50%" valign="top" align="center">
       <img src="assets/screenshots/sessions-light.png" alt="Quản lý phiên" width="100%"><br>
       <sub><b>Quản lý phiên</b> — cô lập cookie, quy tắc &amp; xác nhận xóa</sub>
     </td>
-    <td width="52%" valign="top" align="center">
+    <td width="50%" valign="top" align="center">
       <img src="assets/screenshots/proxy-dark.png" alt="Quản lý Proxy" width="100%"><br>
       <sub><b>Quản lý Proxy</b> — nhiều proxy, lọc trạng thái &amp; đo ping</sub>
     </td>
