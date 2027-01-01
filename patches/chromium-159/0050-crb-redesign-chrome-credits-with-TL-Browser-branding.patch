@@ -1,0 +1,190 @@
+From 946106182d3183fd83fcf8b0f3519914c76250a1 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 09:30:33 +0700
+Subject: [PATCH] crb: redesign chrome://credits/ with TL Browser branding,
+ contacts and OSS attribution
+
+---
+ components/resources/sample_credits.html | 164 +++++++++++++++++++++--
+ 1 file changed, 155 insertions(+), 9 deletions(-)
+
+diff --git a/components/resources/sample_credits.html b/components/resources/sample_credits.html
+index 83e22d6718..7a84b6f695 100644
+--- a/components/resources/sample_credits.html
++++ b/components/resources/sample_credits.html
+@@ -1,17 +1,163 @@
+-<html>
++<!doctype html>
++<html lang="vi">
+ <head>
+-<title>Credits</title>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <title>Giới thiệu &amp; Ghi nhận — TL Browser</title>
++  <style>
++    :root {
++      color-scheme: light dark;
++      --bg: #f4f6fa;
++      --card: #ffffff;
++      --subtle: #f1f5f9;
++      --border: #e2e8f0;
++      --border-strong: #cbd5e1;
++      --text: #0f172a;
++      --muted: #475569;
++      --accent: #2563eb;
++      --accent-text: #1d4ed8;
++      --shadow: 0 1px 2px rgba(15,23,42,0.04), 0 8px 24px rgba(15,23,42,0.04);
++    }
++    @media (prefers-color-scheme: dark) {
++      :root {
++        --bg: #0f1218;
++        --card: #161a23;
++        --subtle: #1e2430;
++        --border: #252c3b;
++        --border-strong: #333c50;
++        --text: #f1f5f9;
++        --muted: #94a3b8;
++        --accent-text: #93c5fd;
++        --shadow: 0 1px 2px rgba(0,0,0,0.35), 0 10px 26px rgba(0,0,0,0.28);
++      }
++    }
++    * { box-sizing: border-box; }
++    body {
++      margin: 0;
++      min-height: 100vh;
++      padding: 28px 16px 40px;
++      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
++      font-size: 13.5px;
++      line-height: 1.5;
++      color: var(--text);
++      background: radial-gradient(900px 380px at 50% 0%, rgba(37,99,235,0.07), transparent 72%), var(--bg);
++      display: flex;
++      justify-content: center;
++    }
++    .wrap { width: 760px; max-width: 100%; display: flex; flex-direction: column; gap: 14px; }
++    .hero {
++      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
++      background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--accent);
++      border-radius: 14px; padding: 16px 18px; box-shadow: var(--shadow);
++    }
++    .brand { display: flex; align-items: center; gap: 12px; }
++    .brand img { width: 44px; height: 44px; display: block; border-radius: 50%; flex-shrink: 0; }
++    .brand h1 { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.25; }
++    .brand p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
++    .print-btn {
++      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
++      height: 34px; padding: 0 13px; border-radius: 9px;
++      border: 1px solid var(--border-strong); background: var(--subtle); color: var(--text);
++      text-decoration: none; font-size: 12.5px; font-weight: 600;
++    }
++    .print-btn:hover { border-color: var(--accent); color: var(--accent-text); }
++    .card {
++      background: var(--card); border: 1px solid var(--border); border-top: 3px solid var(--accent);
++      border-radius: 14px; padding: 15px 18px; box-shadow: var(--shadow);
++    }
++    .card.green { border-top-color: #059669; }
++    .card h2 { margin: 0 0 10px; font-size: 14px; font-weight: 700; }
++    .links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
++    @media (max-width: 620px) { .links { grid-template-columns: 1fr; } }
++    .link-card {
++      display: flex; align-items: center; gap: 10px; padding: 11px 12px;
++      border-radius: 11px; border: 1px solid var(--border); background: var(--subtle);
++      color: var(--text); text-decoration: none; font-weight: 600; font-size: 12.5px;
++      transition: border-color 120ms ease, transform 120ms ease;
++    }
++    .link-card:hover { border-color: var(--accent); transform: translateY(-1px); }
++    .link-card small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
++    .ico {
++      width: 32px; height: 32px; border-radius: 9px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
++      background: rgba(37,99,235,0.14); color: var(--accent-text);
++    }
++    .ico.dev { background: rgba(79,70,229,0.14); color: #4f46e5; }
++    .ico.fb { background: rgba(24,119,242,0.14); color: #1877f2; }
++    @media (prefers-color-scheme: dark) {
++      .ico.dev { color: #a5b4fc; }
++      .ico.fb { color: #60a5fa; }
++    }
++    .oss-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
++    @media (max-width: 560px) { .oss-list { grid-template-columns: 1fr; } }
++    .oss-item {
++      padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--subtle);
++    }
++    .oss-item strong { display: block; font-size: 13px; }
++    .oss-item span { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
++    .foot { text-align: center; font-size: 12px; color: var(--muted); margin-top: 2px; }
++    .foot a { color: var(--accent-text); text-decoration: none; }
++    .foot a:hover { text-decoration: underline; }
++  </style>
+ </head>
+ <body>
+-This is sample credits page.
++  <main class="wrap">
++    <header class="hero">
++      <div class="brand">
++        <img src="data:image/png;base64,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" alt="TL Browser" width="44" height="44">
++        <div>
++          <h1>TL Browser</h1>
++          <p>Phát triển bởi Nguyễn Thế Lợi · Thông tin liên hệ &amp; ghi nhận mã nguồn mở</p>
++        </div>
++      </div>
++      <a id="print-link" class="print-btn" href="#">
++        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
++        <span>In trang</span>
++      </a>
++    </header>
+ 
+-To get correct credits page, set `generate_about_credits=true` in args.gn.
++    <section class="card" aria-label="Thông tin liên hệ">
++      <h2>Thông tin &amp; Liên hệ</h2>
++      <div class="links">
++        <a class="link-card" href="https://theloi.io.vn/" target="_blank" rel="noopener noreferrer">
++          <span class="ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg></span>
++          <span>theloi.io.vn<small>Trang chủ &amp; Hỗ trợ</small></span>
++        </a>
++        <a class="link-card" href="http://theloi.dev/" target="_blank" rel="noopener noreferrer">
++          <span class="ico dev"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
++          <span>theloi.dev<small>Dự án &amp; Kỹ thuật</small></span>
++        </a>
++        <a class="link-card" href="https://www.facebook.com/lowji194/" target="_blank" rel="noopener noreferrer">
++          <span class="ico fb"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M16.1 15.4l.5-3.4h-3.2V9.8c0-.9.5-1.8 1.9-1.8h1.5V5.1s-1.3-.2-2.6-.2c-2.7 0-4.4 1.6-4.4 4.5V12H7v3.4h2.8v8.4c.6.1 1.1.2 1.8.2s1.2-.1 1.8-.2v-8.4h2.7z"/></svg></span>
++          <span>Facebook<small>fb.com/lowji194</small></span>
++        </a>
++      </div>
++    </section>
+ 
+-<!-- credits.js tries to access $('print-link').hidden and .onclick -->
+-<a id="print-link" href="#" hidden>Print</a>
+-
+-<!-- browser_tests checks "webkit" in this page -->
+-Layout tests are based on layout tests from webkit.org.
++    <section class="card green" aria-label="Ghi nhận mã nguồn mở">
++      <h2>Ghi nhận mã nguồn mở</h2>
++      <div class="oss-list">
++        <div class="oss-item">
++          <strong>Chromium</strong>
++          <span>Nền tảng trình duyệt cốt lõi · Giấy phép BSD</span>
++        </div>
++        <div class="oss-item">
++          <strong>V8 JavaScript Engine</strong>
++          <span>Bộ thực thi JavaScript &amp; WebAssembly · Giấy phép BSD</span>
++        </div>
++        <div class="oss-item">
++          <strong>Blink &amp; WebKit Tests</strong>
++          <span>Nhân hiển thị web (layout tests từ webkit.org) · Giấy phép BSD / LGPL</span>
++        </div>
++        <div class="oss-item">
++          <strong>Skia, BoringSSL &amp; ICU</strong>
++          <span>Đồ họa 2D, bảo mật TLS và đa ngôn ngữ · Giấy phép mã nguồn mở</span>
++        </div>
++      </div>
++    </section>
+ 
++    <footer class="foot">
++      Copyright 2027 TL Browser · Nguyễn Thế Lợi · <a href="https://theloi.io.vn/" target="_blank" rel="noopener noreferrer">theloi.io.vn</a> · <a href="http://theloi.dev/" target="_blank" rel="noopener noreferrer">theloi.dev</a>
++    </footer>
++  </main>
+ </body>
+ </html>
+-- 
+2.55.0.windows.3
+
