@@ -1,0 +1,448 @@
+From 20c52b5bcf068fa79da51d693df9693c7416bd06 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 14:46:41 +0700
+Subject: [PATCH] tl: upgrade updater to SHA-256 hash comparison via
+ manifest-sha256.json & digest (version-independent)
+
+---
+ chrome/browser/ui/webui/help/BUILD.gn         |   1 +
+ .../ui/webui/help/version_updater_tl_win.cc   | 330 +++++++++++++++++-
+ 2 files changed, 316 insertions(+), 15 deletions(-)
+
+diff --git a/chrome/browser/ui/webui/help/BUILD.gn b/chrome/browser/ui/webui/help/BUILD.gn
+index c971274870..283f0979fc 100644
+--- a/chrome/browser/ui/webui/help/BUILD.gn
++++ b/chrome/browser/ui/webui/help/BUILD.gn
+@@ -77,6 +77,7 @@ source_set("help") {
+         "//content/public/browser",
+         "//net",
+         "//services/network/public/cpp",
++        "//third_party/boringssl",
+         "//third_party/zlib/google:zip",
+         "//url",
+       ]
+diff --git a/chrome/browser/ui/webui/help/version_updater_tl_win.cc b/chrome/browser/ui/webui/help/version_updater_tl_win.cc
+index 55e94d424b..9d439c11da 100644
+--- a/chrome/browser/ui/webui/help/version_updater_tl_win.cc
++++ b/chrome/browser/ui/webui/help/version_updater_tl_win.cc
+@@ -13,11 +13,13 @@
+ #include <utility>
+ 
+ #include "base/command_line.h"
++#include "base/files/file.h"
+ #include "base/files/file_enumerator.h"
+ #include "base/files/file_path.h"
+ #include "base/files/file_util.h"
+ #include "base/functional/bind.h"
+ #include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/no_destructor.h"
+ #include "base/path_service.h"
+@@ -39,6 +41,7 @@
+ #include "services/network/public/cpp/resource_request.h"
+ #include "services/network/public/cpp/shared_url_loader_factory.h"
+ #include "services/network/public/cpp/simple_url_loader.h"
++#include "third_party/boringssl/src/include/openssl/sha.h"
+ #include "third_party/zlib/google/zip.h"
+ #include "url/gurl.h"
+ 
+@@ -47,8 +50,155 @@ namespace {
+ constexpr char kUpdateFeedSwitch[] = "tl-update-feed-url";
+ constexpr char kUserAgent[] = "TLBrowser/1.0.0";
+ constexpr size_t kMaxManifestBytes = 256 * 1024;
++constexpr size_t kMaxShaManifestBytes = 1024 * 1024;
+ constexpr base::FilePath::CharType kSetupExeName[] =
+     FILE_PATH_LITERAL("TLBrowserSetup.exe");
++constexpr char kUpdateStateFileName[] = "update_state.json";
++
++struct BinaryHashes {
++  std::string chrome_dll;
++  std::string tl_exe;
++};
++
++struct LocalHashCompareResult {
++  bool all_match = false;
++  bool valid = false;
++};
++
++std::string NormalizeSha256Hex(std::string_view raw) {
++  std::string s = base::ToLowerASCII(base::TrimWhitespaceASCII(raw, base::TRIM_ALL));
++  if (base::StartsWith(s, "sha256:")) {
++    s.erase(0, 7);
++  }
++  if (s.size() != 64) {
++    return std::string();
++  }
++  return s;
++}
++
++std::string ComputeFileSha256(const base::FilePath& path) {
++  base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
++  if (!file.IsValid()) {
++    return std::string();
++  }
++  SHA256_CTX ctx;
++  SHA256_Init(&ctx);
++  uint8_t buf[65536];
++  while (true) {
++    std::optional<size_t> n = file.ReadAtCurrentPosNoBestEffort(buf);
++    if (!n || *n == 0) {
++      break;
++    }
++    SHA256_Update(&ctx, buf, *n);
++  }
++  uint8_t digest[SHA256_DIGEST_LENGTH];
++  SHA256_Final(digest, &ctx);
++  return base::ToLowerASCII(base::HexEncode(digest));
++}
++
++BinaryHashes ExtractHashesFromManifestJson(const std::string& json) {
++  BinaryHashes out;
++  auto parsed = base::JSONReader::Read(json, base::JSON_PARSE_RFC);
++  if (!parsed || !parsed->is_dict()) {
++    return out;
++  }
++  const base::ListValue* files = parsed->GetDict().FindList("files");
++  if (!files) {
++    return out;
++  }
++  for (const base::Value& item : *files) {
++    if (!item.is_dict()) {
++      continue;
++    }
++    const base::DictValue& f = item.GetDict();
++    const std::string* p = f.FindString("path");
++    const std::string* h = f.FindString("sha256");
++    if (!p || !h) {
++      continue;
++    }
++    const std::string lower = base::ToLowerASCII(*p);
++    if (lower == "chrome.dll") {
++      out.chrome_dll = NormalizeSha256Hex(*h);
++    } else if (lower == "tlbrowser.exe" ||
++               (lower == "chrome.exe" && out.tl_exe.empty())) {
++      out.tl_exe = NormalizeSha256Hex(*h);
++    }
++  }
++  return out;
++}
++
++LocalHashCompareResult CompareWithLocalBinaries(const base::FilePath& exe_dir,
++                                                const BinaryHashes& remote) {
++  LocalHashCompareResult res;
++  if (remote.chrome_dll.empty() && remote.tl_exe.empty()) {
++    return res;
++  }
++  res.valid = true;
++  if (!remote.chrome_dll.empty()) {
++    const std::string local_dll =
++        ComputeFileSha256(exe_dir.Append(FILE_PATH_LITERAL("chrome.dll")));
++    if (local_dll.empty() || local_dll != remote.chrome_dll) {
++      res.all_match = false;
++      return res;
++    }
++  }
++  if (!remote.tl_exe.empty()) {
++    base::FilePath exe_path = exe_dir.Append(FILE_PATH_LITERAL("TLBrowser.exe"));
++    if (!base::PathExists(exe_path)) {
++      exe_path = exe_dir.Append(FILE_PATH_LITERAL("chrome.exe"));
++    }
++    const std::string local_exe = ComputeFileSha256(exe_path);
++    if (local_exe.empty() || local_exe != remote.tl_exe) {
++      res.all_match = false;
++      return res;
++    }
++  }
++  res.all_match = true;
++  return res;
++}
++
++LocalHashCompareResult CompareTwoBinaryDirs(const base::FilePath& local_dir,
++                                            const base::FilePath& staged_dir) {
++  BinaryHashes staged;
++  staged.chrome_dll =
++      ComputeFileSha256(staged_dir.Append(FILE_PATH_LITERAL("chrome.dll")));
++  base::FilePath staged_exe =
++      staged_dir.Append(FILE_PATH_LITERAL("TLBrowser.exe"));
++  if (!base::PathExists(staged_exe)) {
++    staged_exe = staged_dir.Append(FILE_PATH_LITERAL("chrome.exe"));
++  }
++  staged.tl_exe = ComputeFileSha256(staged_exe);
++  return CompareWithLocalBinaries(local_dir, staged);
++}
++
++std::string ReadLocalZipDigest(const base::FilePath& exe_dir) {
++  std::string raw;
++  if (!base::ReadFileToString(exe_dir.AppendASCII(kUpdateStateFileName), &raw)) {
++    return std::string();
++  }
++  auto parsed = base::JSONReader::Read(raw, base::JSON_PARSE_RFC);
++  if (!parsed || !parsed->is_dict()) {
++    return std::string();
++  }
++  const std::string* d = parsed->GetDict().FindString("zip_sha256");
++  return d ? NormalizeSha256Hex(*d) : std::string();
++}
++
++void WriteZipDigestState(const base::FilePath& dir,
++                         const std::string& zip_sha256,
++                         const std::string& tag) {
++  if (zip_sha256.empty()) {
++    return;
++  }
++  base::DictValue d;
++  d.Set("zip_sha256", zip_sha256);
++  d.Set("tag", tag);
++  std::string json;
++  if (base::JSONWriter::WriteWithOptions(
++          d, base::JSONWriter::OPTIONS_PRETTY_PRINT, &json)) {
++    base::WriteFile(dir.AppendASCII(kUpdateStateFileName), json);
++  }
++}
+ 
+ struct PendingUpdate {
+   bool ready = false;
+@@ -276,6 +426,7 @@ class VersionUpdaterTLWin : public VersionUpdater {
+     }
+ 
+     manifest_loader_.reset();
++    sha_manifest_loader_.reset();
+     zip_loader_.reset();
+     setup_loader_.reset();
+ 
+@@ -349,22 +500,10 @@ class VersionUpdaterTLWin : public VersionUpdater {
+       return;
+     }
+ 
+-    if (!IsRemoteNewer(*tag, crb_containers::kAppVersion)) {
+-      std::u16string msg =
+-          IsEnglishLocale()
+-              ? base::UTF8ToUTF16(std::string("TL Browser is up to date (v") +
+-                                  crb_containers::kAppVersion + ").")
+-              : base::UTF8ToUTF16(
+-                    std::string("TL Browser đang ở phiên bản mới nhất (v") +
+-                    crb_containers::kAppVersion + ").");
+-      if (callback_) {
+-        callback_.Run(UPDATED, 0, false, false, std::string(), 0, msg);
+-      }
+-      return;
+-    }
+-
+     const base::ListValue* assets = dict.FindList("assets");
+     std::string zip_url;
++    std::string zip_digest;
++    std::string sha_manifest_url;
+     std::string setup_url;
+     int64_t zip_size = 0;
+ 
+@@ -386,8 +525,14 @@ class VersionUpdaterTLWin : public VersionUpdater {
+           if (std::optional<double> sz = a.FindDouble("size")) {
+             zip_size = static_cast<int64_t>(*sz);
+           }
++          if (const std::string* dg = a.FindString("digest")) {
++            zip_digest = NormalizeSha256Hex(*dg);
++          }
+         } else if (lower == "tlbrowsersetup.exe" && setup_url.empty()) {
+           setup_url = *dl;
++        } else if (lower == "manifest-sha256.json" &&
++                   sha_manifest_url.empty()) {
++          sha_manifest_url = *dl;
+         }
+       }
+     }
+@@ -399,6 +544,8 @@ class VersionUpdaterTLWin : public VersionUpdater {
+     }
+ 
+     remote_tag_ = *tag;
++    remote_zip_url_ = zip_url;
++    remote_zip_digest_ = zip_digest;
+     remote_zip_size_ = zip_size;
+     remote_setup_url_ = setup_url;
+     update_root_ = GetTempUpdateRoot(SanitizeTagForPath(remote_tag_));
+@@ -406,11 +553,127 @@ class VersionUpdaterTLWin : public VersionUpdater {
+     extract_dir_ = update_root_.AppendASCII("extracted");
+     downloaded_setup_path_ = update_root_.Append(kSetupExeName);
+ 
++    // Priority 1: Fast SHA-256 comparison against release manifest-sha256.json
++    // (works even when the release tag/version number did not change!).
++    if (!sha_manifest_url.empty() && GURL(sha_manifest_url).is_valid()) {
++      auto factory = g_browser_process
++                         ? g_browser_process->shared_url_loader_factory()
++                         : nullptr;
++      if (factory) {
++        auto req = std::make_unique<network::ResourceRequest>();
++        req->url = GURL(sha_manifest_url);
++        req->method = "GET";
++        req->credentials_mode = network::mojom::CredentialsMode::kOmit;
++        req->load_flags = net::LOAD_DISABLE_CACHE | net::LOAD_BYPASS_CACHE;
++        req->headers.SetHeader("User-Agent", kUserAgent);
++        sha_manifest_loader_ = network::SimpleURLLoader::Create(
++            std::move(req), GetTrafficAnnotation());
++        sha_manifest_loader_->SetTimeoutDuration(base::Seconds(12));
++        sha_manifest_loader_->DownloadToString(
++            factory.get(),
++            base::BindOnce(&VersionUpdaterTLWin::OnShaManifestLoaded,
++                           weak_factory_.GetWeakPtr()),
++            kMaxShaManifestBytes);
++        return;
++      }
++    }
++
++    // Priority 2: Compare release zip SHA-256 digest against saved local state.
++    if (!remote_zip_digest_.empty()) {
++      base::FilePath exe_dir;
++      base::PathService::Get(base::DIR_EXE, &exe_dir);
++      base::ThreadPool::PostTaskAndReplyWithResult(
++          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++          base::BindOnce(&ReadLocalZipDigest, exe_dir),
++          base::BindOnce(&VersionUpdaterTLWin::OnLocalDigestChecked,
++                         weak_factory_.GetWeakPtr()));
++      return;
++    }
++
++    // Priority 3: Fallback semver comparison when no hash metadata is provided.
++    if (!IsRemoteNewer(remote_tag_, crb_containers::kAppVersion)) {
++      EmitUpToDate();
++      return;
++    }
++    QueueUpdateDownload();
++  }
++
++  void EmitUpToDate() {
++    std::u16string msg =
++        IsEnglishLocale()
++            ? base::UTF8ToUTF16(std::string("TL Browser is up to date (v") +
++                                crb_containers::kAppVersion + ").")
++            : base::UTF8ToUTF16(
++                  std::string("TL Browser đang ở bản mới nhất (v") +
++                  crb_containers::kAppVersion + ").");
++    if (callback_) {
++      callback_.Run(UPDATED, 0, false, false, std::string(), 0, msg);
++    }
++  }
++
++  void OnShaManifestLoaded(std::optional<std::string> body) {
++    CHECK_CURRENTLY_ON(content::BrowserThread::UI);
++    sha_manifest_loader_.reset();
++    if (body && !body->empty()) {
++      BinaryHashes remote = ExtractHashesFromManifestJson(*body);
++      if (!remote.chrome_dll.empty() || !remote.tl_exe.empty()) {
++        base::FilePath exe_dir;
++        base::PathService::Get(base::DIR_EXE, &exe_dir);
++        base::ThreadPool::PostTaskAndReplyWithResult(
++            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++            base::BindOnce(&CompareWithLocalBinaries, exe_dir, remote),
++            base::BindOnce(&VersionUpdaterTLWin::OnBinaryHashCompared,
++                           weak_factory_.GetWeakPtr()));
++        return;
++      }
++    }
++    // Fallback to zip digest check if manifest download failed.
++    if (!remote_zip_digest_.empty()) {
++      base::FilePath exe_dir;
++      base::PathService::Get(base::DIR_EXE, &exe_dir);
++      base::ThreadPool::PostTaskAndReplyWithResult(
++          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++          base::BindOnce(&ReadLocalZipDigest, exe_dir),
++          base::BindOnce(&VersionUpdaterTLWin::OnLocalDigestChecked,
++                         weak_factory_.GetWeakPtr()));
++      return;
++    }
++    EmitFailed(Loc(u"Không thể xác minh mã kiểm tra bản cập nhật.",
++                   u"Could not verify the latest build hash."));
++  }
++
++  void OnBinaryHashCompared(LocalHashCompareResult res) {
++    CHECK_CURRENTLY_ON(content::BrowserThread::UI);
++    if (res.valid && res.all_match) {
++      if (!remote_zip_digest_.empty()) {
++        base::FilePath exe_dir;
++        base::PathService::Get(base::DIR_EXE, &exe_dir);
++        base::ThreadPool::PostTask(
++            FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
++            base::BindOnce(&WriteZipDigestState, exe_dir, remote_zip_digest_,
++                           remote_tag_));
++      }
++      EmitUpToDate();
++      return;
++    }
++    QueueUpdateDownload();
++  }
++
++  void OnLocalDigestChecked(std::string local_digest) {
++    CHECK_CURRENTLY_ON(content::BrowserThread::UI);
++    if (!local_digest.empty() && local_digest == remote_zip_digest_) {
++      EmitUpToDate();
++      return;
++    }
++    QueueUpdateDownload();
++  }
++
++  void QueueUpdateDownload() {
+     base::ThreadPool::PostTaskAndReplyWithResult(
+         FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+         base::BindOnce(&base::CreateDirectory, update_root_),
+         base::BindOnce(&VersionUpdaterTLWin::StartZipDownload,
+-                       weak_factory_.GetWeakPtr(), zip_url));
++                       weak_factory_.GetWeakPtr(), remote_zip_url_));
+   }
+ 
+   void StartZipDownload(const std::string& zip_url, bool dir_ok) {
+@@ -505,6 +768,40 @@ class VersionUpdaterTLWin : public VersionUpdater {
+ 
+     base::FilePath exe_dir;
+     base::PathService::Get(base::DIR_EXE, &exe_dir);
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++        base::BindOnce(&CompareTwoBinaryDirs, exe_dir, staged_root_),
++        base::BindOnce(&VersionUpdaterTLWin::OnExtractedCompared,
++                       weak_factory_.GetWeakPtr()));
++  }
++
++  void OnExtractedCompared(LocalHashCompareResult res) {
++    CHECK_CURRENTLY_ON(content::BrowserThread::UI);
++    base::FilePath exe_dir;
++    base::PathService::Get(base::DIR_EXE, &exe_dir);
++
++    // If extracted binaries are byte-identical to the installed build, record
++    // the remote zip digest and skip unnecessary restart!
++    if (res.valid && res.all_match) {
++      base::ThreadPool::PostTask(
++          FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
++          base::BindOnce(&WriteZipDigestState, exe_dir, remote_zip_digest_,
++                         remote_tag_));
++      base::ThreadPool::PostTask(
++          FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
++          base::BindOnce(base::IgnoreResult(&base::DeletePathRecursively),
++                         update_root_));
++      EmitUpToDate();
++      return;
++    }
++
++    if (!remote_zip_digest_.empty()) {
++      base::ThreadPool::PostTask(
++          FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
++          base::BindOnce(&WriteZipDigestState, staged_root_, remote_zip_digest_,
++                         remote_tag_));
++    }
++
+     base::FilePath beside_setup = exe_dir.Append(kSetupExeName);
+     if (base::PathExists(beside_setup) || remote_setup_url_.empty() ||
+         !GURL(remote_setup_url_).is_valid()) {
+@@ -568,9 +865,12 @@ class VersionUpdaterTLWin : public VersionUpdater {
+ 
+   StatusCallback callback_;
+   std::unique_ptr<network::SimpleURLLoader> manifest_loader_;
++  std::unique_ptr<network::SimpleURLLoader> sha_manifest_loader_;
+   std::unique_ptr<network::SimpleURLLoader> zip_loader_;
+   std::unique_ptr<network::SimpleURLLoader> setup_loader_;
+   std::string remote_tag_;
++  std::string remote_zip_url_;
++  std::string remote_zip_digest_;
+   int64_t remote_zip_size_ = 0;
+   std::string remote_setup_url_;
+   base::FilePath update_root_;
+-- 
+2.55.0.windows.3
+
