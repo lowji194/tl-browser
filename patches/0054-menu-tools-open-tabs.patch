@@ -1,0 +1,75 @@
+From e8fe20e727ee1a00c422484ff9e11ce68ff2d1d2 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Fri, 1 Jan 2027 10:02:48 +0700
+Subject: [PATCH] crb: open Tools & Customize menu items as full tabs instead
+ of popup bubbles
+
+---
+ .../views/app_menu/action_app_menu_manager.cc | 32 +++++++------------
+ 1 file changed, 11 insertions(+), 21 deletions(-)
+
+diff --git a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+index f32521e27f..9accc974d7 100644
+--- a/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
++++ b/chrome/browser/ui/views/app_menu/action_app_menu_manager.cc
+@@ -828,24 +828,15 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+           tools_item->SetProperty(AppMenuActionItem::kForegroundColorKey,
+                                   kColorAppMenuYourChromeForeground);
+           auto add_tool = [&](const std::u16string& label, const char* url,
+-                              const gfx::VectorIcon& icon, int pop_w = 0,
+-                              int pop_h = 0) {
++                              const gfx::VectorIcon& icon) {
+             auto sub =
+                 actions::ActionItem::Builder(base::BindRepeating(
+-                    [](BrowserWindowInterface* b, const std::string& u, int w,
+-                       int h, actions::ActionItem*,
++                    [](BrowserWindowInterface* b, const std::string& u,
++                       actions::ActionItem*,
+                        actions::ActionInvocationContext) {
+-                      if (w > 0 && h > 0) {
+-                        if (auto* bv = BrowserView::GetBrowserViewForBrowser(b);
+-                            bv && bv->toolbar()) {
+-                          crb_containers::ShowCrbToolBubble(
+-                              bv->toolbar(), b, GURL(u), w, h);
+-                          return;
+-                        }
+-                      }
+                       ShowSingletonTab(b, GURL(u));
+                     },
+-                    browser_window_interface_, std::string(url), pop_w, pop_h))
++                    browser_window_interface_, std::string(url)))
+                     .SetText(label)
+                     .SetImage(ui::ImageModel::FromVectorIcon(
+                         icon, ui::kColorMenuIcon, 18))
+@@ -858,21 +849,20 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
+           };
+           add_tool(crb_en ? u"Session Manager" : u"Quản lý phiên",
+                    "chrome://tl-sessions/",
+-                   vector_icons::kAccountCircleIcon, 416, 600);
++                   vector_icons::kAccountCircleIcon);
+           add_tool(crb_en ? u"Proxy Manager" : u"Quản lý Proxy",
+-                   "chrome://tl-proxy/", kGlobeIcon, 440, 610);
++                   "chrome://tl-proxy/", kGlobeIcon);
+           add_tool(crb_en ? u"Cookie Manager" : u"Quản lý Cookie",
+-                   "chrome://tl-cookies/", vector_icons::kCookieIcon, 820,
+-                   560);
++                   "chrome://tl-cookies/", vector_icons::kCookieIcon);
+           add_tool(crb_en ? u"Privacy && Utilities"
+                           : u"Quyền riêng tư && Tiện ích",
+-                   "chrome://tl-shield/", kPrivacyTipIcon, 620, 405);
++                   "chrome://tl-shield/", kPrivacyTipIcon);
+           add_tool(crb_en ? u"Memory Manager" : u"Quản lý bộ nhớ",
+-                   "chrome://tl-memory/", kSpeedIcon, 780, 540);
++                   "chrome://tl-memory/", kSpeedIcon);
+           add_tool(crb_en ? u"Sidebar" : u"Thanh bên", "chrome://tl-sidebar/",
+-                   kDockToRightIcon, 520, 560);
++                   kDockToRightIcon);
+           add_tool(crb_en ? u"Control && MCP" : u"Điều khiển && MCP",
+-                   "chrome://tl-mcp/", vector_icons::kCodeIcon, 560, 540);
++                   "chrome://tl-mcp/", vector_icons::kCodeIcon);
+           section.AddActionItem(std::move(tools_item));
+           section.AddDivider(ui::MenuSeparatorType::MENU_ITEM_SEPARATOR);
+         }
+-- 
+2.55.0.windows.3
+
