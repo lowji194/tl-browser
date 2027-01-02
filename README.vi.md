@@ -51,14 +51,17 @@
 ## Vì sao chọn TL Browser
 
 - **Dùng nhiều tài khoản không cần đăng xuất:** mở riêng từng phiên cho công việc, bán hàng hay cá nhân mà không bao giờ lẫn đăng nhập. Nhóm theo trang web, tự mở đúng phiên quen dùng và luôn hỏi xác nhận trước khi xóa.
+- **Trợ lý AI ngay ở thanh bên phải:** trò chuyện, tóm tắt trang đang mở, dịch Việt – Anh tự nhiên, gom số liệu thành bảng đẹp hoặc viết lại nội dung chỉ một chạm — tự lưu hội thoại và sao chép nhanh mọi đoạn trả lời.
+- **Bật WARP một chạm &amp; xem IP thực tế:** kết nối bảo vệ trực tiếp ngay trong bảng Proxy không cần cài ứng dụng rời, đồng thời hiển thị chính xác địa chỉ IP đang dùng ngay trên thanh địa chỉ.
 - **Lướt web sạch quảng cáo:** chặn quảng cáo, pop-up và theo dõi ngay khi mở lần đầu — đạt **100% (130 / 130 bị chặn)** trên bài kiểm tra công khai.
 - **Đổi proxy dễ dàng:** lưu nhiều proxy cùng lúc, dán một dòng là tự nhận diện, kiểm tra proxy nào còn hoạt động và độ mượt, đồng thời gán riêng proxy cho từng phiên khi cần.
 - **Sao chép cookie chỉ một chạm:** lấy nhanh cookie của trang đang mở ngay trên thanh địa chỉ, gọn gàng và đầy đủ cả cookie đăng nhập được bảo vệ.
 - **Xem tốc độ tải trang tức thì:** huy hiệu nhỏ gọn ngay trên thanh địa chỉ đổi màu theo tốc độ nhanh, vừa hay chậm. Bấm vào để xem lại 5 lần tải gần nhất hoặc tải mới hoàn toàn.
 - **Thanh bên tiện lợi bên phải:** ghim sẵn Zalo, YouTube, ChatGPT, Messenger, Facebook và Telegram ngay cạnh tab làm việc, hiển thị gọn gàng, rộng rãi và đúng logo thật của từng trang.
-- **Tiện ích riêng tư cho thói quen hằng ngày:** giảm theo dõi từ mạng xã hội, ngăn click ẩn ngoài ý muốn, tùy chọn ẩn "đã xem" / "đang nhập..." / bài gợi ý, mở khóa bôi đen &amp; sao chép trên trang khóa chuột phải và trình bày đẹp các tệp dữ liệu.
-- **Đồng bộ nhẹ nhàng giữa nhiều máy:** lưu và khôi phục dấu trang, lối tắt trang chủ, thanh bên, phiên, proxy và cài đặt qua Google Drive hoặc GitHub của bạn — tự hiển thị tên và ảnh đại diện ngay ở màn chọn hồ sơ.
-- **Tối ưu cho Windows, đẹp ở cả Sáng &amp; Tối:** giao diện thanh lịch, chuyển động êm mắt, hỗ trợ đầy đủ **Tiếng Việt** và **Tiếng Anh**, tích hợp sẵn tải video nhanh và xem video nổi tiện dụng.
+- **Quản lý tiện ích gọn &amp; xem video không bị ngắt:** ghim, tải lại hoặc thêm tiện ích mới ngay trong bảng gọn nhẹ; xem video nổi tiện lợi và giữ video ngắn tiếp tục phát mượt khi chuyển sang tab khác.
+- **Tiện ích riêng tư cho thói quen hằng ngày:** giảm theo dõi từ mạng xã hội, ngăn nhấp chuột ẩn, tùy chọn ẩn "đã xem" / "đang nhập..." / bài gợi ý, mở khóa bôi đen &amp; sao chép trên trang khóa chuột phải và tự làm đẹp tệp dữ liệu.
+- **Đồng bộ nhẹ nhàng giữa nhiều máy:** lưu và khôi phục dấu trang, lối tắt trang chủ, thanh bên, phiên, proxy, dữ liệu phiên và cài đặt qua Google Drive hoặc GitHub của bạn — tự hiển thị ngay tên và ảnh đại diện khi mở trình duyệt.
+- **Tối ưu cho Windows, đẹp ở cả Sáng &amp; Tối:** giao diện thanh lịch, chuyển động êm mắt, hỗ trợ đầy đủ **Tiếng Việt** và **Tiếng Anh**, tích hợp sẵn tải video nhanh và tìm kiếm tệp tải tức thì.
 
 ---
 

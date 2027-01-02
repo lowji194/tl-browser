@@ -51,14 +51,17 @@
 ## Why TL Browser
 
 - **Separate accounts without logging out:** open different sessions for work, shops, or personal browsing side by side without mixing sign-ins. Group by website, automatically open favorite sites in the right space, and confirm before removing anything important.
+- **Built-in AI Assistant in the sidebar:** chat, summarize the open page, translate naturally between Vietnamese and English, extract key figures into clean tables, or rewrite drafts with one click — with saved conversation history and ready-to-copy formatted answers.
+- **One-click WARP connection &amp; real exit IP:** turn on safer, private browsing straight from the Proxy panel in one tap with no extra desktop app needed, and always see your real public IP right on the address bar.
 - **No ads, no distractions:** built-in protection stops ads, pop-ups, and hidden trackers from the very first page you open — scoring **100% (130 / 130 blocked)** on the public ad-blocker test.
 - **Easy proxy switching:** save multiple proxies, paste them in a single line, check which ones are online and how fast they respond, and assign a different proxy to each session whenever you need.
 - **One-click cookie copy:** copy cookies for the website you are visiting straight from the address bar — ready in a single click for quick reuse, including protected login cookies.
 - **Instant page load indicator:** see right on the address bar how fast a site loads, color-coded for quick reading. Click it to check recent loads or force a fresh reload.
 - **Right-hand quick sidebar:** keep Zalo, YouTube, ChatGPT, Messenger, Facebook, and Telegram one click away while you work in the main tab, with comfortable reading width and real site icons.
+- **Cleaner extension control &amp; uninterrupted video:** pin, reload, or add extensions from a folder or package inside a compact panel, watch floating picture-in-picture videos, and keep short videos playing smoothly when switching tabs.
 - **Everyday privacy helpers:** reduce social-media tracking, stop hidden click traps, optionally hide "seen" and "typing" indicators or suggested posts, unlock right-click &amp; copy on restricted pages, and display data files cleanly.
-- **Seamless sync across computers:** back up and restore your bookmarks, shortcuts, sidebar apps, sessions, proxies, and preferences securely using your Google Drive or GitHub account — with your name and photo automatically shown on the profile picker.
-- **Made for Windows, ready in Light &amp; Dark:** calm modern interface with subtle motion, full **English** and **Vietnamese** support, plus a fast built-in video downloader and floating picture-in-picture player.
+- **Seamless sync across computers:** back up and restore your bookmarks, shortcuts, sidebar apps, sessions, proxies, and preferences securely using your Google Drive or GitHub account — with your name and photo displayed immediately on startup.
+- **Made for Windows, ready in Light &amp; Dark:** calm modern interface with subtle motion, full **English** and **Vietnamese** support, plus a fast built-in video downloader and real-time download search.
 
 ---
 
