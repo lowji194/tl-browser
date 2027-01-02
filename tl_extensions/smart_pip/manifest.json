@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "CRBrowser Smart PiP",
   "short_name": "Smart PiP",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Phát cửa sổ nổi thông minh: rạp phim drama cho TikTok, danh sách phát cho YouTube và PiP gọn gàng cho mọi trang video.",
   "permissions": [
     "storage"
@@ -18,6 +18,16 @@
     "128": "icons/icon128.png"
   },
   "content_scripts": [
+    {
+      "matches": [
+        "https://www.tiktok.com/*"
+      ],
+      "js": [
+        "tiktok-keep-play.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
     {
       "matches": [
         "https://www.tiktok.com/*"
