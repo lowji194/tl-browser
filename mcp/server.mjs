@@ -85,10 +85,14 @@ const TOOLS = [
   },
   {
     name: "bab_list_tabs",
-    description: "List open tabs across permitted sessions.",
+    description: "List open tabs across permitted sessions (supports os_profile_dir or all_os_profiles).",
     inputSchema: {
       type: "object",
-      properties: { profile_id: { type: "string", description: "Optional session ID filter." } },
+      properties: {
+        profile_id: { type: "string", description: "Optional session/container ID filter." },
+        os_profile_dir: { type: "string", description: "Optional OS Chromium profile folder (e.g. 'Default', 'Profile 1')." },
+        all_os_profiles: { type: "boolean", description: "List tabs from all open OS Chromium profiles." },
+      },
     },
     map: (a) => ["list_tabs", a],
   },
@@ -99,6 +103,7 @@ const TOOLS = [
       type: "object",
       properties: {
         profile_id: { type: "string" },
+        os_profile_dir: { type: "string", description: "Optional OS Chromium profile folder (e.g. 'Default', 'Profile 1')." },
         url: { type: "string" },
       },
       required: ["url"],
@@ -151,7 +156,60 @@ const TOOLS = [
     map: () => ["hibernate_tabs", {}],
   },
 
+  // Full OS profile management (Default, Profile 1, Profile 2, ...)
+  {
+    name: "crb_list_os_profiles",
+    description: "List OS-level Chromium profiles (Default, Profile 1, ...) with loaded/open window counts.",
+    inputSchema: { type: "object", properties: {} },
+    map: () => ["list_os_profiles", {}],
+  },
+  {
+    name: "crb_open_os_profile",
+    description: "Open or switch to an OS-level Chromium profile window (requires full_control).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        profile_dir: { type: "string", description: "Profile folder name (e.g. 'Default', 'Profile 1')." },
+        always_create: { type: "boolean", description: "Open a new window even if already open." },
+        url: { type: "string", description: "Optional URL to open in that profile." },
+      },
+      required: ["profile_dir"],
+    },
+    map: (a) => ["open_os_profile", a],
+  },
+  {
+    name: "crb_create_os_profile",
+    description: "Create a new OS-level Chromium profile (requires full_control).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        icon_index: { type: "number" },
+        open_window: { type: "boolean" },
+        url: { type: "string" },
+      },
+      required: ["name"],
+    },
+    map: (a) => ["create_os_profile", a],
+  },
+
   // Full session & proxy control
+  {
+    name: "crb_manage_proxies",
+    description: "Manage saved proxies: list, add, activate, or delete (requires full_control).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        op: { type: "string", enum: ["list", "add", "activate", "delete"] },
+        proxy: { type: "string", description: "Proxy string for op='add' (http/socks5 host:port[:user:pass])." },
+        label: { type: "string" },
+        activate: { type: "boolean" },
+        id: { type: "string", description: "Saved proxy ID for activate/delete." },
+      },
+      required: ["op"],
+    },
+    map: (a) => ["manage_proxies", a],
+  },
   {
     name: "crb_create_profile",
     description: "Create a new isolated session (requires full_control).",
@@ -329,6 +387,31 @@ const TOOLS = [
     map: (a) => ["cdp_send", a],
   },
   {
+    name: "crb_browser_cdp_send",
+    description: "Send any browser-level Chromium DevTools Protocol command (Browser.*, Target.*, Storage.*, IO.*, Fetch.*) — requires full_control.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        method: { type: "string" },
+        params: { type: "object" },
+      },
+      required: ["method"],
+    },
+    map: (a) => ["browser_cdp_send", a],
+  },
+  {
+    name: "crb_browser_cdp_events",
+    description: "Read buffered browser-level CDP events (requires full_control).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        method: { type: "string" },
+        since_seq: { type: "number" },
+      },
+    },
+    map: (a) => ["browser_cdp_events", a],
+  },
+  {
     name: "crb_cdp_events",
     description: "Read buffered CDP events for a tab.",
     inputSchema: {
@@ -487,6 +570,21 @@ rl.on("line", async (line) => {
       }
       const [bridgeTool, bridgeArgs] = spec.map(params?.arguments || {});
       const resp = await callBridge(bridgeTool, bridgeArgs);
+      if (name === "crb_screenshot" && resp?.ok && typeof resp?.result?.data === "string") {
+        const bytes = Buffer.from(resp.result.data, "base64").length;
+        writeMsg({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            isError: false,
+            content: [
+              { type: "image", data: resp.result.data, mimeType: "image/png" },
+              { type: "text", text: JSON.stringify({ ok: true, format: "png", bytes }) },
+            ],
+          },
+        });
+        return;
+      }
       writeMsg({
         jsonrpc: "2.0",
         id,

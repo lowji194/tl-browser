@@ -1,0 +1,810 @@
+From 82bf1ce10b16faa8db7624fab4d1d05f14ae5364 Mon Sep 17 00:00:00 2001
+From: CRBrowser Dev <dev@crbrowser.local>
+Date: Sat, 2 Jan 2027 08:46:25 +0700
+Subject: [PATCH] fix(sidebar,mcp): allow __ai__ toggle and add OS profile +
+ browser CDP tools
+
+---
+ chrome/browser/crb_containers/mcp_bridge.cc   | 586 +++++++++++++++++-
+ chrome/browser/crb_containers/sidebar_view.cc |   7 +-
+ 2 files changed, 556 insertions(+), 37 deletions(-)
+
+diff --git a/chrome/browser/crb_containers/mcp_bridge.cc b/chrome/browser/crb_containers/mcp_bridge.cc
+index 5174d145f8..41cfe59268 100644
+--- a/chrome/browser/crb_containers/mcp_bridge.cc
++++ b/chrome/browser/crb_containers/mcp_bridge.cc
+@@ -9,6 +9,9 @@
+ #endif
+ #include <winsock2.h>
+ #include <ws2tcpip.h>
++#ifdef GetUserName
++#undef GetUserName
++#endif
+ 
+ #include <algorithm>
+ #include <atomic>
+@@ -41,11 +44,16 @@
+ #include "base/synchronization/waitable_event.h"
+ #include "base/time/time.h"
+ #include "base/values.h"
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/crb_containers/container_opener.h"
+ #include "chrome/browser/crb_containers/container_registry.h"
+ #include "chrome/browser/crb_containers/container_tab_data.h"
+ #include "chrome/browser/crb_containers/workflow_runner.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_window.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+@@ -175,6 +183,21 @@ std::string GetOrAssignTabId(content::WebContents* wc) {
+   return McpTabIdData::FromWebContents(wc)->tab_id();
+ }
+ 
++bool IsSafeProfileDirName(const std::string& name) {
++  if (name.empty() || name == "." || name == "..") {
++    return false;
++  }
++  if (name.front() == ' ' || name.back() == ' ' || name.back() == '.') {
++    return false;
++  }
++  for (char c : name) {
++    if (c == '/' || c == '\\' || c == ':' || c == '\0') {
++      return false;
++    }
++  }
++  return true;
++}
++
+ BrowserWindowInterface* FindActiveBrowser(const base::FilePath& profile_path) {
+   BrowserWindowInterface* active =
+       GetLastActiveBrowserWindowInterfaceWithAnyProfile();
+@@ -185,6 +208,36 @@ BrowserWindowInterface* FindActiveBrowser(const base::FilePath& profile_path) {
+   return active;
+ }
+ 
++BrowserWindowInterface* FindBrowserForProfilePath(
++    const base::FilePath& target_path) {
++  BrowserWindowInterface* active =
++      GetLastActiveBrowserWindowInterfaceWithAnyProfile();
++  if (active && active->GetProfile() &&
++      active->GetProfile()->GetPath() == target_path) {
++    return active;
++  }
++  for (BrowserWindowInterface* b : GetAllBrowserWindowInterfaces()) {
++    if (b && b->GetProfile() && b->GetProfile()->GetPath() == target_path) {
++      return b;
++    }
++  }
++  return nullptr;
++}
++
++BrowserWindowInterface* FindBrowserForProfileDir(
++    const base::FilePath& user_data_dir,
++    const base::FilePath& default_pp,
++    const std::string& os_profile_dir) {
++  if (os_profile_dir.empty()) {
++    return FindActiveBrowser(default_pp);
++  }
++  if (!IsSafeProfileDirName(os_profile_dir) || user_data_dir.empty()) {
++    return nullptr;
++  }
++  return FindBrowserForProfilePath(
++      user_data_dir.Append(base::FilePath::FromUTF8Unsafe(os_profile_dir)));
++}
++
+ content::WebContents* FindWebContentsByTabId(
+     BrowserWindowInterface* browser,
+     const std::string& tab_id,
+@@ -209,6 +262,31 @@ content::WebContents* FindWebContentsByTabId(
+   return nullptr;
+ }
+ 
++content::WebContents* FindTabAcrossBrowsers(
++    BrowserWindowInterface* preferred,
++    bool allow_cross_profile,
++    const std::string& tab_id,
++    BrowserWindowInterface** out_browser,
++    int* out_index) {
++  if (content::WebContents* wc =
++          FindWebContentsByTabId(preferred, tab_id, out_index)) {
++    if (out_browser) *out_browser = preferred;
++    return wc;
++  }
++  if (!allow_cross_profile || tab_id.empty() || tab_id == "active") {
++    return nullptr;
++  }
++  for (BrowserWindowInterface* b : GetAllBrowserWindowInterfaces()) {
++    if (!b || b == preferred) continue;
++    if (content::WebContents* wc =
++            FindWebContentsByTabId(b, tab_id, out_index)) {
++      if (out_browser) *out_browser = b;
++      return wc;
++    }
++  }
++  return nullptr;
++}
++
+ std::string GetContainerIdOfTab(content::WebContents* wc) {
+   if (!wc) return std::string();
+   if (auto* d = ContainerTabData::FromWebContents(wc)) {
+@@ -566,6 +644,153 @@ class CdpTabClient : public content::DevToolsAgentHostClient,
+   std::deque<base::DictValue> console_;
+ };
+ 
++// Browser-level CDP client (Browser.*, Target.*, Storage.*, IO.*, Fetch.*)
++// attached in-process via authenticated loopback bridge (no extra TCP port).
++class CdpBrowserClient : public content::DevToolsAgentHostClient {
++ public:
++  CdpBrowserClient() = default;
++  ~CdpBrowserClient() override { Detach(); }
++
++  bool EnsureAttached() {
++    if (attached_ && host_) {
++      return true;
++    }
++    host_ = content::DevToolsAgentHost::CreateForBrowser(
++        nullptr, content::DevToolsAgentHost::CreateServerSocketCallback());
++    if (!host_) return false;
++    attached_ = host_->AttachClient(this);
++    return attached_;
++  }
++
++  void Detach() {
++    if (attached_ && host_) {
++      host_->DetachClient(this);
++    }
++    attached_ = false;
++    host_.reset();
++    std::map<int, std::shared_ptr<PendingReply>> copy;
++    {
++      base::AutoLock g(lock_);
++      copy.swap(pending_);
++    }
++    for (auto& [id, rep] : copy) {
++      rep->Complete(MakeError("CDP_CLOSED", "Phiên CDP trình duyệt đã đóng."));
++    }
++  }
++
++  void SendCommand(const std::string& method,
++                   base::DictValue params,
++                   std::shared_ptr<PendingReply> reply) {
++    if (!EnsureAttached()) {
++      reply->Complete(
++          MakeError("CDP_ERROR", "Không gắn được CDP cấp trình duyệt."));
++      return;
++    }
++    const int cmd_id = next_id_++;
++    {
++      base::AutoLock g(lock_);
++      pending_[cmd_id] = reply;
++    }
++    base::DictValue msg;
++    msg.Set("id", cmd_id);
++    msg.Set("method", method);
++    msg.Set("params", std::move(params));
++    const std::string json = ToJson(base::Value(std::move(msg)));
++    host_->DispatchProtocolMessage(this, base::as_byte_span(json));
++  }
++
++  base::ListValue GetEvents(const std::string& method_filter,
++                            int64_t since_seq) {
++    base::AutoLock g(lock_);
++    base::ListValue out;
++    for (const auto& ev : events_) {
++      if (ev.seq <= since_seq) continue;
++      if (!method_filter.empty() && ev.method != method_filter) continue;
++      base::DictValue d;
++      d.Set("seq", static_cast<double>(ev.seq));
++      d.Set("method", ev.method);
++      d.Set("params", ev.params.Clone());
++      out.Append(std::move(d));
++    }
++    return out;
++  }
++
++  // content::DevToolsAgentHostClient:
++  void DispatchProtocolMessage(content::DevToolsAgentHost* /*agent_host*/,
++                               base::span<const uint8_t> message) override {
++    std::string_view sv(reinterpret_cast<const char*>(message.data()),
++                        message.size());
++    auto parsed =
++        base::JSONReader::Read(sv, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
++    if (!parsed || !parsed->is_dict()) {
++      return;
++    }
++    const base::DictValue& dict = parsed->GetDict();
++    if (std::optional<int> id = dict.FindInt("id")) {
++      std::shared_ptr<PendingReply> rep;
++      {
++        base::AutoLock g(lock_);
++        auto it = pending_.find(*id);
++        if (it != pending_.end()) {
++          rep = std::move(it->second);
++          pending_.erase(it);
++        }
++      }
++      if (rep) {
++        if (const base::DictValue* err = dict.FindDict("error")) {
++          const std::string msg =
++              err->FindString("message") ? *err->FindString("message")
++                                         : "CDP command failed";
++          rep->Complete(MakeError("CDP_ERROR", msg));
++        } else if (const base::Value* res = dict.Find("result")) {
++          rep->Complete(MakeOk(res->Clone()));
++        } else {
++          rep->Complete(MakeOk(base::Value(base::DictValue())));
++        }
++      }
++      return;
++    }
++    const std::string* method = dict.FindString("method");
++    if (!method) return;
++    base::AutoLock g(lock_);
++    if (events_.size() >= kMaxCdpEvents) {
++      events_.pop_front();
++    }
++    EventEntry ev;
++    ev.seq = ++seq_;
++    ev.method = *method;
++    if (const base::DictValue* params = dict.FindDict("params")) {
++      ev.params = params->Clone();
++    }
++    events_.push_back(std::move(ev));
++  }
++
++  void AgentHostClosed(content::DevToolsAgentHost* /*agent_host*/) override {
++    attached_ = false;
++    host_.reset();
++  }
++  bool MayAttachToURL(const GURL& /*url*/, bool /*is_webui*/) override {
++    return true;
++  }
++  bool IsTrusted() override { return true; }
++  bool UsesBinaryProtocol() override { return false; }
++  std::string GetTypeForMetrics() override { return "Other"; }
++
++ private:
++  struct EventEntry {
++    int64_t seq = 0;
++    std::string method;
++    base::DictValue params;
++  };
++  bool attached_ = false;
++  int next_id_ = 1;
++  int64_t seq_ = 0;
++  scoped_refptr<content::DevToolsAgentHost> host_;
++  base::Lock lock_;
++  std::map<int, std::shared_ptr<PendingReply>> pending_;
++  std::deque<EventEntry> events_;
++};
++
+ // Global state for the MCP bridge.
+ struct BridgeState {
+   base::Lock lock;
+@@ -580,6 +805,7 @@ struct BridgeState {
+   std::thread accept_thread;
+   std::deque<base::DictValue> audit;
+   std::map<std::string, std::unique_ptr<CdpTabClient>> cdp_clients;
++  std::unique_ptr<CdpBrowserClient> browser_cdp;
+ };
+ 
+ BridgeState& GetState() {
+@@ -606,16 +832,17 @@ void RecordAudit(const std::string& tool,
+   st.audit.push_back(std::move(e));
+ }
+ 
+-bool IsContainerAllowed(const base::FilePath& profile_path,
++bool IsContainerAllowed(const base::FilePath& owner_profile_path,
++                        const base::FilePath& target_profile_path,
+                         const std::string& container_id) {
+-  const McpConfig cfg = GetMcpConfig(profile_path);
++  const McpConfig cfg = GetMcpConfig(owner_profile_path);
+   if (cfg.full_control) {
+     return true;
+   }
+   if (container_id.empty()) {
+     return false;  // Default tabs require full_control.
+   }
+-  const auto spec = FindContainer(profile_path, container_id);
++  const auto spec = FindContainer(target_profile_path, container_id);
+   return spec.has_value() && spec->ai_allowed;
+ }
+ 
+@@ -670,8 +897,21 @@ void ExecuteToolOnUiThread(const std::string& tool,
+                            std::shared_ptr<PendingReply> reply) {
+   auto& st = GetState();
+   const base::FilePath pp = st.profile_path;
++  base::FilePath user_data_dir;
++  {
++    base::AutoLock g(st.lock);
++    user_data_dir = st.user_data_dir;
++  }
+   const McpConfig cfg = GetMcpConfig(pp);
+-  BrowserWindowInterface* browser = FindActiveBrowser(pp);
++  const std::string os_profile_dir =
++      args.FindString("os_profile_dir") ? *args.FindString("os_profile_dir")
++                                        : "";
++  BrowserWindowInterface* browser =
++      FindBrowserForProfileDir(user_data_dir, pp, os_profile_dir);
++  const base::FilePath effective_pp =
++      (!os_profile_dir.empty() && browser && browser->GetProfile())
++          ? browser->GetProfile()->GetPath()
++          : pp;
+ 
+   if (tool == "status") {
+     base::DictValue r;
+@@ -682,6 +922,8 @@ void ExecuteToolOnUiThread(const std::string& tool,
+     r.Set("port", st.port);
+     r.Set("requests_served", static_cast<double>(st.served.load()));
+     r.Set("blocked_requests", static_cast<double>(st.blocked.load()));
++    r.Set("browser_cdp_supported", true);
++    r.Set("os_profiles_supported", true);
+     reply->Complete(MakeOk(base::Value(std::move(r))));
+     return;
+   }
+@@ -691,11 +933,223 @@ void ExecuteToolOnUiThread(const std::string& tool,
+     return;
+   }
+ 
++  // OS-level Chromium profiles (Default, Profile 1, Profile 2, ...).
++  if (tool == "list_os_profiles") {
++    ProfileManager* pm =
++        g_browser_process ? g_browser_process->profile_manager() : nullptr;
++    if (!pm) {
++      reply->Complete(
++          MakeError("NO_PROFILE_MANAGER", "Không truy cập được danh sách hồ sơ."));
++      return;
++    }
++    std::map<base::FilePath, int> win_counts;
++    for (BrowserWindowInterface* b : GetAllBrowserWindowInterfaces()) {
++      if (b && b->GetProfile()) {
++        win_counts[b->GetProfile()->GetPath()]++;
++      }
++    }
++    BrowserWindowInterface* active_win =
++        GetLastActiveBrowserWindowInterfaceWithAnyProfile();
++    const base::FilePath active_path =
++        (active_win && active_win->GetProfile())
++            ? active_win->GetProfile()->GetPath()
++            : base::FilePath();
++
++    base::ListValue arr;
++    for (ProfileAttributesEntry* entry :
++         pm->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
++      if (!entry) continue;
++      const base::FilePath ep = entry->GetPath();
++      base::DictValue d;
++      d.Set("profile_dir", ep.BaseName().AsUTF8Unsafe());
++      d.Set("name", base::UTF16ToUTF8(entry->GetName()));
++      d.Set("local_name", base::UTF16ToUTF8(entry->GetLocalProfileName()));
++      d.Set("user_name", base::UTF16ToUTF8(entry->GetUserName()));
++      d.Set("gaia_name", base::UTF16ToUTF8(entry->GetGAIAName()));
++      d.Set("is_active", !active_path.empty() && ep == active_path);
++      d.Set("is_loaded", pm->GetProfileByPath(ep) != nullptr);
++      auto wit = win_counts.find(ep);
++      d.Set("window_count", wit != win_counts.end() ? wit->second : 0);
++      d.Set("container_count", static_cast<int>(GetContainers(ep).size()));
++      d.Set("is_ephemeral", entry->IsEphemeral());
++      d.Set("is_omitted", entry->IsOmitted());
++      d.Set("is_signin_required", entry->IsSigninRequired());
++      d.Set("active_time_ms",
++            static_cast<double>(entry->GetActiveTime().InMillisecondsSinceUnixEpoch()));
++      arr.Append(std::move(d));
++    }
++    RecordAudit(tool, "-", true, "");
++    reply->Complete(MakeOk(base::Value(std::move(arr))));
++    return;
++  }
++
++  if (tool == "open_os_profile" || tool == "create_os_profile" ||
++      tool == "browser_cdp_send" || tool == "browser_cdp_events") {
++    if (!cfg.full_control) {
++      st.blocked++;
++      RecordAudit(tool, "-", false, "PERMISSION_DENIED");
++      reply->Complete(MakeError(
++          "PERMISSION_DENIED",
++          "Cần bật Toàn quyền trong chrome://tl-mcp/ để thực hiện thao tác này."));
++      return;
++    }
++    if (tool == "open_os_profile") {
++      ProfileManager* pm =
++          g_browser_process ? g_browser_process->profile_manager() : nullptr;
++      const std::string pdir =
++          args.FindString("profile_dir") ? *args.FindString("profile_dir") : "";
++      const bool always_create = args.FindBool("always_create").value_or(false);
++      const std::string url_str =
++          args.FindString("url") ? *args.FindString("url") : "";
++      if (!pm || !IsSafeProfileDirName(pdir)) {
++        reply->Complete(
++            MakeError("INVALID_PARAMS", "Tên thư mục hồ sơ không hợp lệ."));
++        return;
++      }
++      base::FilePath matched_path;
++      for (ProfileAttributesEntry* entry :
++           pm->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
++        if (entry && entry->GetPath().BaseName().AsUTF8Unsafe() == pdir) {
++          matched_path = entry->GetPath();
++          break;
++        }
++      }
++      if (matched_path.empty()) {
++        reply->Complete(MakeError("NOT_FOUND", "Không tìm thấy hồ sơ: " + pdir));
++        return;
++      }
++      RecordAudit(tool, pdir, true, "");
++      profiles::SwitchToProfile(
++          matched_path, always_create,
++          base::BindOnce(
++              [](std::string dir, std::string open_url,
++                 std::shared_ptr<PendingReply> rep,
++                 BrowserWindowInterface* win) {
++                if (!win) {
++                  rep->Complete(MakeError(
++                      "OPEN_FAILED", "Không mở được cửa sổ hồ sơ."));
++                  return;
++                }
++                base::DictValue r;
++                r.Set("profile_dir", dir);
++                r.Set("opened", true);
++                if (!open_url.empty()) {
++                  GURL g(open_url);
++                  if (g.is_valid() && win->GetTabStripModel()) {
++                    content::NavigationController::LoadURLParams lp(g);
++                    lp.transition_type = ui::PAGE_TRANSITION_TYPED;
++                    content::WebContents* wc =
++                        OpenTabInContainerAndReturn(win, "", g, true);
++                    if (wc) {
++                      r.Set("tab_id", GetOrAssignTabId(wc));
++                      r.Set("url", open_url);
++                    }
++                  }
++                }
++                rep->Complete(MakeOk(base::Value(std::move(r))));
++              },
++              pdir, url_str, reply));
++      return;
++    }
++    if (tool == "create_os_profile") {
++      const std::string name =
++          args.FindString("name") ? *args.FindString("name") : "";
++      if (name.empty()) {
++        reply->Complete(MakeError("INVALID_PARAMS", "Thiếu tên hồ sơ mới."));
++        return;
++      }
++      const size_t icon_index = static_cast<size_t>(
++          std::max(0, args.FindInt("icon_index").value_or(0)));
++      const bool open_window = args.FindBool("open_window").value_or(true);
++      const std::string url_str =
++          args.FindString("url") ? *args.FindString("url") : "";
++      RecordAudit(tool, name, true, "");
++      ProfileManager::CreateMultiProfileAsync(
++          base::UTF8ToUTF16(name), icon_index, /*is_hidden=*/false,
++          base::BindOnce(
++              [](std::string pname, bool should_open, std::string open_url,
++                 std::shared_ptr<PendingReply> rep, Profile* new_profile) {
++                if (!new_profile) {
++                  rep->Complete(
++                      MakeError("CREATE_FAILED", "Không tạo được hồ sơ mới."));
++                  return;
++                }
++                const std::string dir =
++                    new_profile->GetPath().BaseName().AsUTF8Unsafe();
++                if (!should_open) {
++                  base::DictValue r;
++                  r.Set("profile_dir", dir);
++                  r.Set("name", pname);
++                  r.Set("opened", false);
++                  rep->Complete(MakeOk(base::Value(std::move(r))));
++                  return;
++                }
++                profiles::OpenBrowserWindowForProfile(
++                    base::BindOnce(
++                        [](std::string d, std::string n, std::string u,
++                           std::shared_ptr<PendingReply> inner_rep,
++                           BrowserWindowInterface* win) {
++                          base::DictValue r;
++                          r.Set("profile_dir", d);
++                          r.Set("name", n);
++                          r.Set("opened", win != nullptr);
++                          if (win && !u.empty()) {
++                            GURL g(u);
++                            if (g.is_valid()) {
++                              if (content::WebContents* wc =
++                                      OpenTabInContainerAndReturn(win, "", g,
++                                                                  true)) {
++                                r.Set("tab_id", GetOrAssignTabId(wc));
++                                r.Set("url", u);
++                              }
++                            }
++                          }
++                          inner_rep->Complete(MakeOk(base::Value(std::move(r))));
++                        },
++                        dir, pname, open_url, rep),
++                    /*always_create=*/false, /*is_new_profile=*/false,
++                    /*open_command_line_urls=*/false, new_profile);
++              },
++              name, open_window, url_str, reply));
++      return;
++    }
++    if (tool == "browser_cdp_send") {
++      const std::string method =
++          args.FindString("method") ? *args.FindString("method") : "";
++      if (method.empty()) {
++        reply->Complete(MakeError("INVALID_PARAMS", "Thiếu tên lệnh CDP."));
++        return;
++      }
++      if (!st.browser_cdp) {
++        st.browser_cdp = std::make_unique<CdpBrowserClient>();
++      }
++      base::DictValue p;
++      if (const auto* pd = args.FindDict("params")) {
++        p = pd->Clone();
++      }
++      RecordAudit(tool, method, true, "");
++      st.browser_cdp->SendCommand(method, std::move(p), reply);
++      return;
++    }
++    if (tool == "browser_cdp_events") {
++      const std::string mf =
++          args.FindString("method") ? *args.FindString("method") : "";
++      const int64_t since =
++          static_cast<int64_t>(args.FindDouble("since_seq").value_or(0));
++      if (!st.browser_cdp) {
++        reply->Complete(MakeOk(base::Value(base::ListValue())));
++        return;
++      }
++      reply->Complete(MakeOk(base::Value(st.browser_cdp->GetEvents(mf, since))));
++      return;
++    }
++  }
++
+   if (tool == "list_profiles") {
+     base::ListValue arr;
+     const auto counts = browser ? CountOpenTabsByContainer(browser)
+                                 : std::map<std::string, int>();
+-    for (const auto& c : GetContainers(pp)) {
++    for (const auto& c : GetContainers(effective_pp)) {
+       const bool allowed = cfg.full_control || c.ai_allowed;
+       base::DictValue d;
+       d.Set("id", c.id);
+@@ -858,7 +1312,33 @@ void ExecuteToolOnUiThread(const std::string& tool,
+         reply->Complete(MakeOk(base::Value(ok)));
+         return;
+       }
+-      reply->Complete(MakeError("INVALID_ARG", "op phải là add|activate|delete."));
++      if (op == "list") {
++        const auto p = GetProxyPolicy(pp);
++        base::ListValue saved;
++        for (const auto& it : p.proxy_list) {
++          base::DictValue sd;
++          sd.Set("id", it.id);
++          sd.Set("label", it.label);
++          sd.Set("scheme", it.scheme);
++          sd.Set("host", it.host);
++          sd.Set("port", it.port);
++          sd.Set("has_auth", !it.proxy_username.empty());
++          sd.Set("status", it.status);
++          sd.Set("exit_ip", it.exit_ip);
++          sd.Set("country", it.country);
++          sd.Set("latency_ms", it.latency_ms);
++          sd.Set("active", it.id == p.active_proxy_id && p.mode != "direct");
++          saved.Append(std::move(sd));
++        }
++        base::DictValue r;
++        r.Set("mode", p.mode);
++        r.Set("active_proxy_id", p.active_proxy_id);
++        r.Set("proxy_list", std::move(saved));
++        reply->Complete(MakeOk(base::Value(std::move(r))));
++        return;
++      }
++      reply->Complete(
++          MakeError("INVALID_ARG", "op phải là list|add|activate|delete."));
+       return;
+     }
+     if (tool == "set_proxy_policy") {
+@@ -962,25 +1442,39 @@ void ExecuteToolOnUiThread(const std::string& tool,
+   }
+ 
+   if (tool == "list_tabs") {
+-    TabStripModel* model = browser->GetTabStripModel();
+     const std::string filter_cid =
+         args.FindString("profile_id") ? *args.FindString("profile_id") : "";
++    const bool all_os =
++        os_profile_dir.empty() && args.FindBool("all_os_profiles").value_or(false);
++    std::vector<BrowserWindowInterface*> targets;
++    if (all_os) {
++      targets = GetAllBrowserWindowInterfaces();
++    } else if (browser) {
++      targets.push_back(browser);
++    }
+     base::ListValue arr;
+-    for (int i = 0; i < model->count(); ++i) {
+-      content::WebContents* wc = model->GetWebContentsAt(i);
+-      if (!wc) continue;
+-      const std::string cid = GetContainerIdOfTab(wc);
+-      if (!filter_cid.empty() && cid != filter_cid) continue;
+-      if (!IsContainerAllowed(pp, cid)) continue;
+-      base::DictValue d;
+-      d.Set("tab_id", GetOrAssignTabId(wc));
+-      d.Set("index", i);
+-      d.Set("profile_id", cid);
+-      d.Set("title", base::UTF16ToUTF8(wc->GetTitle()));
+-      d.Set("url", wc->GetVisibleURL().spec());
+-      d.Set("active", i == model->active_index());
+-      d.Set("loading", wc->IsLoading());
+-      arr.Append(std::move(d));
++    for (BrowserWindowInterface* b : targets) {
++      if (!b || !b->GetTabStripModel() || !b->GetProfile()) continue;
++      const base::FilePath bpp = b->GetProfile()->GetPath();
++      const std::string bdir = bpp.BaseName().AsUTF8Unsafe();
++      TabStripModel* model = b->GetTabStripModel();
++      for (int i = 0; i < model->count(); ++i) {
++        content::WebContents* wc = model->GetWebContentsAt(i);
++        if (!wc) continue;
++        const std::string cid = GetContainerIdOfTab(wc);
++        if (!filter_cid.empty() && cid != filter_cid) continue;
++        if (!IsContainerAllowed(pp, bpp, cid)) continue;
++        base::DictValue d;
++        d.Set("tab_id", GetOrAssignTabId(wc));
++        d.Set("index", i);
++        d.Set("profile_id", cid);
++        d.Set("os_profile_dir", bdir);
++        d.Set("title", base::UTF16ToUTF8(wc->GetTitle()));
++        d.Set("url", wc->GetVisibleURL().spec());
++        d.Set("active", i == model->active_index() && b == browser);
++        d.Set("loading", wc->IsLoading());
++        arr.Append(std::move(d));
++      }
+     }
+     RecordAudit(tool, filter_cid.empty() ? "all" : filter_cid, true, "");
+     reply->Complete(MakeOk(base::Value(std::move(arr))));
+@@ -992,7 +1486,7 @@ void ExecuteToolOnUiThread(const std::string& tool,
+         args.FindString("profile_id") ? *args.FindString("profile_id") : "";
+     const std::string url_str =
+         args.FindString("url") ? *args.FindString("url") : "about:blank";
+-    if (!IsContainerAllowed(pp, cid)) {
++    if (!IsContainerAllowed(pp, effective_pp, cid)) {
+       st.blocked++;
+       RecordAudit(tool, cid, false, "PERMISSION_DENIED");
+       reply->Complete(
+@@ -1004,7 +1498,9 @@ void ExecuteToolOnUiThread(const std::string& tool,
+       browser->GetTabStripModel()->ActivateTabAt(0);
+       wc = OpenTabInContainerAndReturn(
+           browser,
+-          GetContainers(pp).empty() ? "" : GetContainers(pp).front().id,
++          GetContainers(effective_pp).empty()
++              ? ""
++              : GetContainers(effective_pp).front().id,
+           GURL(url_str), true);
+     } else {
+       wc = OpenTabInContainerAndReturn(browser, cid, GURL(url_str), true);
+@@ -1016,6 +1512,10 @@ void ExecuteToolOnUiThread(const std::string& tool,
+     base::DictValue r;
+     r.Set("tab_id", GetOrAssignTabId(wc));
+     r.Set("profile_id", GetContainerIdOfTab(wc));
++    if (browser->GetProfile()) {
++      r.Set("os_profile_dir",
++            browser->GetProfile()->GetPath().BaseName().AsUTF8Unsafe());
++    }
+     r.Set("url", url_str);
+     RecordAudit(tool, cid, true, "");
+     reply->Complete(MakeOk(base::Value(std::move(r))));
+@@ -1044,7 +1544,7 @@ void ExecuteToolOnUiThread(const std::string& tool,
+       content::WebContents* wc = model->GetWebContentsAt(i);
+       if (!wc) continue;
+       const std::string cid = GetContainerIdOfTab(wc);
+-      if (!IsContainerAllowed(pp, cid)) continue;
++      if (!IsContainerAllowed(pp, effective_pp, cid)) continue;
+       if (i == model->active_index() || wc->IsCurrentlyAudible() ||
+           wc->IsLoading()) {
+         skipped++;
+@@ -1068,15 +1568,21 @@ void ExecuteToolOnUiThread(const std::string& tool,
+   // All remaining tools operate on a specific tab.
+   const std::string tab_id =
+       args.FindString("tab_id") ? *args.FindString("tab_id") : "active";
++  BrowserWindowInterface* owner_browser = browser;
+   int tab_index = -1;
+-  content::WebContents* wc = FindWebContentsByTabId(browser, tab_id, &tab_index);
+-  if (!wc) {
++  content::WebContents* wc = FindTabAcrossBrowsers(
++      browser, /*allow_cross_profile=*/os_profile_dir.empty(), tab_id,
++      &owner_browser, &tab_index);
++  if (!wc || !owner_browser) {
+     RecordAudit(tool, tab_id, false, "STALE_TAB");
+     reply->Complete(MakeError("STALE_TAB", "Không tìm thấy tab yêu cầu."));
+     return;
+   }
++  browser = owner_browser;
++  const base::FilePath owner_pp =
++      browser->GetProfile() ? browser->GetProfile()->GetPath() : effective_pp;
+   const std::string cid = GetContainerIdOfTab(wc);
+-  if (!IsContainerAllowed(pp, cid)) {
++  if (!IsContainerAllowed(pp, owner_pp, cid)) {
+     st.blocked++;
+     RecordAudit(tool, cid.empty() ? tab_id : cid, false, "PERMISSION_DENIED");
+     reply->Complete(
+@@ -1563,6 +2069,7 @@ void StopBridge() {
+     st.token.clear();
+     data_dir = st.user_data_dir;
+     st.cdp_clients.clear();
++    st.browser_cdp.reset();
+   }
+   if (s != INVALID_SOCKET) {
+     closesocket(s);
+@@ -1578,14 +2085,22 @@ void StopBridge() {
+ void ApplyMcpBridgeState(Profile* profile) {
+   if (!profile) return;
+   const McpConfig cfg = GetMcpConfig(profile->GetPath());
+-  {
+-    base::AutoLock g(GetState().lock);
+-    GetState().profile_path = profile->GetPath();
+-    GetState().user_data_dir = ResolveUserDataDir(profile);
+-  }
++  auto& st = GetState();
+   if (cfg.enabled) {
++    if (!st.running.load()) {
++      base::AutoLock g(st.lock);
++      st.profile_path = profile->GetPath();
++      st.user_data_dir = ResolveUserDataDir(profile);
++    }
+     StartBridge(profile);
+-  } else {
++    return;
++  }
++  bool is_owner = false;
++  {
++    base::AutoLock g(st.lock);
++    is_owner = st.profile_path.empty() || st.profile_path == profile->GetPath();
++  }
++  if (is_owner) {
+     StopBridge();
+   }
+ }
+@@ -1593,6 +2108,9 @@ void ApplyMcpBridgeState(Profile* profile) {
+ void MaybeStartMcpBridgeOnStartup(Profile* profile,
+                                   const base::CommandLine& command_line) {
+   if (!profile) return;
++  if (GetState().running.load()) {
++    return;
++  }
+   McpConfig cfg = GetMcpConfig(profile->GetPath());
+   bool changed = false;
+   if (command_line.HasSwitch("tl-mcp-enable")) {
+diff --git a/chrome/browser/crb_containers/sidebar_view.cc b/chrome/browser/crb_containers/sidebar_view.cc
+index df0b72da4f..2bf3c7a753 100644
+--- a/chrome/browser/crb_containers/sidebar_view.cc
++++ b/chrome/browser/crb_containers/sidebar_view.cc
+@@ -697,14 +697,14 @@ void CrbSidebarHostView::ToggleSite(const std::string& site_id) {
+     ClosePanel();
+     return;
+   }
+-  if (site_id != "__settings__") {
++  if (site_id != "__settings__" && site_id != "__ai__") {
+     const SidebarSite* site = FindSite(site_id);
+     if (!site) {
+       return;
+     }
+     live_panel_width_ = site->width;
+   } else {
+-    live_panel_width_ = kSidebarDefaultPanelWidth;
++    live_panel_width_ = (site_id == "__ai__") ? 400 : kSidebarDefaultPanelWidth;
+   }
+   active_id_ = site_id;
+   // Make sure the panel host hierarchy is visible & sized before attaching
+@@ -903,7 +903,8 @@ void CrbSidebarHostView::ReloadConfig(bool fetch_missing_icons) {
+ 
+   // Drop cached WebContents for removed sites.
+   for (auto it = site_contents_.begin(); it != site_contents_.end();) {
+-    if (it->first != "__settings__" && !FindSite(it->first)) {
++    if (it->first != "__settings__" && it->first != "__ai__" &&
++        !FindSite(it->first)) {
+       if (it->first == active_id_) {
+         active_id_.clear();
+         active_observer_.reset();
+-- 
+2.55.0.windows.3
+
